@@ -3,7 +3,7 @@ const P = (p, ...keys) => { for (const k of keys) if (p[k] !== undefined && p[k]
 
 export function elementInfo(p) {
   const tag = P(p, 'AA_TagIdentity - TagNumber', 'AutoCAD - Tag', 'Element - Tag');
-  if (!tag && !p._ifc) return null; // no IFC toda peça vira elemento (pode ser vinculada à mão)
+  if (!tag && !p._ifc && !p._generic) return null; // sem tag só vira elemento no IFC ou como peça genérica do FBX (vínculo por regra ou à mão)
   return {
     tag,
     disc: P(p, 'AA_TagIdentity - DisciplineCode', 'AutoCAD - DisciplineCode'),
@@ -14,7 +14,8 @@ export function elementInfo(p) {
     cwp: P(p, 'J_Const/Commissioning - CWP', 'AutoCAD - CWP'),
     desc: P(p, 'AA_TagIdentity - Description', 'AutoCAD - Description'),
     sub: P(p, 'AA_TagIdentity - PBSSubarea', 'AutoCAD - PBSSubarea') || tag.slice(0, 4),
-    source: P(p, 'Item - Source File')
+    source: P(p, 'Item - Source File'),
+    layer: P(p, 'Item - Layer', 'Layer - Name', 'General - Layer')
   };
 }
 

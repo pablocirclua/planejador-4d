@@ -9,6 +9,8 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - Vínculo automático (`src/link.js`): EAP do P6 (área > subárea > tag > disciplina), tipo da peça escolhe a atividade, "Elevação NN" dividida por faixa de altura; regra geral pelo código da atividade.
 - Gantt pela EAP, simulação no tempo, vínculo manual guardado por GUID.
 - Ferramentas 3D (aba *Vista 3D*): árvore de peças (arquivo › disciplina › tag) com busca e olho para ocultar, isolar/ocultar/mostrar tudo (teclas I e H), caixa de corte e "cortar pela seleção", medição de distância (unidade lida do FBX: `UnitScaleFactor`; IFC em metros), vistas topo/frente/isométrica, exportar imagem PNG.
+- Regras de vínculo configuráveis (aba *Vínculo 4D* › *Regras de vínculo*, `src/rules.js`): propriedade da peça (ou "Tag da peça") × campo da atividade (código, nome, EAP, códigos de atividade e campos UDF do P6), com recorte por expressão regular, filtro de peças e prévia. A regra do PN01 virou regra pronta que pode ser desligada. Regras ficam no `.p4d` (`regras`).
+- Peças sem tag no FBX também entram (ancestral mais próximo com propriedades) e podem ser ligadas por regra ou à mão; arrastar peças da aba *Modelo* até uma atividade do Gantt faz o vínculo manual.
 - Perfis de aparência por atividade (Construção, Demolição, Temporária) com cores ajustáveis; ficam salvos no projeto `.p4d` (`perfis`, `aparencia`, `ocultas`).
 
 ## Rodar

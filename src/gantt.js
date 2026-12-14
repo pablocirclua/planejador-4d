@@ -187,6 +187,12 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur }) {
       layout(); draw();
     },
     redraw: draw,
+    // linha sob o ponteiro (tabela ou gráfico) e sua faixa na tela, para arrastar peças até uma atividade
+    rowAtPoint(y) {
+      const rect = gcb.getBoundingClientRect(); if (y < rect.top || y > rect.bottom) return null;
+      const i = Math.floor((y - rect.top + gcb.scrollTop) / RH);
+      return rows[i] ? { row: rows[i], top: rect.top + i * RH - gcb.scrollTop, h: RH } : null;
+    },
     zoomIn: () => zoomBy(1.6), zoomOut: () => zoomBy(1 / 1.6),
     zoomFit() { fitMode = true; fitZoom(); layout(); gcb.scrollLeft = 0; draw(); },
     scrollToDate(t) { gcb.scrollLeft = Math.max(0, xOf(t) - gcb.clientWidth / 2); draw(); },

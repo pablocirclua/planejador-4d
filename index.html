@@ -182,6 +182,28 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
 .mlab small{font-weight:400;opacity:.9}
 #view.measuring canvas{cursor:crosshair}
 #lookDlg{max-width:min(560px,94vw)}
+#rulesDlg{max-width:min(860px,96vw);width:860px}
+.rlist{border:1px solid var(--linha);border-radius:6px;max-height:190px;overflow:auto;margin:6px 0}
+.rrow{display:flex;align-items:center;gap:8px;padding:4px 8px;border-bottom:1px solid #f0f0f2;font-size:12.5px}
+.rrow:last-child{border-bottom:0}
+.rrow.ed{background:var(--sel)}
+.rrow .rd{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--grafite)}
+.rrow .rd small{color:var(--suave)}
+.rrow button{border:1px solid var(--linha2);background:#fff;border-radius:4px;padding:0 7px;font-size:12px;color:var(--grafite)}
+.rrow button:hover{border-color:var(--magenta);color:var(--magenta)}
+.rform{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;border:1px solid var(--linha);border-radius:6px;padding:4px 12px 10px;margin-top:8px}
+.rform fieldset{border:0;padding:0;margin:0;display:grid;gap:2px}
+.rform legend{font-weight:600;color:var(--grafite);padding:6px 0 0}
+.rform label{margin:4px 0;gap:2px}
+.rform input,.rform select{border:1px solid var(--linha2);border-radius:5px;padding:3px 6px;width:100%;background:#fff}
+.rform .inl{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.rform[hidden]{display:none}
+.rprev{grid-column:1/-1;background:#fbf3f8;border-left:4px solid var(--magenta);border-radius:4px;padding:6px 9px;font-size:12.5px;color:var(--grafite);min-height:30px}
+.rprev table{border-collapse:collapse;margin-top:4px;font-size:12px}
+.rprev td{padding:1px 10px 1px 0;color:var(--suave)}
+.tbar label{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--grafite);white-space:nowrap}
+#dropHint{position:fixed;pointer-events:none;border:2px solid var(--magenta);background:#ec008b1a;border-radius:3px;display:none;z-index:5}
+body.dragging .tn{cursor:grabbing}
 .lk{display:grid;grid-template-columns:1fr auto;gap:6px 14px;align-items:center;margin:6px 0}
 .lk h4{grid-column:1/-1;margin:8px 0 0;font-size:12.5px;color:var(--grafite);border-bottom:1px solid var(--linha);padding-bottom:2px}
 .lk span{color:var(--suave);font-size:12.5px}
@@ -196,7 +218,7 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.3</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.4</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -252,7 +274,11 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
         <button class="rb" data-cmd="selTag" id="rbTag" disabled><svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>Selecionar o tag</button>
         <button class="rb" data-cmd="selTask" id="rbSelTask" disabled><svg viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="5"/><rect x="8" y="14" width="13" height="5"/><path d="M6 10v6.5h2"/></svg>Peças da atividade</button>
       </div><div class="cap">Selecionar</div></div>
-      <div class="grp"><div class="col" style="max-width:260px;color:var(--suave);font-size:12px;white-space:normal">Clique numa atividade no Gantt, selecione peças no 3D (Shift soma) e clique em “Ligar”. O vínculo manual vale mais que a regra automática e fica salvo no projeto.</div><div class="cap">Como ligar à mão</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="rules"><svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h7M4 18h10"/><circle cx="17" cy="6" r="2"/><circle cx="14" cy="12" r="2"/><circle cx="17" cy="18" r="2"/><path d="M19 6h2M16 12h5M19 18h2"/></svg>Regras de vínculo</button>
+        <button class="rb" data-cmd="selUnlinked"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M9 9l6 6M15 9l-6 6"/></svg>Peças sem vínculo</button>
+      </div><div class="cap">Vínculo automático</div></div>
+      <div class="grp"><div class="col" style="max-width:270px;color:var(--suave);font-size:12px;white-space:normal">Arraste peças da aba Modelo até uma atividade do Gantt, ou selecione a atividade e as peças e clique em “Ligar”. O vínculo manual vale mais que as regras.</div><div class="cap">Como ligar à mão</div></div>
     </div>
     <div class="rb-pane" data-pane="vista">
       <div class="grp"><div class="its">
@@ -342,7 +368,7 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
   <section class="pane" id="paneProps" aria-label="Propriedades">
     <div class="ptabs" role="tablist"><button role="tab" data-ptab="info" aria-selected="true">Propriedades</button><button role="tab" data-ptab="tree" aria-selected="false">Modelo</button></div>
     <div id="info"></div>
-    <div id="tree"><div class="tbar"><input id="tq" type="search" placeholder="Buscar peça (tag, nome, GUID)" aria-label="Buscar peça"><button data-cmd="showAll" title="Mostrar todas as peças">Mostrar tudo</button></div><div id="tlist"></div></div>
+    <div id="tree"><div class="tbar"><input id="tq" type="search" placeholder="Buscar peça (tag, nome, GUID)" aria-label="Buscar peça"><label title="Mostrar só as peças que não têm atividade"><input id="tUnl" type="checkbox"> Sem vínculo</label><button data-cmd="showAll" title="Mostrar todas as peças">Mostrar tudo</button></div><div id="tlist"></div></div>
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
   <section class="pane" id="paneGantt" aria-label="Gantt">
@@ -377,6 +403,29 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
   <p id="vidMsg" role="status"></p>
   <div class="acts"><button id="vidGo" class="pri">Gerar vídeo</button><button id="vidClose">Fechar</button></div>
 </dialog>
+<div id="dropHint"></div>
+<dialog id="rulesDlg" aria-labelledby="rulesH">
+  <h2 id="rulesH">Regras de vínculo</h2>
+  <p style="margin:0;color:var(--grafite)">As regras ligam cada peça a uma atividade comparando uma propriedade da peça com um campo da atividade. Valem em ordem: a primeira que achar atividade para a peça é usada. Vínculos feitos à mão valem mais que as regras.</p>
+  <div class="rlist" id="rList"></div>
+  <div class="acts" style="margin-top:0"><button id="rNew">Nova regra</button></div>
+  <div class="rform" id="rForm" hidden>
+    <fieldset><legend>Peça do modelo</legend>
+      <label>Nome da regra <input id="rNome" placeholder="ex.: Tag no código da atividade"></label>
+      <label>Propriedade da peça <select id="rProp"></select></label>
+      <label>Usar só parte do valor (opcional) <input id="rParte" placeholder="expressão regular, ex.: (\d{4}-[A-Z]{2}-\d{3})"></label>
+      <div class="inl"><label>Só peças em que <select id="rFProp"><option value="">(todas as peças)</option></select></label><label>contém <input id="rFVal" placeholder="texto"></label></div>
+    </fieldset>
+    <fieldset><legend>Atividade do cronograma</legend>
+      <label>Campo da atividade <select id="rCampo"></select></label>
+      <label>O campo <select id="rModo"></select></label>
+      <label>E o nome da atividade contém (opcional) <input id="rNomeC" placeholder="ex.: concreto"></label>
+    </fieldset>
+    <div class="rprev" id="rPrev">Escolha a propriedade e o campo e clique em Testar.</div>
+    <div class="acts" style="grid-column:1/-1;margin-top:2px"><button id="rTest">Testar</button><button id="rSave" class="pri">Salvar regra</button><button id="rCancel">Cancelar</button></div>
+  </div>
+  <div class="acts"><button id="rApply" class="pri">Aplicar regras</button><button id="rClose">Fechar</button></div>
+</dialog>
 <dialog id="lookDlg" aria-labelledby="lookH">
   <h2 id="lookH">Perfis de aparência</h2>
   <p style="margin:0;color:var(--grafite)">Cada atividade tem um tipo, escolhido em Propriedades. O tipo define como as peças aparecem antes, durante e depois da atividade.</p>
@@ -396,7 +445,7 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
-  <p><b>FV Planner 4D</b> versão 0.3: planejamento e simulação 4D de obras.</p>
+  <p><b>FV Planner 4D</b> versão 0.4: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
   <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>

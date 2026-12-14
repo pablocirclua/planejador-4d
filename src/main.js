@@ -10,6 +10,7 @@ import { elementInfo, buildLinker } from './link.js';
 import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './platform.js';
 import { exportVideo } from './video.js';
 import { createGantt } from './gantt.js';
+import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import logoUrl from './assets/logo-fv.png';
 import conchaUrl from './assets/concha.png';
 
@@ -35,6 +36,8 @@ const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); re
 const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 let look = { ...LOOK0, ...jget('p4d-look-v1', {}) };
 let profiles = new Map(jget('p4d-prof-v1', [])); // código da atividade -> 'demo' | 'temp' (sem registro = construção)
+let rules = jget('p4d-rules-v1', null) || [{ ...BUILTIN }];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const PROF = { build: 'Construção', demo: 'Demolição', temp: 'Temporária' };
 const M = {
   doing: Object.fromEntries(Object.entries(DISC).map(([k, [, c]]) => [k, new THREE.MeshLambertMaterial({ color: c })])),
@@ -101,17 +104,26 @@ async function loadFbx(file) {
   const group = new FBXLoader().parse(buf, '');
   group.name = file.name;
   group.userData.mpu = (meta.unitScale || 1) / 100; // FBX guarda centímetros por unidade
-  const byNode = new Map();
+  const byNode = new Map(), byGen = new Map();
   group.traverse(o => {
     if (o.isLine || o.isPoints) { o.visible = false; return; }
     if (!o.isMesh) return;
     o.userData.orig = o.material;
-    let n = o, el = null;
+    // a peça é o ancestral mais próximo com tag; sem tag, o ancestral mais próximo que tenha propriedades (peça genérica)
+    let n = o, el = null, gen = null;
     while (n && n !== group) {
       if (byNode.has(n)) { el = byNode.get(n); break; }
-      const info = n.ID !== undefined && meta.has(n.ID) ? elementInfo(meta.get(n.ID)) : null;
-      if (info) { el = { info, meshes: [], file: file.name }; byNode.set(n, el); elements.push(el); break; }
+      const rec = n.ID !== undefined ? meta.get(n.ID) : null;
+      if (rec) {
+        const info = elementInfo(rec);
+        if (info) { el = { info, meshes: [], file: file.name, props: rec }; byNode.set(n, el); elements.push(el); break; }
+        if (!gen && Object.keys(rec).length > 1) gen = [n, rec];
+      }
       n = n.parent;
+    }
+    if (!el && gen) {
+      el = byGen.get(gen[0]);
+      if (!el) { el = { info: elementInfo({ ...gen[1], _generic: true }), meshes: [], file: file.name, props: gen[1] }; byGen.set(gen[0], el); elements.push(el); }
     }
     o.userData.el = el;
     if (el) el.meshes.push(o);
@@ -171,10 +183,10 @@ function relink() {
   tree = null;
   for (const o of root.children) o.updateMatrixWorld(true);
   if (!xer) { for (const el of elements) el.link = null; paint(); return renderGantt(); }
-  const link = buildLinker(xer);
+  const link = buildRuleLinker(rules, xer, buildLinker(xer));
   const groups = new Map();
   for (const el of elements) {
-    el.link = link(el.info); el.task = null; el.start = el.end = null; el.span = null; el.tasksAll = [];
+    el.link = link(el); el.task = null; el.start = el.end = null; el.span = null; el.tasksAll = [];
     if (!el.link) continue;
     const g = groups.get(el.link.group) || []; g.push(el); groups.set(el.link.group, g);
   }
@@ -464,7 +476,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], duracoes: [...durEdits], perfis: [...profiles], aparencia: look, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], duracoes: [...durEdits], perfis: [...profiles], aparencia: look, regras: rules, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -487,6 +499,7 @@ async function openProject(file) {
   manual = new Map(p.vinculosManuais || []); store.set(manual);
   durEdits = new Map(p.duracoes || []); durStore.set(durEdits);
   profiles = new Map(p.perfis || []); jset('p4d-prof-v1', [...profiles]);
+  if (Array.isArray(p.regras)) { rules = p.regras; saveRules(); }
   look = { ...LOOK0, ...(p.aparencia || {}) }; applyLook();
   if (file.path) projPath = file.path;
   const want = [p.cronograma, ...(p.modelos || [])].filter(Boolean);
@@ -717,9 +730,11 @@ let tree = null, treeOpen = new Set(), treeRows = [], tq = '';
 const treeVisible = () => $('paneProps').classList.contains('tree') && !document.body.classList.contains('noprops');
 function buildTree() {
   tree = { id: '', label: '', kids: new Map(), els: [] };
+  const unl = $('tUnl').checked;
   for (const el of elements) {
+    if (unl && el.start) continue;
     const i = el.info;
-    const path = [el.file, i.disc ? (DISC[i.disc]?.[0] || i.disc) : (i.ifc || 'Outros'), i.tag || '(sem tag)'];
+    const path = [el.file, i.disc ? (DISC[i.disc]?.[0] || i.disc) : (i.ifc || 'Outros'), i.tag || i.layer || '(sem tag)'];
     let n = tree; n.els.push(el);
     for (const p of path) { let k = n.kids.get(p); if (!k) n.kids.set(p, k = { id: n.id + '/' + p, label: p, kids: new Map(), els: [] }); n = k; n.els.push(el); }
   }
@@ -733,16 +748,17 @@ function renderTree() {
   const add = (row, depth, label, count, els, open, leaf) => {
     const nh = els.filter(isHid).length, ns = els.filter(e => selected.has(e)).length;
     const d = document.createElement('div'); d.className = 'tn' + (ns && ns === els.length ? ' sel' : '') + (nh === els.length ? ' off' : '');
-    d.style.paddingLeft = 4 + depth * 14 + 'px'; d.dataset.i = treeRows.length; treeRows.push(row);
+    d.style.paddingLeft = 4 + depth * 14 + 'px'; d.draggable = true; d.dataset.i = treeRows.length; treeRows.push(row);
     d.innerHTML = `<span class="tg">${leaf ? '' : open ? '▼' : '▶'}</span><button class="eye${nh === els.length ? ' off' : nh ? ' part' : ''}" title="Mostrar/ocultar" aria-label="Mostrar ou ocultar">${EYE}</button><span class="lb"></span>${count !== undefined ? `<span class="ct">${count}</span>` : ''}`;
     d.querySelector('.lb').textContent = label;
     list.append(d);
   };
   const leafName = e => e.info.desc || e.info.name || e.info.guid || 'peça';
   if (!elements.length) { list.innerHTML = '<p class="tmore">Abra um modelo (FBX ou IFC) para ver a árvore de peças.</p>'; return; }
+  if (!tree.els.length) { list.innerHTML = '<p class="tmore">Todas as peças têm atividade.</p>'; return; }
   if (tq) {
     const ql = tq.toLowerCase();
-    const hits = elements.filter(e => [e.info.tag, e.info.name, e.info.desc, e.info.guid, e.info.type].join(' ').toLowerCase().includes(ql));
+    const hits = tree.els.filter(e => [e.info.tag, e.info.name, e.info.desc, e.info.guid, e.info.type].join(' ').toLowerCase().includes(ql));
     for (const e of hits.slice(0, 300)) add({ els: [e] }, 0, (e.info.tag ? e.info.tag + ' · ' : '') + leafName(e), undefined, [e], false, true);
     const p = document.createElement('p'); p.className = 'tmore';
     p.textContent = hits.length ? (hits.length > 300 ? `Mostrando 300 de ${hits.length} peças. Refine a busca.` : `${hits.length} peça(s)`) : 'Nenhuma peça encontrada.';
@@ -797,6 +813,106 @@ $('lookDone').onchange = e => { look.doneMode = e.target.value; applyLook(); pai
 $('lookReset').onclick = () => { look = { ...LOOK0 }; openLook(); applyLook(); paint(); };
 $('lookOk').onclick = () => $('lookDlg').close();
 
+// ---------- regras de vínculo ----------
+let editing = null; // regra em edição (cópia)
+const ruleDesc = r => r.builtin ? r.nome : `${esc(r.nome || "Regra sem nome")} <small>· ${esc(PSEUDO[r.prop] || r.prop)}${r.parte ? ' (parte)' : ''} → ${esc((taskFields(xer).find(f => f[0] === r.campo) || [, r.campo])[1])} ${MODOS[r.modo] || ''}</small>`;
+function saveRules() { jset('p4d-rules-v1', rules); }
+function renderRules() {
+  const l = $('rList'); l.textContent = '';
+  rules.forEach((r, i) => {
+    const d = document.createElement('div'); d.className = 'rrow' + (editing && editing.id === r.id ? ' ed' : '');
+    d.innerHTML = `<input type="checkbox" ${r.on ? 'checked' : ''} aria-label="Ligar regra"><span class="rd">${i + 1}. ${r.builtin ? esc(r.nome) : ruleDesc(r)}</span>` +
+      `<button data-a="up" title="Subir">↑</button><button data-a="down" title="Descer">↓</button>` + (r.builtin ? '' : '<button data-a="edit">Editar</button><button data-a="del">Excluir</button>');
+    d.querySelector('input').onchange = e => { r.on = e.target.checked; saveRules(); };
+    d.onclick = e => {
+      const a = e.target.dataset?.a; if (!a) return;
+      if (a === 'up' && i > 0) [rules[i - 1], rules[i]] = [rules[i], rules[i - 1]];
+      else if (a === 'down' && i < rules.length - 1) [rules[i + 1], rules[i]] = [rules[i], rules[i + 1]];
+      else if (a === 'edit') return editRule({ ...r });
+      else if (a === 'del') rules.splice(i, 1);
+      saveRules(); renderRules();
+    };
+    l.append(d);
+  });
+  if (!rules.some(r => r.builtin)) { const d = document.createElement('div'); d.className = 'rrow'; d.innerHTML = '<span class="rd"><small>A regra pronta do PN01 foi removida.</small></span><button>Recolocar</button>'; d.querySelector('button').onclick = () => { rules.push({ ...BUILTIN }); saveRules(); renderRules(); }; l.append(d); }
+}
+function fillSel(sel, opts, v) { sel.textContent = ''; for (const [k, n] of opts) sel.append(new Option(n, k)); if (v !== undefined) sel.value = v; }
+function editRule(r) {
+  editing = r; $('rForm').hidden = false;
+  const props = propNames(elements);
+  fillSel($('rProp'), props.map(([k, n]) => [k, `${PSEUDO[k] || k} (${n})`]), r.prop || '@tag');
+  fillSel($('rFProp'), [['', '(todas as peças)'], ...props.map(([k]) => [k, k])], r.filtroProp || '');
+  fillSel($('rCampo'), taskFields(xer), r.campo || 'code');
+  fillSel($('rModo'), Object.entries(MODOS), r.modo || 'igual');
+  $('rNome').value = r.nome || ''; $('rParte').value = r.parte || ''; $('rFVal').value = r.filtroValor || ''; $('rNomeC').value = r.nomeContem || '';
+  $('rPrev').textContent = props.length ? 'Escolha a propriedade e o campo e clique em Testar.' : 'Abra um modelo para ver as propriedades das peças.';
+  renderRules();
+}
+function readForm() {
+  return { ...editing, nome: $('rNome').value.trim(), prop: $('rProp').value, parte: $('rParte').value.trim(), filtroProp: $('rFProp').value, filtroValor: $('rFVal').value.trim(),
+    campo: $('rCampo').value, modo: $('rModo').value, nomeContem: $('rNomeC').value.trim() };
+}
+function testRule() {
+  const r = readForm(), p = $('rPrev');
+  if (!xer || !elements.length) { p.textContent = 'Abra o modelo e o cronograma para testar.'; return false; }
+  let res; try { res = previewRule(r, xer, elements); } catch (err) { p.textContent = 'Erro: ' + err.message; return false; }
+  p.innerHTML = `<b>${res.n}</b> de ${elements.length} peças ligadas a <b>${res.tasks}</b> atividade(s). ${res.withVal} peças têm valor nessa propriedade.` +
+    (res.ex.length ? '<table>' + res.ex.map(([a, b]) => `<tr><td>${esc(a)}</td><td>→ ${esc(b)}</td></tr>`).join('') + '</table>' : '');
+  return true;
+}
+$('rNew').onclick = () => editRule({ id: 'r' + Date.now().toString(36), on: true });
+$('rTest').onclick = testRule;
+$('rCancel').onclick = () => { editing = null; $('rForm').hidden = true; renderRules(); };
+$('rSave').onclick = () => {
+  const r = readForm();
+  if (!r.prop) { $('rPrev').textContent = 'Escolha a propriedade da peça.'; return; }
+  if (r.parte) { try { new RegExp(r.parte); } catch { $('rPrev').textContent = 'A expressão em "Usar só parte do valor" não é válida.'; return; } }
+  if (!r.nome) r.nome = `${(PSEUDO[r.prop] || r.prop).split(' - ').pop().split(' (')[0]} → ${(taskFields(xer).find(f => f[0] === r.campo) || [, r.campo])[1]}`;
+  const i = rules.findIndex(x => x.id === r.id);
+  i >= 0 ? rules[i] = r : rules.unshift(r); // regra nova entra no topo: vale antes da regra pronta
+  saveRules(); editing = null; $('rForm').hidden = true; renderRules();
+};
+$('rApply').onclick = () => { applyRules(); };
+$('rClose').onclick = () => $('rulesDlg').close();
+function applyRules() {
+  if (!xer) { status('Abra o cronograma antes'); return; }
+  try { relink(); } catch (err) { status('Erro nas regras: ' + err.message); return; }
+  const n = elements.filter(e => e.start).length;
+  status(`Regras aplicadas: ${n} de ${elements.length} peças com atividade`);
+}
+function openRules() { editing = null; $('rForm').hidden = true; renderRules(); $('rulesDlg').showModal(); }
+
+// ---------- arrastar peças da árvore até uma atividade do Gantt ----------
+let dragEls = null;
+$('tlist').addEventListener('dragstart', e => {
+  const d = e.target.closest('.tn'); if (!d) return;
+  const row = treeRows[+d.dataset.i];
+  dragEls = row.els.length === 1 && selected.has(row.els[0]) && selected.size > 1 ? [...selected] : row.els;
+  e.dataTransfer.setData('text/plain', `${dragEls.length} peça(s)`); e.dataTransfer.effectAllowed = 'link';
+  document.body.classList.add('dragging');
+});
+addEventListener('dragend', () => { dragEls = null; $('dropHint').style.display = 'none'; document.body.classList.remove('dragging'); });
+const gw = $('gwrap');
+gw.addEventListener('dragover', e => {
+  if (!dragEls || !gantt) return;
+  const hit = gantt.rowAtPoint(e.clientY), hint = $('dropHint');
+  if (!hit || hit.row.kind !== 'task') { hint.style.display = 'none'; return; }
+  e.preventDefault(); e.dataTransfer.dropEffect = 'link';
+  const r = gw.getBoundingClientRect();
+  Object.assign(hint.style, { display: 'block', left: r.left + 'px', width: r.width + 'px', top: hit.top + 'px', height: hit.h + 'px' });
+  status(`Soltar para ligar ${dragEls.length} peça(s) a ${hit.row.code} ${hit.row.name}`);
+});
+gw.addEventListener('drop', e => {
+  if (!dragEls || !gantt) return;
+  const hit = gantt.rowAtPoint(e.clientY); $('dropHint').style.display = 'none';
+  if (!hit || hit.row.kind !== 'task') return;
+  e.preventDefault();
+  const els = dragEls, t = hit.row.ref; dragEls = null;
+  setManual(els, t.code); selTask = t; selWbs = null; selected = new Set(els); renderGantt(); paint(); showInfo();
+  status(`${els.length} peça(s) ligada(s) a ${t.code}`);
+});
+$('tUnl').onchange = () => { tree = null; renderTree(); };
+
 // ---------- faixa de comandos ----------
 document.querySelectorAll('.rb-tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.rb-tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
@@ -819,7 +935,8 @@ const CMD = {
   clip: () => toggleClip(), clipSel: () => clipToSel(), clipClear: () => clipClear(),
   measure: () => setMeasuring(!measuring), measureClear: () => clearMeasures(),
   fitSel: () => fitSel(), viewTop: () => viewDir(0, 1, 0.0001), viewFront: () => viewDir(0, 0, 1), viewIso: () => viewDir(1, 0.75, 1),
-  look: () => openLook()
+  look: () => openLook(), rules: () => openRules(),
+  selUnlinked: () => { const s = elements.filter(e => !e.start); selected = new Set(s); selTask = null; selWbs = null; renderGantt(); paint(); showInfo(); status(`${s.length} peça(s) sem atividade selecionada(s)`); }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && !b.disabled && CMD[b.dataset.cmd]) CMD[b.dataset.cmd](b); });
 // ---------- divisórias arrastáveis ----------

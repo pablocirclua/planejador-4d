@@ -28,7 +28,20 @@ export function readXer(buf) {
   const wbs = new Map((t.PROJWBS || []).map(w => [w.wbs_id, { id: w.wbs_id, short: w.wbs_short_name, name: w.wbs_name, parent: w.parent_wbs_id, kids: [], tasks: [] }]));
   for (const w of wbs.values()) wbs.get(w.parent)?.kids.push(w);
   for (const k of tasks) wbs.get(k.wbs)?.tasks.push(k);
+  // códigos de atividade e campos do usuário (UDF): servem para as regras de vínculo
+  const attrNames = new Set();
+  const codeType = new Map((t.ACTVTYPE || []).map(r => [r.actv_code_type_id, r.actv_code_type]));
+  const codeVal = new Map((t.ACTVCODE || []).map(r => [r.actv_code_id, r.short_name || r.actv_code_name]));
+  for (const r of t.TASKACTV || []) {
+    const k = byTask.get(r.task_id), ty = codeType.get(r.actv_code_type_id), v = codeVal.get(r.actv_code_id);
+    if (k && ty && v) { (k.attrs ||= {})[ty] = v; attrNames.add(ty); }
+  }
+  const udf = new Map((t.UDFTYPE || []).filter(r => r.table_name === 'TASK').map(r => [r.udf_type_id, r.udf_type_label || r.udf_type_name]));
+  for (const r of t.UDFVALUE || []) {
+    const k = byTask.get(r.fk_id), ty = udf.get(r.udf_type_id), v = r.udf_text || r.udf_number || (r.udf_date || '').slice(0, 10);
+    if (k && ty && v) { (k.attrs ||= {})[ty] = v; attrNames.add(ty); }
+  }
   const proj = (t.PROJECT || [])[0] || {};
   return { tasks, wbs, project: proj.proj_short_name || '', calendars, defaultCal: proj.clndr_id,
-    dataDate: proj.last_recalc_date || proj.plan_start_date, lagCal: /Successor/.test(opt.sched_calendar_on_relationship_lag || '') ? 'succ' : 'pred', source: 'p6' };
+    dataDate: proj.last_recalc_date || proj.plan_start_date, lagCal: /Successor/.test(opt.sched_calendar_on_relationship_lag || '') ? 'succ' : 'pred', source: 'p6', attrNames: [...attrNames].sort() };
 }
