@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { readFbxMeta } from './fbxmeta.js';
+import { loadIfc as readIfc } from './ifc.js';
 import { readXer } from './xer.js';
 import { readMspdi } from './mspdi.js';
 import { parseCalendar, schedule, toMin, fromMin } from './cpm.js';
@@ -102,6 +103,21 @@ async function loadFbx(file) {
   relink();
 }
 
+async function loadIfc(file) {
+  status(`Lendo ${file.name}…`); await tick();
+  const { group, items } = await readIfc(await file.arrayBuffer(), file.name, (i, n) => status(`Lendo ${file.name}… ${Math.round(i / n * 100)}%`));
+  for (const it of items) {
+    const info = elementInfo(it.props);
+    const el = { info, meshes: it.meshes, file: file.name, props: it.props };
+    for (const m of it.meshes) { m.userData.orig = m.material; m.userData.el = el; }
+    elements.push(el);
+  }
+  root.add(group);
+  files.push(file.name);
+  fit();
+  relink();
+}
+
 function fit() {
   root.position.set(0, 0, 0); root.updateMatrixWorld(true);
   // enquadra pelo miolo do modelo (percentis 5–95), ignorando peças soltas longe da obra
@@ -112,7 +128,7 @@ function fit() {
   const lo = new THREE.Vector3(q('x', .05), q('y', .05), q('z', .05)), hi = new THREE.Vector3(q('x', .95), q('y', .95), q('z', .95));
   const core = new THREE.Box3();
   root.traverse(m => { if (m.isMesh) { box.setFromObject(m); box.getCenter(v); if (v.x >= lo.x - 1 && v.y >= lo.y - 1 && v.z >= lo.z - 1 && v.x <= hi.x + 1 && v.y <= hi.y + 1 && v.z <= hi.z + 1) core.union(box); } });
-  const c = core.getCenter(new THREE.Vector3()), s = Math.max(core.getSize(v).length(), 100);
+  const c = core.getCenter(new THREE.Vector3()), s = core.getSize(v).length() || 10;
   root.position.copy(c).multiplyScalar(-1); root.updateMatrixWorld(true);
   camera.near = s / 2000; camera.far = s * 200; camera.updateProjectionMatrix();
   camera.position.set(s * 0.9, s * 0.65, s * 0.9); controls.target.set(0, 0, 0); controls.update();
@@ -325,7 +341,8 @@ function showInfo() {
   }
   const acts = document.createElement('div'); acts.className = 'acts';
   if (els.length) {
-    if (els.length === 1) acts.append(btn('Selecionar o tag inteiro', () => { selected = new Set(elements.filter(e => e.info.tag === els[0].info.tag)); paint(); showInfo(); }));
+    if (els.length === 1 && els[0].info.tag) acts.append(btn('Selecionar o tag inteiro', () => { selected = new Set(elements.filter(e => e.info.tag === els[0].info.tag)); paint(); showInfo(); }));
+    if (els.length === 1 && els[0].info.ifc && els[0].props) acts.append(btn('Selecionar a mesma classe', () => { selected = new Set(elements.filter(e => e.file === els[0].file && e.info.ifc === els[0].info.ifc)); paint(); showInfo(); }));
     if (selTask && xer) acts.append(btn(`Ligar ${els.length === 1 ? 'a peça' : 'as ' + els.length + ' peças'} a ${selTask.code}`, () => setManual(els, selTask.code), true));
     if (els.some(e => e.start)) acts.append(btn('Desvincular', () => setManual(els, '')));
     if (els.some(e => e.manual)) acts.append(btn('Voltar à regra automática', () => setManual(els, undefined)));
@@ -365,8 +382,8 @@ async function handle(list) {
     expanded = new Set(); selTask = null; cpmInfo = null;
     try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
   }
-  for (const f of arr.filter(f => /\.fbx$/i.test(f.name))) {
-    try { await loadFbx(f); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
+  for (const f of arr.filter(f => /\.(fbx|ifc)$/i.test(f.name))) {
+    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : loadFbx(f)); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
   }
   relink();
   status(`${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}`);

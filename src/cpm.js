@@ -35,7 +35,7 @@ export function parseCalendar(data, base) {
   const week = base ? base.week.map(x => x.slice()) : Array.from({ length: 7 }, (_, d) => d === 0 || d === 6 ? [] : [[480, 960]]);
   const exc = new Map(base ? base.exc : []);
   const find = (nodes, n) => { for (const x of nodes || []) { if (x.name === n) return x; const y = find(x.kids, n); if (y) return y; } };
-  let tree = []; try { tree = parseTree(data || ''); } catch (e) { if (typeof process !== "undefined" && process.env?.CPM_DEBUG) console.log("cal", e); }
+  let tree = []; try { tree = parseTree(data || ''); } catch { /* calendário ilegível: usa padrão */ }
   const dow = find(tree, 'DaysOfWeek');
   if (dow) for (const d of dow.kids) { const n = +d.name; if (n >= 1 && n <= 7) week[n - 1] = intervals(d.kids); }
   const ex = find(tree, 'Exceptions');

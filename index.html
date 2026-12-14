@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Protótipo 4D</title>
-<meta name="claude:search" content="Protótipo de simulação 4D de obra que roda no navegador. A pessoa abre modelos 3D em FBX e um cronograma do Primavera P6 (XER) ou do MS Project (XML); o programa vincula os elementos às atividades por código, permite ligar peças à mão e reproduz a construção ao longo do tempo, com Gantt por EAP ao lado. Parecido com ferramentas de planejamento 4D BIM.">
+<meta name="claude:search" content="Protótipo de simulação 4D de obra que roda no navegador. A pessoa abre modelos 3D em FBX ou IFC e um cronograma do Primavera P6 (XER) ou do MS Project (XML); o programa vincula os elementos às atividades por código, calcula o caminho crítico (CPM) com os calendários do cronograma, permite editar durações, permite ligar peças à mão e reproduz a construção ao longo do tempo, com Gantt por EAP ao lado. Parecido com ferramentas de planejamento 4D BIM.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -66,12 +66,12 @@ label.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;min-heig
 <body>
 <header>
   <h1>Protótipo 4D <small id="proj"></small></h1>
-  <label class="btn">Abrir modelos FBX<input id="fFbx" type="file" accept=".fbx" multiple></label>
+  <label class="btn">Abrir modelos (FBX ou IFC)<input id="fFbx" type="file" accept=".fbx,.ifc" multiple></label>
   <label class="btn">Abrir cronograma (XER ou XML)<input id="fXer" type="file" accept=".xer,.xml"></label>
 </header>
 <main>
   <section id="view">
-    <div id="drop"><b>Arraste aqui os arquivos FBX e o XER</b><span>Cronograma em XER (Primavera P6) ou XML (MS Project). Tudo é lido no seu computador; nada é enviado para a internet.</span></div>
+    <div id="drop"><b>Arraste aqui os modelos (FBX ou IFC) e o cronograma</b><span>Cronograma em XER (Primavera P6) ou XML (MS Project). Tudo é lido no seu computador; nada é enviado para a internet.</span></div>
     <div id="legend" hidden></div>
   </section>
   <aside>

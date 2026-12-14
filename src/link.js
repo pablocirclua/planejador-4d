@@ -2,8 +2,8 @@
 const P = (p, ...keys) => { for (const k of keys) if (p[k] !== undefined && p[k] !== '' && p[k] !== '-') return String(p[k]); return ''; };
 
 export function elementInfo(p) {
-  const tag = P(p, 'AA_TagIdentity - TagNumber', 'AutoCAD - Tag');
-  if (!tag) return null;
+  const tag = P(p, 'AA_TagIdentity - TagNumber', 'AutoCAD - Tag', 'Element - Tag');
+  if (!tag && !p._ifc) return null; // no IFC toda peça vira elemento (pode ser vinculada à mão)
   return {
     tag,
     disc: P(p, 'AA_TagIdentity - DisciplineCode', 'AutoCAD - DisciplineCode'),
@@ -45,6 +45,7 @@ export function buildLinker(xer) {
   }
   const cache = new Map();
   return function link(el) {
+    if (!el.tag) return null;
     const key = el.sub + '|' + el.tag + '|' + el.disc + '|' + el.type;
     if (cache.has(key)) return cache.get(key);
     let res = null;
