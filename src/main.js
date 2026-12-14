@@ -1,3 +1,8 @@
+import '@fontsource/inter/latin-400.css';
+import '@fontsource/inter/latin-500.css';
+import '@fontsource/inter/latin-600.css';
+import '@fontsource/space-grotesk/latin-500.css';
+import '@fontsource/space-grotesk/latin-600.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
@@ -7,11 +12,13 @@ import { readXer } from './xer.js';
 import { readMspdi } from './mspdi.js';
 import { parseCalendar, schedule, toMin, fromMin } from './cpm.js';
 import { elementInfo, buildLinker } from './link.js';
+import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './platform.js';
+import { exportVideo } from './video.js';
 
 {
 const $ = id => document.getElementById(id);
 const view = $('view');
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 view.prepend(renderer.domElement);
 const scene = new THREE.Scene();
@@ -32,6 +39,7 @@ const M = {
 };
 
 let xer = null, elements = [], tasksLinked = [], t0 = 0, t1 = 0, cur = 0, playing = false, selected = new Set(), files = [];
+let loaded = { schedule: null, models: [] }; // arquivos abertos (nome e, no desktop, caminho)
 let selTask = null, onlyModel = true, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
 const keyOf = el => el.info.guid ? 'g:' + el.info.guid : 'n:' + el.file + '|' + el.info.tag + '|' + el.info.name;
 const store = { get() { try { return new Map(JSON.parse(localStorage.getItem('p4d-manual-v1') || '[]')); } catch { return new Map(); } },
@@ -379,16 +387,115 @@ async function handle(list) {
     status(`Lendo ${f.name}…`); await tick();
     try { xer = /\.xml$/i.test(f.name) ? readMspdi(await f.arrayBuffer()) : readXer(await f.arrayBuffer()); }
     catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
-    expanded = new Set(); selTask = null; cpmInfo = null;
+    expanded = new Set(); selTask = null; cpmInfo = null; loaded.schedule = { name: f.name, path: f.path || null };
     try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
   }
   for (const f of arr.filter(f => /\.(fbx|ifc)$/i.test(f.name))) {
-    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : loadFbx(f)); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
+    if (files.includes(f.name)) { status(`${f.name} já está aberto`); continue; }
+    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
   }
   relink();
   status(`${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}`);
 }
 $('fFbx').onchange = e => handle(e.target.files);
+if (isDesktop) { // no desktop usa a janela nativa, que dá o caminho do arquivo (para reabrir o projeto depois)
+  document.body.classList.add('desktop');
+  $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc'], true)); };
+  $('fXer').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir cronograma', 'Cronograma', ['xer', 'xml'], false)); };
+  $('fPrj').onclick = async e => { e.preventDefault(); const [f] = await pickFiles('Abrir projeto', 'Projeto 4D', ['p4d'], false); if (f) openProject(f); };
+}
+$('fPrj').onchange = e => { if (e.target.files[0]) openProject(e.target.files[0]); e.target.value = ''; };
+
+// ---------- projeto (.p4d): arquivos usados, vínculos manuais, durações editadas e vista ----------
+let projPath = null;
+$('savePrj').onclick = async () => {
+  const name = (loaded.schedule?.name || 'projeto').replace(/\.[^.]+$/, '');
+  const data = (where) => ({
+    formato: 'planejador-4d', versao: 1, salvoEm: new Date().toISOString(),
+    cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
+    vinculosManuais: [...manual], duracoes: [...durEdits],
+    vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
+  });
+  const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
+  // no desktop o caminho relativo depende de onde o projeto vai ser salvo; grava, e regrava com os relativos
+  const enc = o => new TextEncoder().encode(JSON.stringify(o, null, 1));
+  const path = await saveBytes(projPath ? projPath.split(/[\\/]/).pop() : name + '.p4d', enc(data(null)), 'Projeto 4D', ['p4d']);
+  if (!path) return;
+  if (isDesktop) { projPath = path; await saveBytesTo(path, enc(data(path))); }
+  status(`Projeto salvo: ${path.split(/[\\/]/).pop()}`);
+};
+async function saveBytesTo(path, bytes) {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('gravar_arquivo', bytes, { headers: { caminho: encodeURIComponent(path) } });
+}
+async function openProject(file) {
+  let p;
+  try { p = JSON.parse(await file.text()); if (p.formato !== 'planejador-4d') throw new Error('não é um projeto do Planejador 4D'); }
+  catch (err) { status(`Erro ao abrir ${file.name}: ${err.message}`); return; }
+  manual = new Map(p.vinculosManuais || []); store.set(manual);
+  durEdits = new Map(p.duracoes || []); durStore.set(durEdits);
+  if (file.path) projPath = file.path;
+  const want = [p.cronograma, ...(p.modelos || [])].filter(Boolean);
+  const missing = [];
+  if (isDesktop && file.path) { // reabre os arquivos sozinho: primeiro pelo caminho relativo ao projeto, depois pelo absoluto
+    const got = [];
+    for (const r of want) {
+      if (r === p.cronograma ? loaded.schedule?.name === r.nome : files.includes(r.nome)) continue;
+      let f = null;
+      for (const c of [r.relativo && joinPath(file.path, r.relativo), r.caminho].filter(Boolean)) { try { status(`Lendo ${r.nome}…`); f = await readPath(c); break; } catch { /* tenta o próximo */ } }
+      f ? got.push(f) : missing.push(r.nome);
+    }
+    if (got.length) await handle(got);
+  } else for (const r of want) if (r === p.cronograma ? loaded.schedule?.name !== r.nome : !files.includes(r.nome)) missing.push(r.nome);
+  if (xer) { cpmInfo = null; runCpm(); }
+  relink(); showInfo();
+  const v = p.vista;
+  if (v && elements.length) {
+    root.position.fromArray(v.origem); root.updateMatrixWorld(true);
+    camera.position.fromArray(v.camera); controls.target.fromArray(v.alvo); controls.update();
+    if (v.data && t1 > t0) { cur = Math.min(Math.max(v.data, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); }
+  }
+  status(missing.length ? `Projeto aberto. Abra agora: ${missing.join(', ')}` : `Projeto ${file.name} aberto`);
+}
+
+// ---------- vídeo ----------
+let vidCancel = false;
+$('vidBtn').onclick = () => { if (!xer || !elements.some(e => e.start)) { status('Abra o modelo e o cronograma antes de gerar o vídeo'); return; } $('vidDlg').showModal(); };
+$('vidClose').onclick = () => { vidCancel = true; $('vidDlg').close(); };
+$('vidGo').onclick = async () => {
+  const [w, h] = $('vidRes').value.split('x').map(Number), secs = +$('vidLen').value, fps = 30;
+  const go = $('vidGo'); go.disabled = true; vidCancel = false; playing = false; $('play').textContent = 'Reproduzir';
+  const saved = { cur, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio() };
+  renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  const title = (xer.project || loaded.schedule?.name || '');
+  try {
+    const r = await exportVideo({
+      width: w, height: h, fps, frames: secs * fps, isCancelled: () => vidCancel,
+      onProgress: f => { $('vidProg').value = f; $('vidMsg').textContent = `Gerando… ${Math.round(f * 100)}%`; },
+      drawFrame: (i, n, ctx) => {
+        cur = t0 + (t1 - t0) * i / Math.max(1, n - 1);
+        paint(); controls.update(); renderer.render(scene, camera);
+        ctx.fillStyle = '#eef2ff'; ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(renderer.domElement, 0, 0, w, h);
+        const u = h / 720, lk = elements.filter(e => e.start), done = lk.filter(e => cur > e.end).length;
+        ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(24 * u, 24 * u, 430 * u, 104 * u);
+        ctx.fillStyle = '#0b0b0f'; ctx.font = `600 ${34 * u}px "Space Grotesk", sans-serif`; ctx.fillText(fmt(new Date(cur)), 44 * u, 70 * u);
+        ctx.font = `${18 * u}px Inter, sans-serif`; ctx.fillStyle = '#5a6072';
+        ctx.fillText(`${Math.round(done / lk.length * 100)}% construído · ${title}`.slice(0, 48), 44 * u, 104 * u);
+        ctx.fillStyle = '#d6dcf0'; ctx.fillRect(0, h - 8 * u, w, 8 * u); ctx.fillStyle = '#1240e0'; ctx.fillRect(0, h - 8 * u, w * i / Math.max(1, n - 1), 8 * u);
+        let x = 24 * u; ctx.font = `${16 * u}px Inter, sans-serif`;
+        for (const [, [nm, c]] of Object.entries(DISC)) { ctx.fillStyle = c; ctx.fillRect(x, h - 40 * u, 14 * u, 14 * u); ctx.fillStyle = '#0b0b0f'; ctx.fillText(nm, x + 20 * u, h - 28 * u); x += ctx.measureText(nm).width + 48 * u; }
+      }
+    });
+    if (r) {
+      $('vidMsg').textContent = 'Salvando…';
+      const path = await saveBytes(`simulacao-4d.${r.ext}`, r.bytes, 'Vídeo', [r.ext]);
+      $('vidMsg').textContent = path ? `Vídeo salvo: ${path.split(/[\\/]/).pop()} (${(r.bytes.length / 1e6).toFixed(1)} MB)` : 'Cancelado';
+    } else $('vidMsg').textContent = 'Cancelado';
+  } catch (err) { console.error(err); $('vidMsg').textContent = 'Erro: ' + err.message; }
+  renderer.setPixelRatio(saved.pr); resize(); cur = saved.cur; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000; paint();
+  go.disabled = false;
+};
 $('fXer').onchange = e => handle(e.target.files);
 view.addEventListener('dragover', e => e.preventDefault());
 view.addEventListener('drop', e => { e.preventDefault(); handle(e.dataTransfer.files); });

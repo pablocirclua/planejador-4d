@@ -5,16 +5,23 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/space-grotesk": "^5.3.1",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@types/three": "^0.187.0",
+    "mediabunny": "^1.66.7",
     "three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.3",
     "web-ifc": "^0.0.81"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "vite-plugin-singlefile": "^2.3.4"
   },
   "private": true,

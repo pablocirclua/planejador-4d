@@ -3,10 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Protótipo 4D</title>
+<title>Planejador 4D</title>
 <meta name="claude:search" content="Protótipo de simulação 4D de obra que roda no navegador. A pessoa abre modelos 3D em FBX ou IFC e um cronograma do Primavera P6 (XER) ou do MS Project (XML); o programa vincula os elementos às atividades por código, calcula o caminho crítico (CPM) com os calendários do cronograma, permite editar durações, permite ligar peças à mão e reproduz a construção ao longo do tempo, com Gantt por EAP ao lado. Parecido com ferramentas de planejamento 4D BIM.">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0b0f,#e8ebf5);--mut:light-dark(#5a6072,#97a0b8);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d6dcf0,#252d46);--cob:#1240e0;--acc:light-dark(#e2600a,#ff8a3d)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -26,6 +24,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,420px);min-he
 #drop{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;gap:10px;color:var(--mut)}
 #drop b{font:600 28px/1.1 'Space Grotesk',sans-serif;color:var(--ink)}
 #drop.hide{display:none}
+#legend[hidden]{display:none}
 #legend{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px 14px;background:color-mix(in srgb,var(--bg) 88%,transparent);padding:8px 12px;border-radius:6px;font-size:13px}
 #legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 aside{border-left:1px solid var(--line);display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto;min-height:0}
@@ -59,13 +58,20 @@ footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px
 select{font:500 14px Inter,sans-serif;min-height:40px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);padding:0 8px}
 label.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;min-height:40px}
 #status{font-size:13px;color:var(--mut)}
+dialog{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:min(480px,92vw);padding:0 18px 18px}
+dialog::backdrop{background:#0008}
+dialog h2{margin:0 -18px 12px;border-radius:8px 8px 0 0}
+dialog label{display:grid;gap:4px;margin:10px 0;color:var(--mut);font-size:13px}
+dialog progress{width:100%;margin-top:8px;accent-color:var(--cob)}
 @media(max-width:860px){body{overflow:auto;grid-template-rows:auto auto auto}main{grid-template-columns:1fr}#view{height:60vh}aside{border-left:0;max-height:none}#gantt{max-height:50vh}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <header>
-  <h1>Protótipo 4D <small id="proj"></small></h1>
+  <h1>Planejador 4D <small id="proj"></small></h1>
+  <label class="btn">Abrir projeto<input id="fPrj" type="file" accept=".p4d"></label>
+  <button id="savePrj" class="btn">Salvar projeto</button>
   <label class="btn">Abrir modelos (FBX ou IFC)<input id="fFbx" type="file" accept=".fbx,.ifc" multiple></label>
   <label class="btn">Abrir cronograma (XER ou XML)<input id="fXer" type="file" accept=".xer,.xml"></label>
 </header>
@@ -88,8 +94,18 @@ label.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;min-heig
   <input id="slider" type="range" min="0" max="1000" value="0" disabled aria-label="Data da simulação">
   <select id="speed" aria-label="Velocidade"><option value="7">1 semana/s</option><option value="30" selected>1 mês/s</option><option value="120">4 meses/s</option></select>
   <label class="chk"><input id="ghost" type="checkbox" checked> Mostrar o que falta como fantasma</label>
+  <button id="vidBtn">Exportar vídeo</button>
   <span id="status"></span>
 </footer>
+<dialog id="vidDlg" aria-labelledby="vidH">
+  <h2 id="vidH">Exportar vídeo da simulação</h2>
+  <p>O vídeo usa a vista atual da câmera e vai do início ao fim das atividades com peças, com a data na tela.</p>
+  <label>Resolução <select id="vidRes"><option value="1280x720">1280 × 720 (HD)</option><option value="1920x1080" selected>1920 × 1080 (Full HD)</option></select></label>
+  <label>Duração <select id="vidLen"><option value="10">10 segundos</option><option value="20" selected>20 segundos</option><option value="40">40 segundos</option><option value="60">1 minuto</option></select></label>
+  <progress id="vidProg" value="0" max="1"></progress>
+  <p id="vidMsg" role="status"></p>
+  <div class="acts"><button id="vidGo" class="pri">Gerar vídeo</button><button id="vidClose">Fechar</button></div>
+</dialog>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

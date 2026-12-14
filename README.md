@@ -22,3 +22,24 @@ npm run build    # gera dist/index.html (arquivo único)
 Caminho crítico (CPM) e edição do Gantt, leitura de IFC, app de desktop com Tauri (salvar projeto, exportar vídeo) e instalador do Windows gerado pelo GitHub Actions.
 
 Dados de obra (FBX, XER, IFC) ficam fora do repositório; veja `.gitignore`.
+
+
+## Programa desktop (Windows)
+
+O programa desktop usa [Tauri 2](https://tauri.app) (gratuito, MIT/Apache). A interface é a mesma do protótipo web; no desktop os
+arquivos são abertos pela janela do Windows, e o projeto (`.p4d`) guarda o caminho dos modelos e do cronograma para reabrir tudo sozinho.
+
+- **Gerar o instalador:** aba *Actions* do GitHub → *Instalador Windows* → *Run workflow*. Ao terminar, o instalador
+  (`.exe` e `.msi`) fica em *Artifacts* na página da execução. Marcando uma versão (`git tag v0.2.0 && git push --tags`),
+  o instalador também vai para uma *Release* em rascunho.
+- **Rodar no seu computador (desenvolvimento):** instale Node 22 e Rust, depois `npm ci` e `npm run tauri dev`.
+
+## Projeto `.p4d`
+
+Arquivo JSON com: cronograma e modelos usados (nome, caminho absoluto e relativo ao projeto), vínculos manuais (por GUID),
+durações editadas (por código da atividade) e a vista da câmera/data. Não guarda o conteúdo dos modelos nem do cronograma.
+
+## Vídeo
+
+*Exportar vídeo* gera um MP4 (H.264) quadro a quadro, do início ao fim das atividades com peças, com data e legenda na tela.
+Usa WebCodecs + [Mediabunny](https://mediabunny.dev) (MPL-2.0).
