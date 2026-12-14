@@ -8,6 +8,8 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - Leitura de XER (`src/xer.js`) e de MS Project XML (`src/mspdi.js`).
 - Vínculo automático (`src/link.js`): EAP do P6 (área > subárea > tag > disciplina), tipo da peça escolhe a atividade, "Elevação NN" dividida por faixa de altura; regra geral pelo código da atividade.
 - Gantt pela EAP, simulação no tempo, vínculo manual guardado por GUID.
+- Ferramentas 3D (aba *Vista 3D*): árvore de peças (arquivo › disciplina › tag) com busca e olho para ocultar, isolar/ocultar/mostrar tudo (teclas I e H), caixa de corte e "cortar pela seleção", medição de distância (unidade lida do FBX: `UnitScaleFactor`; IFC em metros), vistas topo/frente/isométrica, exportar imagem PNG.
+- Perfis de aparência por atividade (Construção, Demolição, Temporária) com cores ajustáveis; ficam salvos no projeto `.p4d` (`perfis`, `aparencia`, `ocultas`).
 
 ## Rodar
 
@@ -19,7 +21,7 @@ npm run build    # gera dist/index.html (arquivo único)
 
 ## Próximos passos
 
-Caminho crítico (CPM) e edição do Gantt, leitura de IFC, app de desktop com Tauri (salvar projeto, exportar vídeo) e instalador do Windows gerado pelo GitHub Actions.
+Fase 1 restante: importação de MPP (via MPXJ) e ajustes vindos dos testes. Depois, fase 2 (planejamento completo) e fase 3 (custos 5D).
 
 Dados de obra (FBX, XER, IFC) ficam fora do repositório; veja `.gitignore`.
 

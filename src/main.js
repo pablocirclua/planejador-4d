@@ -29,8 +29,18 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(1, 2, 1.
 const root = new THREE.Group(); scene.add(root);
 
 const DISC = { C: ['Civil', '#e2600a'], S: ['Estrutura metálica', '#1240e0'], M: ['Mecânica', '#0f9d58'] };
+// perfis de aparência: cores de cada situação (ficam salvas no navegador e no projeto)
+const LOOK0 = { C: '#e2600a', S: '#1240e0', M: '#0f9d58', doneMode: 'orig', done: '#9aa3b5', demo: '#d01c1c', temp: '#f2a900' };
+const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
+const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+let look = { ...LOOK0, ...jget('p4d-look-v1', {}) };
+let profiles = new Map(jget('p4d-prof-v1', [])); // código da atividade -> 'demo' | 'temp' (sem registro = construção)
+const PROF = { build: 'Construção', demo: 'Demolição', temp: 'Temporária' };
 const M = {
   doing: Object.fromEntries(Object.entries(DISC).map(([k, [, c]]) => [k, new THREE.MeshLambertMaterial({ color: c })])),
+  done: new THREE.MeshLambertMaterial({ color: LOOK0.done }),
+  demo: new THREE.MeshLambertMaterial({ color: LOOK0.demo }),
+  temp: new THREE.MeshLambertMaterial({ color: LOOK0.temp }),
   ghost: new THREE.MeshBasicMaterial({ color: 0x8a93ad, transparent: true, opacity: 0.08, depthWrite: false }),
   unlinked: new THREE.MeshLambertMaterial({ color: 0xa3a9b8, transparent: true, opacity: 0.35, depthWrite: false }),
   sel: new THREE.MeshLambertMaterial({ color: 0xffc400, emissive: 0x553300 })
@@ -39,6 +49,7 @@ const M = {
 let xer = null, elements = [], tasksLinked = [], t0 = 0, t1 = 0, cur = 0, playing = false, selected = new Set(), files = [];
 let loaded = { schedule: null, models: [] }; // arquivos abertos (nome e, no desktop, caminho)
 let selWbs = null, showCrit = false;
+let hidden = new Set(), isolated = null; // peças ocultas / isoladas pelo usuário (só visualização)
 let selTask = null, onlyModel = true, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
 const keyOf = el => el.info.guid ? 'g:' + el.info.guid : 'n:' + el.file + '|' + el.info.tag + '|' + el.info.name;
 const store = { get() { try { return new Map(JSON.parse(localStorage.getItem('p4d-manual-v1') || '[]')); } catch { return new Map(); } },
@@ -89,6 +100,7 @@ async function loadFbx(file) {
   const meta = readFbxMeta(buf);
   const group = new FBXLoader().parse(buf, '');
   group.name = file.name;
+  group.userData.mpu = (meta.unitScale || 1) / 100; // FBX guarda centímetros por unidade
   const byNode = new Map();
   group.traverse(o => {
     if (o.isLine || o.isPoints) { o.visible = false; return; }
@@ -119,30 +131,44 @@ async function loadIfc(file) {
     for (const m of it.meshes) { m.userData.orig = m.material; m.userData.el = el; }
     elements.push(el);
   }
+  group.userData.mpu = 1; // web-ifc entrega a geometria em metros
   root.add(group);
   files.push(file.name);
   fit();
   relink();
 }
 
-function fit() {
-  root.position.set(0, 0, 0); root.updateMatrixWorld(true);
-  // enquadra pelo miolo do modelo (percentis 5–95), ignorando peças soltas longe da obra
-  const cs = [], box = new THREE.Box3(), v = new THREE.Vector3();
-  root.traverse(m => { if (m.isMesh) { box.setFromObject(m); if (!box.isEmpty()) cs.push(box.getCenter(new THREE.Vector3())); } });
-  if (!cs.length) return;
+// caixa do miolo de um conjunto de malhas (percentis 5–95 dos centros), ignorando peças soltas longe da obra
+function coreOf(meshes) {
+  const cs = [], box = new THREE.Box3(), v = new THREE.Vector3(), boxes = [];
+  for (const m of meshes) { // só a geometria da própria malha (setFromObject somaria os filhos, que no FBX podem ser outras peças)
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    box.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); if (!box.isEmpty()) { boxes.push(box.clone()); cs.push(box.getCenter(new THREE.Vector3())); } }
+  if (!cs.length) return null;
   const q = (ax, f) => { const a = cs.map(c => c[ax]).sort((x, y) => x - y); return a[Math.floor((a.length - 1) * f)]; };
   const lo = new THREE.Vector3(q('x', .05), q('y', .05), q('z', .05)), hi = new THREE.Vector3(q('x', .95), q('y', .95), q('z', .95));
   const core = new THREE.Box3();
-  root.traverse(m => { if (m.isMesh) { box.setFromObject(m); box.getCenter(v); if (v.x >= lo.x - 1 && v.y >= lo.y - 1 && v.z >= lo.z - 1 && v.x <= hi.x + 1 && v.y <= hi.y + 1 && v.z <= hi.z + 1) core.union(box); } });
+  boxes.forEach((b, i) => { v.copy(cs[i]); if (v.x >= lo.x - 1 && v.y >= lo.y - 1 && v.z >= lo.z - 1 && v.x <= hi.x + 1 && v.y <= hi.y + 1 && v.z <= hi.z + 1) core.union(b); });
+  return core.isEmpty() ? null : core;
+}
+let coreBox = null; // miolo do modelo, em coordenadas do grupo raiz (para a caixa de corte)
+function fit() {
+  root.position.set(0, 0, 0); root.updateMatrixWorld(true);
+  // enquadra pelo miolo do modelo, ignorando peças soltas longe da obra
+  const ms = []; root.traverse(m => { if (m.isMesh) ms.push(m); });
+  const core = coreOf(ms), v = new THREE.Vector3();
+  if (!core) return;
+  coreBox = core.clone(); clearMeasures();
   const c = core.getCenter(new THREE.Vector3()), s = core.getSize(v).length() || 10;
   root.position.copy(c).multiplyScalar(-1); root.updateMatrixWorld(true);
   camera.near = s / 2000; camera.far = s * 200; camera.updateProjectionMatrix();
   camera.position.set(s * 0.9, s * 0.65, s * 0.9); controls.target.set(0, 0, 0); controls.update();
   $('drop').classList.add('hide');
+  updClip();
 }
 
 function relink() {
+  tree = null;
   for (const o of root.children) o.updateMatrixWorld(true);
   if (!xer) { for (const el of elements) el.link = null; paint(); return renderGantt(); }
   const link = buildLinker(xer);
@@ -195,6 +221,19 @@ function relink() {
   renderGantt(); paint();
 }
 
+function applyLook() {
+  for (const k of Object.keys(DISC)) M.doing[k].color.set(look[k]);
+  M.done.color.set(look.done); M.demo.color.set(look.demo); M.temp.color.set(look.temp);
+  jset('p4d-look-v1', look); updLegend();
+}
+const profOf = el => (el.task ? profiles.get(el.task.code) : el.tasksAll?.length ? profiles.get(el.tasksAll[0].code) : null) || 'build';
+function updLegend() {
+  const used = new Set(profiles.values());
+  $('legend').innerHTML = Object.entries(DISC).map(([k, [n]]) => `<span><i style="background:${look[k]}"></i>${n} em execução</span>`).join('') +
+    (used.has('demo') ? `<span><i style="background:${look.demo}"></i>Em demolição</span>` : '') + (used.has('temp') ? `<span><i style="background:${look.temp}"></i>Temporária em uso</span>` : '') +
+    (look.doneMode === 'cor' ? `<span><i style="background:${look.done}"></i>Concluído</span>` : '') +
+    '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>';
+}
 function stateOf(el) {
   if (!el.start) return 'unlinked';
   if (cur < el.start) return 'before';
@@ -210,10 +249,15 @@ function paint() {
     const st = el && xer ? stateOf(el) : 'orig';
     if (el && el.start) { linked++; }
     let mat = m.userData.orig, vis = true;
+    const pf = el && el.start ? profOf(el) : 'build';
     if (selected.has(el)) mat = M.sel;
+    else if (pf === 'demo') { if (st === 'doing') mat = M.demo; else if (st === 'done') vis = false; }
+    else if (pf === 'temp') { if (st === 'doing') mat = M.temp; else vis = false; }
     else if (st === 'before') { mat = M.ghost; vis = ghost; }
     else if (st === 'doing') mat = M.doing[el.info.disc] || M.doing.C;
+    else if (st === 'done' && look.doneMode === 'cor') mat = M.done;
     else if (st === 'unlinked' || (!el && xer)) mat = M.unlinked;
+    if (hidden.has(el) || (isolated && !isolated.has(el))) vis = false;
     if (m.material !== mat) m.material = mat;
     m.visible = vis;
   });
@@ -300,12 +344,20 @@ function showInfo() {
   const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
   const dlOf = rows => { const dl = document.createElement('dl'); for (const [k, v] of rows) if (v) dl.append(el('dt', '', k), el('dd', '', v)); return dl; };
   const btn = (txt, fn, primary) => { const b = el('button', primary ? 'pri' : '', txt); b.onclick = fn; return b; };
+  const profSel = (label, tasks, v) => {
+    const row = el('div', 'durrow'), lab = el('label', '', label), s = el('select', 'prof');
+    if (!v) s.append(new Option('(vários)', ''));
+    for (const [k, n] of Object.entries(PROF)) s.append(new Option(n, k));
+    s.value = v; s.onchange = () => s.value && setProfile(tasks, s.value);
+    lab.append(s); row.append(lab); return row;
+  };
   const dias = m => m === undefined ? '' : (m / 480).toFixed(1).replace('.', ',') + ' d';
   if (selTask) {
     const t = selTask;
     info.append(el('h3', '', 'Atividade'), el('b', 'tt', t.name));
     info.append(dlOf([['Código', t.code], ['Início', fmt(t.start)], ['Término', fmt(t.end)], ['Duração', dias(t.dur) + (durEdits.has(t.code) ? ' (editada; original ' + dias(t.dur0) + ')' : '')],
       ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)]]));
+    info.append(profSel('Tipo de atividade', [t], profiles.get(t.code) || 'build'));
     if (t.dur !== undefined && !/Mile/.test(t.type)) {
       const row = el('div', 'durrow');
       const lab = el('label', '', 'Nova duração (dias de 8 h)');
@@ -320,6 +372,9 @@ function showInfo() {
     const a = agg.get(selWbs) || {};
     info.append(el('h3', '', 'Grupo da EAP'), el('b', 'tt', selWbs.name));
     info.append(dlOf([['Código', selWbs.short], ['Início', isFinite(a.st) ? fmt(new Date(a.st)) : ''], ['Término', isFinite(a.en) ? fmt(new Date(a.en)) : ''], ['Atividades', String(a.tk || 0)], ['Peças ligadas', String(a.n || 0)]]));
+    const ts = []; const walk = w => { ts.push(...w.tasks); w.kids.forEach(walk); }; walk(selWbs);
+    const kinds = new Set(ts.map(t => profiles.get(t.code) || 'build'));
+    info.append(profSel('Tipo de todas as atividades do grupo', ts, kinds.size === 1 ? [...kinds][0] : ''));
   }
   if (cpmInfo && durEdits.size) {
     const p = el('p', 'delta');
@@ -351,6 +406,8 @@ function showInfo() {
   $('rbReset').disabled = !els.some(e => e.manual);
   $('rbTag').disabled = !(els.length === 1 && els[0].info.tag);
   $('rbSelTask').disabled = !(selTask && linkCount.get(selTask)?.length);
+  document.querySelectorAll('[data-needsel]').forEach(b => { b.disabled = !els.length; });
+  renderTree();
 }
 function setDur(t, mins) {
   mins === null ? durEdits.delete(t.code) : durEdits.set(t.code, mins);
@@ -366,8 +423,9 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
   const r = renderer.domElement.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
-  const hits = ray.intersectObject(root, true).filter(h => h.object.visible && h.object.isMesh);
+  const hits = ray.intersectObject(root, true).filter(h => h.object.visible && h.object.isMesh && !clipped(h.point));
   const hit = hits.find(h => h.object.material !== M.ghost) || hits[0]; // peças ainda não construídas também podem ser escolhidas
+  if (measuring) { if (hit) addMeasurePoint(hit); return; }
   const el = hit && hit.object.userData.el;
   if (e.shiftKey || e.ctrlKey || e.metaKey) { if (el) { selected.has(el) ? selected.delete(el) : selected.add(el); select([...selected]); } return; }
   select(el ? [el] : []);
@@ -406,7 +464,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], duracoes: [...durEdits],
+    vinculosManuais: [...manual], duracoes: [...durEdits], perfis: [...profiles], aparencia: look, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -428,6 +486,8 @@ async function openProject(file) {
   catch (err) { status(`Erro ao abrir ${file.name}: ${err.message}`); return; }
   manual = new Map(p.vinculosManuais || []); store.set(manual);
   durEdits = new Map(p.duracoes || []); durStore.set(durEdits);
+  profiles = new Map(p.perfis || []); jset('p4d-prof-v1', [...profiles]);
+  look = { ...LOOK0, ...(p.aparencia || {}) }; applyLook();
   if (file.path) projPath = file.path;
   const want = [p.cronograma, ...(p.modelos || [])].filter(Boolean);
   const missing = [];
@@ -442,7 +502,9 @@ async function openProject(file) {
     if (got.length) await handle(got);
   } else for (const r of want) if (r === p.cronograma ? loaded.schedule?.name !== r.nome : !files.includes(r.nome)) missing.push(r.nome);
   if (xer) { cpmInfo = null; runCpm(); }
-  relink(); showInfo();
+  relink();
+  const oc = new Set(p.ocultas || []); hidden = new Set(elements.filter(e => oc.has(keyOf(e)))); isolated = null;
+  paint(); showInfo();
   const v = p.vista;
   if (v && elements.length) {
     root.position.fromArray(v.origem); root.updateMatrixWorld(true);
@@ -462,26 +524,11 @@ $('vidGo').onclick = async () => {
   const go = $('vidGo'); go.disabled = true; vidCancel = false; setPlaying(false);
   const saved = { cur, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio() };
   renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
-  const title = (xer.project || loaded.schedule?.name || '');
   try {
     const r = await exportVideo({
       width: w, height: h, fps, frames: secs * fps, isCancelled: () => vidCancel,
       onProgress: f => { $('vidProg').value = f; $('vidMsg').textContent = `Gerando… ${Math.round(f * 100)}%`; },
-      drawFrame: (i, n, ctx) => {
-        cur = t0 + (t1 - t0) * i / Math.max(1, n - 1);
-        paint(); controls.update(); renderer.render(scene, camera);
-        { const gr = ctx.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#f9fafc'); gr.addColorStop(1, '#e9ecf2'); ctx.fillStyle = gr; ctx.fillRect(0, 0, w, h); }
-        ctx.drawImage(renderer.domElement, 0, 0, w, h);
-        const u = h / 720, lk = elements.filter(e => e.start), done = lk.filter(e => cur > e.end).length;
-        ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(24 * u, 24 * u, 430 * u, 104 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(24 * u, 24 * u, 6 * u, 104 * u);
-        ctx.fillStyle = '#0b0b0f'; ctx.font = `600 ${34 * u}px "Segoe UI", system-ui, sans-serif`; ctx.fillText(fmt(new Date(cur)), 44 * u, 70 * u);
-        ctx.font = `${18 * u}px "Segoe UI", system-ui, sans-serif`; ctx.fillStyle = '#5a6072';
-        ctx.fillText(`${Math.round(done / lk.length * 100)}% construído · ${title}`.slice(0, 48), 44 * u, 104 * u);
-        ctx.fillStyle = '#d6dcf0'; ctx.fillRect(0, h - 8 * u, w, 8 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(0, h - 8 * u, w * i / Math.max(1, n - 1), 8 * u);
-        if (logoImg.complete && logoImg.naturalWidth) { const lh = 52 * u, lw = lh * logoImg.naturalWidth / logoImg.naturalHeight; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(w - lw - 44 * u, 24 * u, lw + 20 * u, lh + 16 * u); ctx.drawImage(logoImg, w - lw - 34 * u, 32 * u, lw, lh); }
-        let x = 24 * u; ctx.font = `${16 * u}px "Segoe UI", system-ui, sans-serif`;
-        for (const [, [nm, c]] of Object.entries(DISC)) { ctx.fillStyle = c; ctx.fillRect(x, h - 40 * u, 14 * u, 14 * u); ctx.fillStyle = '#0b0b0f'; ctx.fillText(nm, x + 20 * u, h - 28 * u); x += ctx.measureText(nm).width + 48 * u; }
-      }
+      drawFrame: (i, n, ctx) => { cur = t0 + (t1 - t0) * i / Math.max(1, n - 1); drawComposite(ctx, w, h, i / Math.max(1, n - 1)); }
     });
     if (r) {
       $('vidMsg').textContent = 'Salvando…';
@@ -502,7 +549,10 @@ $('onlyModel').onchange = e => { onlyModel = e.target.checked; renderGantt(); pa
 $('q').oninput = e => { query = e.target.value.trim(); renderGantt(); paint(); };
 addEventListener('keydown', e => {
   if (e.target.matches('input,select,textarea')) return;
-  if (e.key === 'Escape') clearSel();
+  if (e.key === 'Escape') { if (measuring) setMeasuring(false); else clearSel(); }
+  else if (e.key === 'h' || e.key === 'H') hideSel();
+  else if (e.key === 'i' || e.key === 'I') isolateSel();
+  else if (e.key === 'f' || e.key === 'F') selected.size ? fitSel() : elements.length && fit();
   else if (e.key === ' ' && t1 > t0) { e.preventDefault(); setPlaying(!playing); }
 });
 let last = 0;
@@ -514,6 +564,239 @@ function setPlaying(on) {
   document.querySelectorAll('[data-play] path').forEach(p => p.setAttribute('d', on ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4l13 8-13 8z'));
 }
 const setCur = t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); };
+// ---------- quadro composto (imagem e vídeo): vista 3D + data, avanço, legenda, logo e medidas ----------
+function drawComposite(ctx, w, h, progress) {
+  const keep = selected; selected = new Set(); // a seleção (amarela) não entra na imagem nem no vídeo
+  paint(); controls.update(); renderer.render(scene, camera);
+  selected = keep;
+  { const gr = ctx.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#f9fafc'); gr.addColorStop(1, '#e9ecf2'); ctx.fillStyle = gr; ctx.fillRect(0, 0, w, h); }
+  ctx.drawImage(renderer.domElement, 0, 0, w, h);
+  const u = Math.sqrt(w * h / (1280 * 720)), F = (px, wt = '') => `${wt} ${px * u}px "Segoe UI", system-ui, sans-serif`, lk = elements.filter(e => e.start);
+  for (const m of measures) { // rótulos das medidas
+    const p = m.a.clone().add(m.b).multiplyScalar(0.5).project(camera); if (p.z > 1) continue;
+    const x = (p.x + 1) / 2 * w, y = (1 - p.y) / 2 * h, t = measText(m).main;
+    ctx.font = F(15, 600); const tw = ctx.measureText(t).width;
+    ctx.fillStyle = '#EC008B'; ctx.fillRect(x - tw / 2 - 7 * u, y - 11 * u, tw + 14 * u, 22 * u);
+    ctx.fillStyle = '#fff'; ctx.fillText(t, x - tw / 2, y + 5 * u);
+  }
+  if (xer && lk.length) {
+    const done = lk.filter(e => cur > e.end).length, title = xer.project || loaded.schedule?.name || '';
+    ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(24 * u, 24 * u, 430 * u, 104 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(24 * u, 24 * u, 6 * u, 104 * u);
+    ctx.fillStyle = '#0b0b0f'; ctx.font = F(34, 600); ctx.fillText(fmt(new Date(cur)), 44 * u, 70 * u);
+    ctx.font = F(18); ctx.fillStyle = '#5a6072';
+    ctx.fillText(`${Math.round(done / lk.length * 100)}% construído · ${title}`.slice(0, 48), 44 * u, 104 * u);
+    let x = 24 * u; ctx.font = F(16);
+    const used = new Set(profiles.values());
+    const items = [...Object.entries(DISC).map(([k, [nm]]) => [nm, look[k]]), ...(used.has('demo') ? [['Demolição', look.demo]] : []), ...(used.has('temp') ? [['Temporária', look.temp]] : [])];
+    for (const [nm, c] of items) { ctx.fillStyle = c; ctx.fillRect(x, h - 40 * u, 14 * u, 14 * u); ctx.fillStyle = '#0b0b0f'; ctx.fillText(nm, x + 20 * u, h - 28 * u); x += ctx.measureText(nm).width + 48 * u; }
+  }
+  if (progress !== undefined) { ctx.fillStyle = '#d6dcf0'; ctx.fillRect(0, h - 8 * u, w, 8 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(0, h - 8 * u, w * progress, 8 * u); }
+  if (logoImg.complete && logoImg.naturalWidth) { const lh = 52 * u, lw = lh * logoImg.naturalWidth / logoImg.naturalHeight; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(w - lw - 44 * u, 24 * u, lw + 20 * u, lh + 16 * u); ctx.drawImage(logoImg, w - lw - 34 * u, 32 * u, lw, lh); }
+}
+async function exportImage() {
+  if (!elements.length) { status('Abra um modelo antes de exportar a imagem'); return; }
+  // no mínimo 1920 px de largura, na proporção da vista
+  const vw = view.clientWidth, vh = view.clientHeight, k = Math.max(1, 1920 / vw), w = Math.round(vw * k), h = Math.round(vh * k);
+  const pr = renderer.getPixelRatio(); renderer.setPixelRatio(1); renderer.setSize(w, h, false);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  drawComposite(cv.getContext('2d'), w, h);
+  renderer.setPixelRatio(pr); resize(); paint();
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const d = xer && t1 > t0 ? new Date(cur).toISOString().slice(0, 10) : 'modelo';
+  try { const path = await saveBytes(`vista-4d-${d}.png`, bytes, 'Imagem PNG', ['png']); status(path ? `Imagem salva: ${path.split(/[\\/]/).pop()}` : 'Exportação cancelada'); }
+  catch (err) { status('Erro ao salvar a imagem: ' + err.message); }
+}
+
+// ---------- visibilidade: ocultar, isolar, mostrar tudo ----------
+function hideSel() { if (!selected.size) return; for (const e of selected) if (e) hidden.add(e); selected = new Set(); afterVis(); }
+function isolateSel() { if (!selected.size) return; isolated = new Set([...selected].filter(Boolean)); for (const e of isolated) hidden.delete(e); afterVis(); }
+function showAll() { hidden.clear(); isolated = null; afterVis(); }
+function afterVis() { paint(); showInfo(); const n = hidden.size; status(isolated ? `${isolated.size} peça(s) isolada(s)` : n ? `${n} peça(s) oculta(s)` : 'Todas as peças visíveis'); }
+
+// ---------- caixa de corte ----------
+const clipV = { x0: 0, x1: 1, y0: 0, y1: 1, z0: 0, z1: 1 };
+let clipOn = false;
+const planes = Array.from({ length: 6 }, () => new THREE.Plane());
+const clipHelper = new THREE.Box3Helper(new THREE.Box3(), 0xEC008B); clipHelper.visible = false; clipHelper.material.depthTest = false; clipHelper.renderOrder = 9; scene.add(clipHelper);
+const clipBase = () => coreBox ? coreBox.clone().translate(root.position) : null;
+function updClip() {
+  const b = clipBase();
+  document.querySelectorAll('[data-toggle=clip]').forEach(x => x.classList.toggle('on', clipOn));
+  $('clipPanel').hidden = !clipOn;
+  if (!clipOn || !b) { renderer.clippingPlanes = []; clipHelper.visible = false; return; }
+  const sz = b.getSize(new THREE.Vector3());
+  const lo = new THREE.Vector3(b.min.x + sz.x * clipV.x0, b.min.y + sz.y * clipV.y0, b.min.z + sz.z * clipV.z0);
+  const hi = new THREE.Vector3(b.min.x + sz.x * clipV.x1, b.min.y + sz.y * clipV.y1, b.min.z + sz.z * clipV.z1);
+  const N = [[1, 0, 0, -lo.x], [-1, 0, 0, hi.x], [0, 1, 0, -lo.y], [0, -1, 0, hi.y], [0, 0, 1, -lo.z], [0, 0, -1, hi.z]];
+  N.forEach(([x, y, z, c], i) => planes[i].set(new THREE.Vector3(x, y, z), c));
+  renderer.clippingPlanes = planes;
+  const eps = sz.length() * 0.001; // a moldura fica um pouco para dentro, senão o próprio corte a esconde
+  clipHelper.box.set(lo.clone().addScalar(eps), hi.clone().addScalar(-eps)); clipHelper.visible = true;
+  document.querySelectorAll('[data-clip]').forEach(inp => { inp.value = Math.round(clipV[inp.dataset.clip] * 1000); });
+}
+const clipped = p => clipOn && renderer.clippingPlanes.length > 0 && planes.some(pl => pl.distanceToPoint(p) < -1e-6);
+function toggleClip() { if (!coreBox) { status('Abra um modelo antes'); return; } clipOn = !clipOn; updClip(); }
+function clipToSel() {
+  const box = selBox(); const b = clipBase(); if (!box || !b) return;
+  const sz = b.getSize(new THREE.Vector3()), pad = box.getSize(new THREE.Vector3()).multiplyScalar(0.05);
+  box.min.sub(pad); box.max.add(pad);
+  const f = (v, a) => Math.min(1, Math.max(0, (v - b.min[a]) / (sz[a] || 1)));
+  for (const a of ['x', 'y', 'z']) { clipV[a + '0'] = f(box.min[a], a); clipV[a + '1'] = Math.max(clipV[a + '0'] + 0.001, f(box.max[a], a)); }
+  clipOn = true; updClip(); fitSel();
+}
+function clipClear() { Object.assign(clipV, { x0: 0, x1: 1, y0: 0, y1: 1, z0: 0, z1: 1 }); clipOn = false; updClip(); }
+document.querySelectorAll('[data-clip]').forEach(inp => inp.oninput = () => {
+  const k = inp.dataset.clip, a = k[0], v = inp.value / 1000;
+  clipV[k] = k[1] === '0' ? Math.min(v, clipV[a + '1'] - 0.001) : Math.max(v, clipV[a + '0'] + 0.001);
+  updClip();
+});
+
+// ---------- medição de distância ----------
+let measuring = false, mA = null, measures = [];
+const measG = new THREE.Group(); measG.renderOrder = 10; scene.add(measG);
+const mLine = new THREE.LineBasicMaterial({ color: 0xEC008B, depthTest: false, transparent: true });
+const mDot = new THREE.PointsMaterial({ color: 0xEC008B, size: 9, sizeAttenuation: false, depthTest: false, transparent: true });
+const nf = v => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const unitMul = m => $('unit').value === 'auto' ? m.mpu : +$('unit').value;
+function measText(m) {
+  const k = unitMul(m), d = m.a.distanceTo(m.b) * k, dv = Math.abs(m.a.y - m.b.y) * k;
+  return { main: nf(d) + ' m', sub: dv > 0.005 ? '↕ ' + nf(dv) + ' m' : '' };
+}
+function mpuOf(o) { while (o && o.parent && o.parent !== root) o = o.parent; return o?.userData.mpu ?? 1; }
+function dotAt(p) { const g = new THREE.BufferGeometry().setFromPoints([p]); const d = new THREE.Points(g, mDot); d.renderOrder = 11; measG.add(d); return d; }
+function addMeasurePoint(hit) {
+  const p = hit.point.clone();
+  if (!mA) { mA = { p, mpu: mpuOf(hit.object), dot: dotAt(p) }; status('Clique no segundo ponto da medida'); return; }
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([mA.p, p]), mLine); line.renderOrder = 10; measG.add(line);
+  const lab = document.createElement('div'); lab.className = 'mlab'; $('marks').append(lab);
+  const m = { a: mA.p, b: p, mpu: mA.mpu, objs: [mA.dot, dotAt(p), line], lab };
+  measures.push(m); mA = null; updMarks();
+  status(`Distância: ${measText(m).main}${measText(m).sub ? ' · vertical ' + measText(m).sub.slice(2) : ''}`);
+}
+function updMarks() {
+  if (!measures.length) return;
+  const r = view.getBoundingClientRect();
+  for (const m of measures) {
+    const p = m.a.clone().add(m.b).multiplyScalar(0.5).project(camera);
+    m.lab.hidden = p.z > 1;
+    m.lab.style.left = (p.x + 1) / 2 * r.width + 'px'; m.lab.style.top = (1 - p.y) / 2 * r.height + 'px';
+    const t = measText(m); if (m.txt !== t.main + t.sub) { m.txt = t.main + t.sub; m.lab.innerHTML = t.main + (t.sub ? ' <small>' + t.sub + '</small>' : ''); }
+  }
+}
+function setMeasuring(on) {
+  measuring = on; view.classList.toggle('measuring', on);
+  document.querySelectorAll('[data-toggle=measure]').forEach(x => x.classList.toggle('on', on));
+  if (!on && mA) { measG.remove(mA.dot); mA = null; }
+  status(on ? 'Medição: clique em dois pontos do modelo (Esc termina)' : '');
+}
+function clearMeasures() {
+  for (const m of measures) { m.objs.forEach(o => { measG.remove(o); o.geometry.dispose(); }); m.lab.remove(); }
+  measures = []; if (mA) { measG.remove(mA.dot); mA = null; }
+}
+$('unit').onchange = () => { for (const m of measures) m.txt = null; updMarks(); };
+
+// ---------- câmera ----------
+function selBox() {
+  const ms = []; for (const e of selected) if (e) ms.push(...e.meshes);
+  return coreOf(ms);
+}
+function fitSel() {
+  const box = selBox(); if (!box) return;
+  const c = box.getCenter(new THREE.Vector3()), s = Math.max(box.getSize(new THREE.Vector3()).length(), camera.near * 50);
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  controls.target.copy(c); camera.position.copy(c).addScaledVector(dir, s * 1.4); controls.update();
+}
+function viewDir(x, y, z) {
+  const t = controls.target, d = camera.position.distanceTo(t);
+  camera.position.copy(t).add(new THREE.Vector3(x, y, z).normalize().multiplyScalar(d)); controls.update();
+}
+
+// ---------- árvore do modelo (arquivo › disciplina › tag › peça) ----------
+let tree = null, treeOpen = new Set(), treeRows = [], tq = '';
+const treeVisible = () => $('paneProps').classList.contains('tree') && !document.body.classList.contains('noprops');
+function buildTree() {
+  tree = { id: '', label: '', kids: new Map(), els: [] };
+  for (const el of elements) {
+    const i = el.info;
+    const path = [el.file, i.disc ? (DISC[i.disc]?.[0] || i.disc) : (i.ifc || 'Outros'), i.tag || '(sem tag)'];
+    let n = tree; n.els.push(el);
+    for (const p of path) { let k = n.kids.get(p); if (!k) n.kids.set(p, k = { id: n.id + '/' + p, label: p, kids: new Map(), els: [] }); n = k; n.els.push(el); }
+  }
+}
+const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const isHid = e => hidden.has(e) || (isolated && !isolated.has(e));
+function renderTree() {
+  if (!treeVisible()) return;
+  if (!tree) buildTree();
+  const list = $('tlist'); list.textContent = ''; treeRows = [];
+  const add = (row, depth, label, count, els, open, leaf) => {
+    const nh = els.filter(isHid).length, ns = els.filter(e => selected.has(e)).length;
+    const d = document.createElement('div'); d.className = 'tn' + (ns && ns === els.length ? ' sel' : '') + (nh === els.length ? ' off' : '');
+    d.style.paddingLeft = 4 + depth * 14 + 'px'; d.dataset.i = treeRows.length; treeRows.push(row);
+    d.innerHTML = `<span class="tg">${leaf ? '' : open ? '▼' : '▶'}</span><button class="eye${nh === els.length ? ' off' : nh ? ' part' : ''}" title="Mostrar/ocultar" aria-label="Mostrar ou ocultar">${EYE}</button><span class="lb"></span>${count !== undefined ? `<span class="ct">${count}</span>` : ''}`;
+    d.querySelector('.lb').textContent = label;
+    list.append(d);
+  };
+  const leafName = e => e.info.desc || e.info.name || e.info.guid || 'peça';
+  if (!elements.length) { list.innerHTML = '<p class="tmore">Abra um modelo (FBX ou IFC) para ver a árvore de peças.</p>'; return; }
+  if (tq) {
+    const ql = tq.toLowerCase();
+    const hits = elements.filter(e => [e.info.tag, e.info.name, e.info.desc, e.info.guid, e.info.type].join(' ').toLowerCase().includes(ql));
+    for (const e of hits.slice(0, 300)) add({ els: [e] }, 0, (e.info.tag ? e.info.tag + ' · ' : '') + leafName(e), undefined, [e], false, true);
+    const p = document.createElement('p'); p.className = 'tmore';
+    p.textContent = hits.length ? (hits.length > 300 ? `Mostrando 300 de ${hits.length} peças. Refine a busca.` : `${hits.length} peça(s)`) : 'Nenhuma peça encontrada.';
+    list.append(p); return;
+  }
+  const walk = (n, depth) => {
+    for (const k of n.kids.values()) {
+      const open = treeOpen.has(k.id);
+      add({ node: k, els: k.els }, depth, k.label, k.els.length, k.els, open, false);
+      if (!open) continue;
+      if (k.kids.size) walk(k, depth + 1);
+      else {
+        for (const e of k.els.slice(0, 300)) add({ els: [e] }, depth + 1, leafName(e), undefined, [e], false, true);
+        if (k.els.length > 300) { const p = document.createElement('p'); p.className = 'tmore'; p.textContent = `e mais ${k.els.length - 300} peças`; list.append(p); }
+      }
+    }
+  };
+  walk(tree, 0);
+}
+$('tlist').addEventListener('click', e => {
+  const d = e.target.closest('.tn'); if (!d) return;
+  const row = treeRows[+d.dataset.i];
+  if (e.target.closest('.eye')) {
+    if (isolated) { for (const x of elements) if (!isolated.has(x)) hidden.add(x); isolated = null; }
+    const allHid = row.els.every(isHid);
+    for (const x of row.els) allHid ? hidden.delete(x) : hidden.add(x);
+    paint(); renderTree(); return;
+  }
+  if (e.target.closest('.tg') && row.node) { treeOpen.has(row.node.id) ? treeOpen.delete(row.node.id) : treeOpen.add(row.node.id); renderTree(); return; }
+  if (e.shiftKey || e.ctrlKey || e.metaKey) { const s = new Set(selected); const all = row.els.every(x => s.has(x)); for (const x of row.els) all ? s.delete(x) : s.add(x); selected = s; }
+  else { selected = new Set(row.els); selTask = null; selWbs = null; renderGantt(); }
+  paint(); showInfo();
+});
+$('tlist').addEventListener('dblclick', e => { if (e.target.closest('.tn .lb')) fitSel(); });
+$('tq').oninput = e => { tq = e.target.value.trim(); renderTree(); };
+document.querySelectorAll('.ptabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.ptabs button').forEach(x => x.setAttribute('aria-selected', x === b));
+  $('paneProps').classList.toggle('tree', b.dataset.ptab === 'tree'); renderTree();
+});
+
+// ---------- perfis de aparência ----------
+function setProfile(tasks, v) {
+  for (const t of tasks) v === 'build' ? profiles.delete(t.code) : profiles.set(t.code, v);
+  jset('p4d-prof-v1', [...profiles]); updLegend(); paint(); showInfo();
+}
+function openLook() {
+  document.querySelectorAll('[data-look]').forEach(i => { i.value = look[i.dataset.look]; });
+  $('lookDone').value = look.doneMode; $('lookDlg').showModal();
+}
+document.querySelectorAll('[data-look]').forEach(i => i.oninput = () => { look[i.dataset.look] = i.value; applyLook(); paint(); });
+$('lookDone').onchange = e => { look.doneMode = e.target.value; applyLook(); paint(); };
+$('lookReset').onclick = () => { look = { ...LOOK0 }; openLook(); applyLook(); paint(); };
+$('lookOk').onclick = () => $('lookDlg').close();
+
 // ---------- faixa de comandos ----------
 document.querySelectorAll('.rb-tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.rb-tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
@@ -531,7 +814,12 @@ const CMD = {
   tglProps: b => { document.body.classList.toggle('noprops'); b.classList.toggle('on', !document.body.classList.contains('noprops')); },
   tglGantt: b => { document.body.classList.toggle('nogantt'); b.classList.toggle('on', !document.body.classList.contains('nogantt')); },
   zoomIn: () => gantt?.zoomIn(), zoomOut: () => gantt?.zoomOut(), zoomFit: () => gantt?.zoomFit(), goToday: () => gantt?.scrollToDate(cur),
-  about: () => $('aboutDlg').showModal()
+  about: () => $('aboutDlg').showModal(),
+  image: () => exportImage(), isolate: () => isolateSel(), hide: () => hideSel(), showAll: () => showAll(),
+  clip: () => toggleClip(), clipSel: () => clipToSel(), clipClear: () => clipClear(),
+  measure: () => setMeasuring(!measuring), measureClear: () => clearMeasures(),
+  fitSel: () => fitSel(), viewTop: () => viewDir(0, 1, 0.0001), viewFront: () => viewDir(0, 0, 1), viewIso: () => viewDir(1, 0.75, 1),
+  look: () => openLook()
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && !b.disabled && CMD[b.dataset.cmd]) CMD[b.dataset.cmd](b); });
 // ---------- divisórias arrastáveis ----------
@@ -553,14 +841,12 @@ function loop(now) {
     $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint();
   }
   last = now;
-  controls.update(); renderer.render(scene, camera);
+  controls.update(); renderer.render(scene, camera); updMarks();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();
-  const lg = $('legend'); lg.hidden = true;
-  lg.innerHTML = Object.values(DISC).map(([n, c]) => `<span><i style="background:${c}"></i>${n} em execução</span>`).join('') +
-    '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>';
+applyLook();
 
 }

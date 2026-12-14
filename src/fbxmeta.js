@@ -55,6 +55,12 @@ export function readFbxMeta(buf) {
   while (pos < buf.byteLength - 160) {
     const h = header(pos);
     if (h.end === 0) break;
+    if (h.name === 'GlobalSettings') { // escala da unidade (centímetros por unidade do arquivo)
+      for (const c of children(h)) if (c.name === 'Properties70') for (const pnode of children(c)) {
+        const v = props(pnode.propStart, pnode.np);
+        if (v[0] === 'UnitScaleFactor' && typeof v[4] === 'number') out.unitScale = v[4];
+      }
+    }
     if (h.name === 'Objects') {
       for (const o of children(h)) {
         if (o.name !== 'Model') continue;
