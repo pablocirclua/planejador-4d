@@ -15,6 +15,11 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - Peças sem tag no FBX também entram (ancestral mais próximo com propriedades) e podem ser ligadas por regra ou à mão; arrastar peças da aba *Modelo* até uma atividade do Gantt faz o vínculo manual.
 - Perfis de aparência por atividade (Construção, Demolição, Temporária) com cores ajustáveis; ficam salvos no projeto `.p4d` (`perfis`, `aparencia`, `ocultas`).
 
+## Fase 2 (planejamento completo)
+
+- Avanço físico: datas reais e % concluído do arquivo (XER, PMXML, MSPDI) ou editados em Propriedades; CPM em lógica retida a partir da data de status (aba *Planejamento*).
+- Linhas de base gravadas no projeto (`linhasDeBase`), barra cinza no Gantt; 4D pela linha de base ou comparando (azul-claro adiantado, vermelho atrasado).
+
 ## Rodar
 
 ```

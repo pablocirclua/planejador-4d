@@ -74,6 +74,8 @@ export function readPmxml(buf) {
       id: val(a, 'ObjectId'), code: val(a, 'Id'), name: val(a, 'Name'), wbs: val(a, 'WBSObjectId'),
       start: d(val(a, 'ActualStartDate')) || d(val(a, 'PlannedStartDate')) || d(val(a, 'RemainingEarlyStartDate')),
       end: d(val(a, 'ActualFinishDate')) || d(val(a, 'PlannedFinishDate')) || d(val(a, 'RemainingEarlyFinishDate')),
+      durTotal: Math.round(num(val(a, 'AtCompletionDuration') || val(a, 'PlannedDuration')) * 60),
+      as: val(a, 'ActualStartDate') || null, ae: val(a, 'ActualFinishDate') || null,
       pct: num(val(a, 'PhysicalPercentComplete')), type: TYPE[val(a, 'Type')] || 'TT_Task',
       clndr: val(a, 'CalendarObjectId'), dur: Math.round(num(hours) * 60), status: st,
       p6: { es: val(a, 'RemainingEarlyStartDate'), ef: val(a, 'RemainingEarlyFinishDate'), ls: val(a, 'RemainingLateStartDate'), lf: val(a, 'RemainingLateFinishDate') },

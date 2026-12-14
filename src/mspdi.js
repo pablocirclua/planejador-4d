@@ -21,12 +21,16 @@ export function readMspdi(buf) {
     } else {
       const done = q(n, 'PercentComplete');
       const dm = (q(n, 'Duration') || '').match(/PT(\d+)H(\d+)M/);
+      const rm = (q(n, 'RemainingDuration') || '').match(/PT(\d+)H(\d+)M/);
       const preds = [...n.getElementsByTagName('PredecessorLink')].map(l => ({ id: 'msp-' + q(l, 'PredecessorUID'), type: ['FF', 'FS', 'SF', 'SS'][+q(l, 'Type')] || 'FS', lag: Math.round((+q(l, 'LinkLag') || 0) / 10) }));
       tasks.push({
         id: 'msp-' + uid, code: q(n, 'WBS') || outline, name, wbs: parent,
         start: d(q(n, 'ActualStart') || q(n, 'Start')), end: d(q(n, 'ActualFinish') || q(n, 'Finish')),
+        durTotal: dm ? +dm[1] * 60 + +dm[2] : null,
+        as: q(n, 'ActualStart') || null, ae: q(n, 'ActualFinish') || null,
         pct: +done || 0, type: q(n, 'Milestone') === '1' ? 'TT_FinMile' : 'TT_Task',
-        dur: dm ? +dm[1] * 60 + +dm[2] : null, preds, status: 'TK_NotStart'
+        dur: q(n, 'ActualStart') && rm ? +rm[1] * 60 + +rm[2] : dm ? +dm[1] * 60 + +dm[2] : null, preds,
+        status: q(n, 'ActualFinish') ? 'TK_Complete' : q(n, 'ActualStart') ? 'TK_Active' : 'TK_NotStart'
       });
     }
   }

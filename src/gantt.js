@@ -5,12 +5,12 @@ const COLS = [
   ['Código', 150, 'code'], ['Nome', 290, 'name'], ['Início', 84, 'ini', 1], ['Término', 84, 'fim', 1],
   ['Dur. (d)', 58, 'dur', 1], ['Folga (d)', 64, 'tf', 1], ['Peças', 54, 'n', 1]
 ];
-const C = { bar: '#4f6bed', barDim: '#b9c2e6', crit: '#c81e1e', critDim: '#e7a3a3', wbs: '#4D4D4F', mile: '#26262a', now: '#EC008B', grid: '#eeeef1', gridMaj: '#dcdce2', sel: '#fde3f1', txt: '#6D6E71', wbsBg: '#f7f7f9', pc: '#EC008B' };
+const C = { bar: '#4f6bed', barDim: '#b9c2e6', crit: '#c81e1e', critDim: '#e7a3a3', wbs: '#4D4D4F', mile: '#26262a', now: '#EC008B', grid: '#eeeef1', gridMaj: '#dcdce2', sel: '#fde3f1', txt: '#6D6E71', wbsBg: '#f7f7f9', pc: '#EC008B', base: '#a9adb8', done: '#1f3aa8', doneCrit: '#8a0f0f', data: '#26262a' };
 const fmtD = d => d ? d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '';
 const num = (v, k = 1) => v === undefined || v === null || !isFinite(v) ? '' : (Math.round(v * k) / k + 0).toLocaleString('pt-BR');
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
-export function createGantt({ onSelect, onToggle, onSetDate, getCur }) {
+export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate = () => 0 }) {
   const $ = id => document.getElementById(id);
   const gth = $('gth'), gtb = $('gtb'), grows = $('grows'), gch = $('gch'), gcb = $('gcb'), head = $('gcHead'), body = $('gcBody'), sp = $('gsp');
   const tpl = COLS.map(c => c[1] + 'px').join(' ');
@@ -20,7 +20,10 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur }) {
 
   const domain = () => {
     let a = Infinity, b = -Infinity;
-    for (const r of rows) if (r.start && r.end) { a = Math.min(a, +r.start); b = Math.max(b, +r.end); }
+    for (const r of rows) {
+      if (r.start && r.end) { a = Math.min(a, +r.start); b = Math.max(b, +r.end); }
+      if (r.bs && r.be) { a = Math.min(a, +r.bs); b = Math.max(b, +r.be); }
+    }
     if (!isFinite(a)) { a = Date.now(); b = a + 30 * DAY; }
     const pad = Math.max((b - a) * 0.03, 7 * DAY);
     d0 = a - pad; d1 = b + pad;
@@ -97,6 +100,12 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur }) {
       if (r.key === selKey) { g.fillStyle = C.sel; g.fillRect(sl, y, w, RH); }
       else if (r.kind === 'wbs') { g.fillStyle = C.wbsBg; g.fillRect(sl, y, w, RH); }
       g.fillStyle = '#f0f0f2'; g.fillRect(sl, y + RH - 1, w, 1);
+      if (r.bs && r.be) { // linha de base: barra cinza fina embaixo
+        const ba = xOf(+r.bs), bb = xOf(+r.be);
+        g.fillStyle = C.base;
+        if (bb - ba < 1) { g.beginPath(); g.moveTo(ba, y + 15); g.lineTo(ba + 4, y + 19); g.lineTo(ba, y + 23); g.lineTo(ba - 4, y + 19); g.fill(); }
+        else g.fillRect(ba, y + RH - 6, Math.max(2, bb - ba), 4);
+      }
       if (!r.start || !r.end) continue;
       const a = xOf(+r.start), b = xOf(+r.end);
       if (b < sl - 50 || a > sl + w + 50) continue;
@@ -108,10 +117,14 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur }) {
         g.fillStyle = r.crit ? C.crit : C.mile; g.beginPath(); g.moveTo(a, y + 5); g.lineTo(a + 6, y + 12); g.lineTo(a, y + 19); g.lineTo(a - 6, y + 12); g.fill();
       } else {
         g.fillStyle = r.crit ? (r.dim ? C.critDim : C.crit) : (r.dim ? C.barDim : C.bar);
-        const bw = Math.max(2, b - a); g.fillRect(a, y + 6, bw, RH - 12);
-        if (r.n) { g.fillStyle = C.pc; g.fillRect(a, y + RH - 7, bw, 2); }
+        const bw = Math.max(2, b - a), top = r.bs ? y + 4 : y + 6, bh = r.bs ? RH - 12 : RH - 12;
+        g.fillRect(a, top, bw, bh);
+        if (r.pct > 0) { g.fillStyle = r.crit ? C.doneCrit : C.done; g.fillRect(a, top + bh / 2 - 2, bw * Math.min(100, r.pct) / 100, 4); } // parte feita
+        if (r.n) { g.fillStyle = C.pc; g.fillRect(a, top + bh - 2, bw, 2); }
       }
     }
+    const dd = getDataDate();
+    if (dd > 0) { const x = Math.round(xOf(dd)); g.fillStyle = C.data; for (let yy = st; yy < st + h; yy += 8) g.fillRect(x, yy, 1, 4); } // data de status
     const cx = xOf(getCur());
     if (getCur() > 0) { g.fillStyle = C.now; g.fillRect(cx - 1, st, 2, h); }
     g.setTransform(1, 0, 0, 1, 0, 0);

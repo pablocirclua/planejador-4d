@@ -100,7 +100,9 @@ function makeCal(week, exc) {
 }
 
 // --- cálculo -----------------------------------------------------------------
-// tasks: [{id, dur (min), cal, type, preds: [{id, type: 'FS'|'SS'|'FF'|'SF', lag (min)}], fixedStart?, fixedEnd?}]
+// tasks: [{id, dur (min), cal, type, preds: [{id, type: 'FS'|'SS'|'FF'|'SF', lag (min)}], actStart?, actEnd? (min)}]
+// Avanço como o P6 em "lógica retida": concluída fica nas datas reais; em andamento começa na data real
+// e o restante (dur) só corre a partir da data de status e depois das predecessoras.
 export function schedule(tasks, { start, lagCal = 'pred' }) {
   const byId = new Map(tasks.map(t => [t.id, t]));
   const succ = new Map(tasks.map(t => [t.id, []]));
@@ -113,6 +115,7 @@ export function schedule(tasks, { start, lagCal = 'pred' }) {
   const lagC = (p, s) => (lagCal === 'succ' ? s.cal : p.cal);
   // ida
   for (const t of order) {
+    if (t.actEnd != null) { t.es = t.actStart ?? t.actEnd; t.ef = t.actEnd; t.done = true; continue; }
     let es = t.cal.add(start, 0), efMin = -Infinity;
     for (const r of t.preds) {
       const p = byId.get(r.id); if (!p || p.es === undefined) continue;
@@ -126,6 +129,7 @@ export function schedule(tasks, { start, lagCal = 'pred' }) {
       let ef = Math.max(es, efMin); if (t.cal.sub(ef, 0) !== ef) ef = t.cal.add(ef, 0); t.es = t.ef = ef; continue;
     }
     es = t.cal.add(es, 0);
+    if (t.actStart != null) { t.ef = t.cal.add(Math.max(es, t.actStart), t.dur); t.es = t.actStart; t.active = true; continue; }
     let ef = t.cal.add(es, t.dur);
     if (efMin > ef) { ef = t.cal.sub(efMin, 0) === efMin ? efMin : t.cal.add(efMin, 0); es = Math.max(es, t.cal.sub(ef, t.dur)); } // término puxado por FF/SF: o P6 leva ao próximo instante de trabalho e mantém o início
     t.es = es; t.ef = ef;
@@ -134,9 +138,10 @@ export function schedule(tasks, { start, lagCal = 'pred' }) {
   // volta
   for (let i = order.length - 1; i >= 0; i--) {
     const t = order[i];
+    if (t.done) { t.ls = t.es; t.lf = t.ef; t.tf = undefined; continue; }
     let lf = t.cal.sub(finish, 0), lsMax = Infinity;
     for (const r of succ.get(t.id)) {
-      const s = byId.get(r.to); if (s.ls === undefined) continue;
+      const s = byId.get(r.to); if (s.ls === undefined || s.done) continue;
       const c = lagC(t, s), mv = (x, l) => l > 0 ? c.sub(x, l) : l < 0 ? c.add(x, -l) : x;
       if (r.type === 'FS') lf = Math.min(lf, mv(s.ls, r.lag));
       else if (r.type === 'FF') lf = Math.min(lf, mv(s.lf, r.lag));
@@ -147,7 +152,7 @@ export function schedule(tasks, { start, lagCal = 'pred' }) {
     let ls = t.cal.sub(lf, t.dur);
     if (lsMax < ls) { ls = t.cal.add(lsMax, 0); lf = t.cal.add(ls, t.dur); }
     t.ls = ls; t.lf = lf;
-    t.tf = Math.min(t.cal.work(t.es, t.ls), t.cal.work(t.ef, t.lf)); // folga total (mínima, como FT_Min)
+    t.tf = t.active ? t.cal.work(t.ef, t.lf) : Math.min(t.cal.work(t.es, t.ls), t.cal.work(t.ef, t.lf)); // folga total (mínima, como FT_Min)
   }
   return { finish, loops };
 }

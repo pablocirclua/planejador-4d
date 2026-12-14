@@ -55,6 +55,8 @@ const M = {
   done: new THREE.MeshLambertMaterial({ color: LOOK0.done }),
   demo: new THREE.MeshLambertMaterial({ color: LOOK0.demo }),
   temp: new THREE.MeshLambertMaterial({ color: LOOK0.temp }),
+  ahead: new THREE.MeshLambertMaterial({ color: 0x06b6d4 }),
+  late: new THREE.MeshLambertMaterial({ color: 0xdc2626 }),
   ghost: new THREE.MeshBasicMaterial({ color: 0x8a93ad, transparent: true, opacity: 0.08, depthWrite: false }),
   unlinked: new THREE.MeshLambertMaterial({ color: 0xa3a9b8, transparent: true, opacity: 0.35, depthWrite: false }),
   sel: new THREE.MeshLambertMaterial({ color: 0xffc400, emissive: 0x553300 })
@@ -76,6 +78,13 @@ let manual = store.get();
 const durStore = { get() { try { return new Map(JSON.parse(localStorage.getItem('p4d-dur-v1') || '[]')); } catch { return new Map(); } },
   set(m) { try { localStorage.setItem('p4d-dur-v1', JSON.stringify([...m])); } catch {} } };
 let durEdits = durStore.get(), cpmInfo = null;
+// avanço físico e linhas de base (fase 2)
+let progEdits = new Map(jget('p4d-prog-v1', [])); // código -> { pct, as: 'AAAA-MM-DD', ae }
+let statusDate = jget('p4d-status-v1', '') || ''; // data de status escolhida aqui ('' = a do arquivo)
+let baselines = jget('p4d-bases-v1', []), baseSel = jget('p4d-basesel-v1', '') || ''; // [{id, nome, criada, datas: {código: [início, fim] em minutos}}]
+let simMode = 'atual', cpmStart = 0; // 'atual' | 'base' | 'comparar'
+const saveProg = () => { jset('p4d-prog-v1', [...progEdits]); jset('p4d-status-v1', statusDate); jset('p4d-bases-v1', baselines); jset('p4d-basesel-v1', baseSel); };
+const curBase = () => baselines.find(b => b.id === baseSel) || null;
 
 // calcula o cronograma (caminho crítico) com as durações atuais
 function runCpm() {
@@ -93,11 +102,21 @@ function runCpm() {
     const cal = calOf(t.clndr || xer.defaultCal);
     if (t.dur0 === undefined) t.dur0 = t.dur ?? (t.start && t.end ? cal.work(toMin(t.start.toISOString().slice(0, 16)) , toMin(t.end.toISOString().slice(0, 16))) : 0);
     t.dur = durEdits.has(t.code) ? durEdits.get(t.code) : t.dur0;
-    items.push({ id: t.id, dur: t.dur, cal, type: t.type, preds: (t.preds || []).filter(p => byId.has(p.id)), ref: t });
+    // avanço: do arquivo ou editado aqui (datas reais em dia; o horário vem do calendário da atividade)
+    const pe = progEdits.get(t.code);
+    let as = toMin(t.as), ae = toMin(t.ae), dur = t.dur;
+    if (pe) {
+      as = pe.as ? cal.add(toMin(pe.as + ' 00:00'), 0) : null;
+      ae = pe.ae ? cal.sub(toMin(pe.ae + ' 00:00') + 1440, 0) : null;
+      if (as != null && ae == null && pe.pct != null) dur = Math.round((durEdits.get(t.code) ?? (t.durTotal || t.dur0)) * (1 - Math.min(100, pe.pct) / 100));
+    }
+    t.pctEff = ae != null ? 100 : pe?.pct ?? (t.status === 'TK_Complete' ? 100 : t.pct || 0);
+    items.push({ id: t.id, dur, cal, type: t.type, preds: (t.preds || []).filter(p => byId.has(p.id)), ref: t, actStart: as, actEnd: ae });
   }
-  const start = toMin(xer.dataDate) ?? Math.min(...items.map(i => i.ref.start ? toMin(i.ref.start.toISOString().slice(0, 16)) : Infinity));
+  const start = toMin(statusDate || xer.dataDate) ?? Math.min(...items.map(i => i.ref.start ? toMin(i.ref.start.toISOString().slice(0, 16)) : Infinity));
+  cpmStart = start;
   const r = schedule(items, { start, lagCal: xer.lagCal });
-  for (const i of items) { const t = i.ref; t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.critical = i.tf <= 0; t.calDay = 480; }
+  for (const i of items) { const t = i.ref; t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.done = !!i.done; t.active = !!i.active; t.critical = !i.done && i.tf <= 0; t.calDay = 480; }
   if (!cpmInfo) cpmInfo = { finish0: r.finish };
   cpmInfo.finish = r.finish; cpmInfo.loops = r.loops;
   $('proj').textContent = (xer.project ? '· ' + xer.project + ' ' : '') + '· término ' + fmt(fromMin(r.finish));
@@ -243,9 +262,10 @@ function relink() {
   for (const el of linked) for (const t of el.tasksAll) { const r = tm.get(t) || { t, els: [] }; r.els.push(el); tm.set(t, r); }
   tasksLinked = [...tm.values()].sort((a, b) => a.t.start - b.t.start);
   linkCount = new Map(tasksLinked.map(r => [r.t, r.els]));
-  computeAgg();
+  computeAgg(); computeBaseEls();
   if (linked.length) {
     t0 = Math.min(...linked.map(e => +e.start)); t1 = Math.max(...linked.map(e => +e.end));
+    for (const e of linked) if (e.bStart) { t0 = Math.min(t0, +e.bStart); t1 = Math.max(t1, +e.bEnd); }
     cur = cur > 0 ? Math.min(Math.max(cur, t0), t1) : t0; $('slider').disabled = $('play').disabled = false; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
   }
   $('kEl').textContent = `${linked.length} de ${elements.length}`;
@@ -263,14 +283,29 @@ function updLegend() {
   const used = new Set(profiles.values());
   $('legend').innerHTML = Object.entries(DISC).map(([k, [n]]) => `<span><i style="background:${look[k]}"></i>${n} em execução</span>`).join('') +
     (used.has('demo') ? `<span><i style="background:${look.demo}"></i>Em demolição</span>` : '') + (used.has('temp') ? `<span><i style="background:${look.temp}"></i>Temporária em uso</span>` : '') +
+    (simMode === 'comparar' ? '<span><i style="background:#06b6d4"></i>Adiantado em relação à linha de base</span><span><i style="background:#dc2626"></i>Atrasado</span>' : '') +
     (look.doneMode === 'cor' ? `<span><i style="background:${look.done}"></i>Concluído</span>` : '') +
     '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>';
 }
-function stateOf(el) {
-  if (!el.start) return 'unlinked';
-  if (cur < el.start) return 'before';
-  if (cur <= el.end) return 'doing';
-  return 'done';
+const stAt = (s, e) => !s ? 'unlinked' : cur < s ? 'before' : cur <= e ? 'doing' : 'done';
+function stateOf(el) { return simMode === 'base' && curBase() ? stAt(el.bStart, el.bEnd) : stAt(el.start, el.end); }
+const RANK = { before: 0, doing: 1, done: 2 };
+// comparação com a linha de base na data da simulação: adiantada, atrasada ou no prazo
+function cmpOf(el) {
+  if (simMode !== 'comparar' || !el.bStart || !el.start) return '';
+  const d = RANK[stAt(el.start, el.end)] - RANK[stAt(el.bStart, el.bEnd)];
+  return d > 0 ? 'ahead' : d < 0 ? 'late' : '';
+}
+// datas da linha de base de cada peça (a partir das atividades ligadas)
+function computeBaseEls() {
+  const b = curBase();
+  for (const el of elements) {
+    el.bStart = el.bEnd = null;
+    if (!b || !el.tasksAll?.length) continue;
+    let s = Infinity, e = -Infinity;
+    for (const t of el.tasksAll) { const d = b.datas[t.code]; if (d) { s = Math.min(s, d[0]); e = Math.max(e, d[1]); } }
+    if (isFinite(s)) { el.bStart = fromMin(s); el.bEnd = fromMin(e); }
+  }
 }
 function paint() {
   dirty = true;
@@ -283,7 +318,10 @@ function paint() {
     if (el && el.start) { linked++; }
     let mat = m.userData.orig, vis = true;
     const pf = el && el.start ? profOf(el) : 'build';
+    const cp = el ? cmpOf(el) : '';
     if (selected.has(el)) mat = M.sel;
+    else if (cp === 'ahead') mat = M.ahead;
+    else if (cp === 'late') mat = M.late;
     else if (pf === 'demo') { if (st === 'doing') mat = M.demo; else if (st === 'done') vis = false; }
     else if (pf === 'temp') { if (st === 'doing') mat = M.temp; else vis = false; }
     else if (st === 'before') { mat = M.ghost; vis = ghost; }
@@ -324,7 +362,9 @@ function ganttRows() {
   const out = [], d = m => m === undefined ? undefined : m / 480;
   const taskRow = (t, depth) => {
     const n = linkCount.get(t)?.length || 0;
+    const bd = curBase()?.datas[t.code];
     out.push({ kind: 'task', key: 't:' + t.id, ref: t, depth, code: t.code, name: t.name, start: t.start, end: t.end, dur: d(t.dur), tf: d(t.tf), n,
+      bs: bd ? fromMin(bd[0]) : null, be: bd ? fromMin(bd[1]) : null, pct: t.pctEff || 0,
       crit: t.critical, edited: durEdits.has(t.code), mile: /Mile/.test(t.type || ''), dim: !n && !onlyModel });
   };
   if (showCrit) { // só o caminho crítico, em ordem de início
@@ -359,7 +399,8 @@ function renderGantt() {
     },
     onToggle: r => { expanded.has(r.ref.id) ? expanded.delete(r.ref.id) : expanded.add(r.ref.id); renderGantt(); },
     onSetDate: t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); },
-    getCur: () => xer && t1 > t0 ? cur : 0
+    getCur: () => xer && t1 > t0 ? cur : 0,
+    getDataDate: () => xer && cpmStart ? +fromMin(cpmStart) : 0
   });
   const sel = selTask ? 't:' + selTask.id : selWbs ? 'w:' + selWbs.id : null;
   gantt.render(ganttRows(), sel, xer ? (query ? 'Nenhuma atividade encontrada.' : onlyModel ? 'Nenhuma atividade com peças. Desmarque “Só atividades com peças” (aba Exibir) para ver o cronograma todo.' : '') : 'Abra o cronograma (XER do Primavera P6 ou XML do MS Project).');
@@ -394,9 +435,27 @@ function showInfo() {
     info.append(dlOf([['Código', t.code], ['Início', fmt(t.start)], ['Término', fmt(t.end)], ['Duração', dias(t.dur) + (durEdits.has(t.code) ? ' (editada; original ' + dias(t.dur0) + ')' : '')],
       ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)]]));
     info.append(profSel('Tipo de atividade', [t], profiles.get(t.code) || 'build'));
-    if (t.dur !== undefined && !/Mile/.test(t.type)) {
+    { // avanço físico
+      const pe = progEdits.get(t.code) || {};
+      const isoDay = s => s ? String(s).slice(0, 10) : '';
+      const bd = curBase()?.datas[t.code];
+      info.append(el('h3', '', 'Avanço'));
+      info.append(dlOf([['Situação', t.done ? 'concluída' : t.active ? 'em andamento' : 'não iniciada'], ['% concluído', Math.round(t.pctEff || 0) + '%'],
+        ['Linha de base', bd ? fmt(fromMin(bd[0])) + ' a ' + fmt(fromMin(bd[1])) : '']]));
+      const row = el('div', 'progrow');
+      const mk = (lab, type, v) => { const l = el('label', '', lab), i = el('input'); i.type = type; i.value = v ?? ''; l.append(i); row.append(l); return i; };
+      const ip = mk('% concluído', 'number', pe.pct ?? (t.pctEff || '')); ip.min = '0'; ip.max = '100'; ip.id = 'pctInput';
+      const ia = mk('Início real', 'date', pe.as ?? isoDay(t.as)); ia.id = 'asInput';
+      const ie = mk('Término real', 'date', pe.ae ?? isoDay(t.ae)); ie.id = 'aeInput';
+      info.append(row);
+      const acts2 = el('div', 'durrow');
+      acts2.append(btn('Gravar avanço', () => setProg(t, { pct: ip.value === '' ? null : Math.max(0, Math.min(100, +ip.value)), as: ia.value || ie.value || null, ae: ie.value || null }), true));
+      if (progEdits.has(t.code)) acts2.append(btn('Voltar ao do arquivo', () => setProg(t, null)));
+      info.append(acts2);
+    }
+    if (t.dur !== undefined && !/Mile/.test(t.type) && !t.done) {
       const row = el('div', 'durrow');
-      const lab = el('label', '', 'Nova duração (dias de 8 h)');
+      const lab = el('label', '', t.active ? 'Duração restante (dias de 8 h)' : 'Nova duração (dias de 8 h)');
       const inp = el('input'); inp.type = 'number'; inp.min = '0'; inp.step = '0.5'; inp.value = +(t.dur / 480).toFixed(2); inp.id = 'durInput';
       const ok = btn('Recalcular', () => setDur(t, Math.round(Math.max(0, +inp.value || 0) * 480)), true);
       inp.onkeydown = e => { if (e.key === 'Enter') ok.click(); };
@@ -445,6 +504,12 @@ function showInfo() {
   document.querySelectorAll('[data-needsel]').forEach(b => { b.disabled = !els.length; });
   renderTree();
 }
+function setProg(t, v) {
+  if (v && v.pct == null && !v.as && !v.ae) v = null; // nada preenchido = sem avanço editado
+  v === null ? progEdits.delete(t.code) : progEdits.set(t.code, v);
+  saveProg(); runCpm(); relink(); showInfo();
+  status(v === null ? `Avanço de ${t.code} voltou ao do arquivo` : `Avanço de ${t.code} gravado`);
+}
 function setDur(t, mins) {
   mins === null ? durEdits.delete(t.code) : durEdits.set(t.code, mins);
   durStore.set(durEdits); runCpm(); relink(); showInfo();
@@ -480,6 +545,7 @@ async function handle(list) {
     catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
     expanded = new Set(); selTask = null; cpmInfo = null; loaded.schedule = { name: f.name, path: f.path || null };
     try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
+    updBaseUi();
   }
   for (const f of arr.filter(f => /\.(fbx|ifc)$/i.test(f.name))) {
     if (files.includes(f.name)) { status(`${f.name} já está aberto`); continue; }
@@ -504,7 +570,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], aparencia: look, regras: rules, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -529,6 +595,7 @@ async function openProject(file) {
   durEdits = new Map(p.duracoes || []); durStore.set(durEdits);
   profiles = new Map(p.perfis || []); jset('p4d-prof-v1', [...profiles]);
   if (Array.isArray(p.regras)) { rules = p.regras; saveRules(); }
+  progEdits = new Map(p.avanco || []); statusDate = p.dataStatus || ''; baselines = p.linhasDeBase || []; baseSel = p.linhaDeBaseAtiva || ''; saveProg(); updBaseUi();
   look = { ...LOOK0, ...(p.aparencia || {}) }; applyLook();
   if (file.path) projPath = file.path;
   const want = [p.cronograma, ...(p.modelos || [])].filter(Boolean);
@@ -1040,6 +1107,38 @@ $('concDrop').onclick = () => {
 $('concNew').onclick = () => { if (!lastReport) return; selected = new Set(lastReport.added); selTask = null; selWbs = null; renderGantt(); paint(); showInfo(); $('concDlg').close(); status(`${lastReport.added.length} peça(s) nova(s) selecionada(s)`); };
 $('concClose').onclick = () => $('concDlg').close();
 
+// ---------- planejamento: linha de base, data de status, planejado x real ----------
+const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+function updBaseUi() {
+  const sel = $('baseSel'); sel.textContent = ''; sel.append(new Option('(nenhuma)', ''));
+  for (const b of baselines) sel.append(new Option(`${b.nome} (${new Date(b.criada).toLocaleDateString('pt-BR')})`, b.id));
+  sel.value = baseSel; $('delBase').disabled = !baseSel;
+  $('statusDate').value = (statusDate || xer?.dataDate || '').slice(0, 10);
+  if (!curBase() && simMode !== 'atual') { simMode = 'atual'; $('simMode').value = 'atual'; }
+}
+function saveBaseline() {
+  if (!xer) { status('Abra o cronograma antes'); return; }
+  const nome = `LB${baselines.length + 1}`, datas = {};
+  for (const t of xer.tasks) if (t.start && t.end) datas[t.code] = [toMin(isoLocal(t.start)), toMin(isoLocal(t.end))];
+  const b = { id: 'b' + Date.now().toString(36), nome, criada: new Date().toISOString(), datas };
+  baselines.push(b); baseSel = b.id; saveProg(); updBaseUi(); relink(); showInfo();
+  status(`Linha de base ${nome} gravada com ${Object.keys(datas).length} atividades`);
+}
+$('baseSel').onchange = e => { baseSel = e.target.value; saveProg(); updBaseUi(); relink(); showInfo(); updLegend(); };
+$('simMode').onchange = e => {
+  if (e.target.value !== 'atual' && !curBase()) { e.target.value = 'atual'; status('Grave ou escolha uma linha de base antes'); return; }
+  simMode = e.target.value; relink(); updLegend(); paint();
+};
+function applyStatus() {
+  const v = $('statusDate').value; if (!v || !xer) return;
+  statusDate = v + ' 00:00'; saveProg(); cpmInfo = null; runCpm(); relink(); showInfo(); status(`Data de status: ${fmt(new Date(v + 'T00:00'))}`);
+}
+function resetStatus() { statusDate = ''; saveProg(); if (xer) { cpmInfo = null; runCpm(); relink(); showInfo(); } updBaseUi(); }
+function delBaseline() {
+  const i = baselines.findIndex(b => b.id === baseSel); if (i < 0) return;
+  const [b] = baselines.splice(i, 1); baseSel = ''; saveProg(); updBaseUi(); relink(); showInfo(); updLegend(); status(`Linha de base ${b.nome} excluída`);
+}
+
 // ---------- faixa de comandos ----------
 document.querySelectorAll('.rb-tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.rb-tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
@@ -1062,7 +1161,8 @@ const CMD = {
   clip: () => toggleClip(), clipSel: () => clipToSel(), clipClear: () => clipClear(),
   measure: () => setMeasuring(!measuring), measureClear: () => clearMeasures(),
   fitSel: () => fitSel(), viewTop: () => viewDir(0, 1, 0.0001), viewFront: () => viewDir(0, 0, 1), viewIso: () => viewDir(1, 0.75, 1),
-  look: () => openLook(), rules: () => openRules(), replace: () => openReplace(), concil: () => { lastReport = null; openConcil(); },
+  look: () => openLook(), rules: () => openRules(), saveBase: () => saveBaseline(), delBase: () => delBaseline(),
+  applyStatus: () => applyStatus(), resetStatus: () => resetStatus(), replace: () => openReplace(), concil: () => { lastReport = null; openConcil(); },
   selUnlinked: () => { const s = elements.filter(e => !e.start); selected = new Set(s); selTask = null; selWbs = null; renderGantt(); paint(); showInfo(); status(`${s.length} peça(s) sem atividade selecionada(s)`); }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && !b.disabled && CMD[b.dataset.cmd]) CMD[b.dataset.cmd](b); });
@@ -1092,6 +1192,6 @@ function loop(now) {
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();
-applyLook();
+applyLook(); updBaseUi();
 
 }

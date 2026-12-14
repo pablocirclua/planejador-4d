@@ -16,7 +16,7 @@ export function readXer(buf) {
     id: x.task_id, code: x.task_code, name: x.task_name, wbs: x.wbs_id,
     start: d(x.act_start_date) || d(x.target_start_date) || d(x.early_start_date),
     end: d(x.act_end_date) || d(x.target_end_date) || d(x.early_end_date),
-    pct: num(x.phys_complete_pct), type: x.task_type,
+    pct: num(x.phys_complete_pct), type: x.task_type, as: x.act_start_date || null, durTotal: Math.round(num(x.target_drtn_hr_cnt) * 60), ae: x.act_end_date || null,
     clndr: x.clndr_id, dur: Math.round(num(x.status_code === 'TK_NotStart' ? x.target_drtn_hr_cnt : x.remain_drtn_hr_cnt) * 60), status: x.status_code,
     p6: { es: x.early_start_date, ef: x.early_end_date, ls: x.late_start_date, lf: x.late_end_date, tf: num(x.total_float_hr_cnt) },
     preds: []
