@@ -1,0 +1,10 @@
+node_modules/
+dist/
+# dados de obra nunca vão para o repositório
+*.fbx
+*.xer
+*.nwd
+*.nwc
+*.ifc
+*.mpp
+dados/

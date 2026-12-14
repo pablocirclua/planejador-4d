@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Protótipo 4D</title>
+<meta name="claude:search" content="Protótipo de simulação 4D de obra que roda no navegador. A pessoa abre modelos 3D em FBX e um cronograma do Primavera P6 (XER) ou do MS Project (XML); o programa vincula os elementos às atividades por código, permite ligar peças à mão e reproduz a construção ao longo do tempo, com Gantt por EAP ao lado. Parecido com ferramentas de planejamento 4D BIM.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0b0f,#e8ebf5);--mut:light-dark(#5a6072,#97a0b8);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d6dcf0,#252d46);--cob:#1240e0;--acc:light-dark(#e2600a,#ff8a3d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr auto;overflow:hidden}
+header{background:var(--cob);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:10px 16px}
+h1{font:600 20px/1.1 'Space Grotesk',sans-serif;margin:0;margin-right:auto}
+header small{opacity:.8;font-size:13px}
+button,.btn{font:500 14px Inter,sans-serif;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:0 14px;min-height:40px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+header .btn{background:#fff;color:var(--cob);border-color:#fff}
+button:focus-visible,.btn:focus-within,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn input{display:none}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,420px);min-height:0}
+#view{position:relative;min-height:0;background:var(--zone)}
+#view canvas{display:block;width:100%;height:100%}
+#drop{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;gap:10px;color:var(--mut)}
+#drop b{font:600 28px/1.1 'Space Grotesk',sans-serif;color:var(--ink)}
+#drop.hide{display:none}
+#legend{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px 14px;background:color-mix(in srgb,var(--bg) 88%,transparent);padding:8px 12px;border-radius:6px;font-size:13px}
+#legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+aside{border-left:1px solid var(--line);display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto;min-height:0}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line)}
+.kpis div{padding:10px 14px;border-right:1px solid var(--line)}.kpis div:last-child{border:0}
+.kpis b{display:block;font:600 22px/1.1 'Space Grotesk',sans-serif}
+.kpis span{font-size:13px;color:var(--mut)}
+h2{font:600 15px 'Space Grotesk',sans-serif;margin:0;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--zone)}
+#gantt{overflow:auto}
+.row{display:grid;grid-template-columns:minmax(0,1fr);padding:7px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:hover,.row.sel{background:var(--zone)}
+.row .nm{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .cd{font-size:13px;color:var(--mut);display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 8px}.row .cd span:first-child{white-space:nowrap}
+.bar{position:relative;height:8px;margin-top:4px;background:var(--line);border-radius:4px}
+.bar i{position:absolute;top:0;bottom:0;border-radius:4px}
+.bar .now{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+.row.off{opacity:.55}
+#info{border-top:1px solid var(--line);padding:10px 14px;font-size:13px;max-height:34vh;overflow:auto}
+.tools{display:flex;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line)}.tools input[type=search]{flex:1;font:16px Inter,sans-serif;min-height:40px;border:1px solid var(--line);border-radius:6px;padding:0 10px;background:var(--bg);color:var(--ink)}
+.row.wbs .nm{font-weight:600}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.acts button{min-height:36px;font-size:13px;padding:0 10px}button.pri{background:var(--cob);color:#fff;border-color:var(--cob)}
+#info b{display:block}#info b+dl{margin-bottom:8px}
+#info dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin:6px 0 0}
+#info dt{color:var(--mut)}#info dd{margin:0;overflow-wrap:anywhere}
+footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 16px;border-top:1px solid var(--line)}
+#date{font:600 18px 'Space Grotesk',sans-serif;min-width:9.5em}
+#slider{flex:1 1 260px;accent-color:var(--cob);height:40px}
+select{font:500 14px Inter,sans-serif;min-height:40px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);padding:0 8px}
+label.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;min-height:40px}
+#status{font-size:13px;color:var(--mut)}
+@media(max-width:860px){body{overflow:auto;grid-template-rows:auto auto auto}main{grid-template-columns:1fr}#view{height:60vh}aside{border-left:0;max-height:none}#gantt{max-height:50vh}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Protótipo 4D <small id="proj"></small></h1>
+  <label class="btn">Abrir modelos FBX<input id="fFbx" type="file" accept=".fbx" multiple></label>
+  <label class="btn">Abrir cronograma (XER ou XML)<input id="fXer" type="file" accept=".xer,.xml"></label>
+</header>
+<main>
+  <section id="view">
+    <div id="drop"><b>Arraste aqui os arquivos FBX e o XER</b><span>Cronograma em XER (Primavera P6) ou XML (MS Project). Tudo é lido no seu computador; nada é enviado para a internet.</span></div>
+    <div id="legend" hidden></div>
+  </section>
+  <aside>
+    <div class="kpis"><div><b id="kEl">0</b><span>elementos vinculados</span></div><div><b id="kTk">0</b><span>atividades com modelo</span></div><div><b id="kPc">0%</b><span>construído na data</span></div></div>
+    <h2 id="gTitle">Atividades com peças do modelo</h2>
+    <div class="tools"><input id="q" type="search" placeholder="Buscar atividade por código ou nome" aria-label="Buscar atividade"><label class="chk"><input id="onlyModel" type="checkbox" checked> Só com peças</label></div>
+    <div id="gantt"></div>
+    <div id="info">Clique num elemento do modelo ou numa atividade.</div>
+  </aside>
+</main>
+<footer>
+  <button id="play" disabled>Reproduzir</button>
+  <span id="date">—</span>
+  <input id="slider" type="range" min="0" max="1000" value="0" disabled aria-label="Data da simulação">
+  <select id="speed" aria-label="Velocidade"><option value="7">1 semana/s</option><option value="30" selected>1 mês/s</option><option value="120">4 meses/s</option></select>
+  <label class="chk"><input id="ghost" type="checkbox" checked> Mostrar o que falta como fantasma</label>
+  <span id="status"></span>
+</footer>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
