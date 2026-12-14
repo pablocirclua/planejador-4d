@@ -201,6 +201,12 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
 .rprev{grid-column:1/-1;background:#fbf3f8;border-left:4px solid var(--magenta);border-radius:4px;padding:6px 9px;font-size:12.5px;color:var(--grafite);min-height:30px}
 .rprev table{border-collapse:collapse;margin-top:4px;font-size:12px}
 .rprev td{padding:1px 10px 1px 0;color:var(--suave)}
+.ctab{width:100%;border-collapse:collapse;font-size:12.5px;margin:6px 0}
+.ctab th{text-align:left;color:var(--suave);font-weight:600;border-bottom:1px solid var(--linha);padding:3px 6px}
+.ctab td{border-bottom:1px solid #f0f0f2;padding:3px 6px;vertical-align:top}
+.cwrap{max-height:300px;overflow:auto;border:1px solid var(--linha);border-radius:6px}
+.csum{background:#fbf3f8;border-left:4px solid var(--magenta);border-radius:4px;padding:7px 9px;color:var(--grafite);margin:6px 0}
+#concDlg,#replDlg{max-width:min(760px,96vw);width:760px}
 .tbar label{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--grafite);white-space:nowrap}
 #dropHint{position:fixed;pointer-events:none;border:2px solid var(--magenta);background:#ec008b1a;border-radius:3px;display:none;z-index:5}
 body.dragging .tn{cursor:grabbing}
@@ -218,7 +224,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.5</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.6</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -239,6 +245,7 @@ body.dragging .tn{cursor:grabbing}
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="openModels"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 12l9-5M12 12v10M12 12L3 7"/></svg>Abrir modelos</button>
         <button class="rb" data-cmd="openSched"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M8 2v4M16 2v4M7 13h5M9 17h8"/></svg>Abrir cronograma</button>
+        <button class="rb" data-cmd="replace"><svg viewBox="0 0 24 24"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9z"/><path d="M8 11a4 4 0 017-2.5M16 13a4 4 0 01-7 2.5"/><path d="M15 6v3h-3M9 18v-3h3"/></svg>Substituir modelo</button>
       </div><div class="cap">Importar (FBX, IFC, XER, XML)</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="video" id="vidBtn"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
@@ -276,6 +283,7 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">Selecionar</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="rules"><svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h7M4 18h10"/><circle cx="17" cy="6" r="2"/><circle cx="14" cy="12" r="2"/><circle cx="17" cy="18" r="2"/><path d="M19 6h2M16 12h5M19 18h2"/></svg>Regras de vínculo</button>
+        <button class="rb" data-cmd="concil"><svg viewBox="0 0 24 24"><path d="M4 7h11M4 12h7M4 17h9"/><path d="M15 15l2 2 4-5"/></svg>Conciliar vínculos</button>
         <button class="rb" data-cmd="selUnlinked"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M9 9l6 6M15 9l-6 6"/></svg>Peças sem vínculo</button>
       </div><div class="cap">Vínculo automático</div></div>
       <div class="grp"><div class="col" style="max-width:270px;color:var(--suave);font-size:12px;white-space:normal">Arraste peças da aba Modelo até uma atividade do Gantt, ou selecione a atividade e as peças e clique em “Ligar”. O vínculo manual vale mais que as regras.</div><div class="cap">Como ligar à mão</div></div>
@@ -347,6 +355,7 @@ body.dragging .tn{cursor:grabbing}
   <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc" multiple>
   <input id="fXer" class="hide-input" type="file" accept=".xer,.xml">
   <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
+  <input id="fRepl" class="hide-input" type="file" accept=".fbx,.ifc">
 </header>
 
 <main id="ws">
@@ -404,6 +413,18 @@ body.dragging .tn{cursor:grabbing}
   <div class="acts"><button id="vidGo" class="pri">Gerar vídeo</button><button id="vidClose">Fechar</button></div>
 </dialog>
 <div id="dropHint"></div>
+<dialog id="replDlg" aria-labelledby="replH">
+  <h2 id="replH">Substituir modelo pela revisão</h2>
+  <p style="margin:0;color:var(--grafite)">Troca um modelo aberto pela versão nova (FBX ou IFC). Os vínculos, as peças ocultas e a vista são mantidos para as peças que continuam no modelo; no fim aparece o que mudou.</p>
+  <label>Modelo que vai ser substituído <select id="replModel"></select></label>
+  <p id="replMsg" role="status" style="color:var(--suave)"></p>
+  <div class="acts"><button id="replPick" class="pri">Escolher a revisão…</button><button id="replClose">Fechar</button></div>
+</dialog>
+<dialog id="concDlg" aria-labelledby="concH">
+  <h2 id="concH">Conciliação de vínculos</h2>
+  <div id="concBody"></div>
+  <div class="acts"><button id="concApply" class="pri">Aplicar sugestões marcadas</button><button id="concNew">Selecionar peças novas</button><button id="concDrop">Descartar vínculos sem peça</button><button id="concClose">Fechar</button></div>
+</dialog>
 <dialog id="rulesDlg" aria-labelledby="rulesH">
   <h2 id="rulesH">Regras de vínculo</h2>
   <p style="margin:0;color:var(--grafite)">As regras ligam cada peça a uma atividade comparando uma propriedade da peça com um campo da atividade. Valem em ordem: a primeira que achar atividade para a peça é usada. Vínculos feitos à mão valem mais que as regras.</p>
@@ -445,7 +466,7 @@ body.dragging .tn{cursor:grabbing}
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
-  <p><b>FV Planner 4D</b> versão 0.5: planejamento e simulação 4D de obras.</p>
+  <p><b>FV Planner 4D</b> versão 0.6: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
   <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>

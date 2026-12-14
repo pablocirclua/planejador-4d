@@ -65,7 +65,11 @@ let loaded = { schedule: null, models: [] }; // arquivos abertos (nome e, no des
 let selWbs = null, showCrit = false;
 let hidden = new Set(), isolated = null; // peças ocultas / isoladas pelo usuário (só visualização)
 let selTask = null, onlyModel = true, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
-const keyOf = el => el.info.guid ? 'g:' + el.info.guid : 'n:' + el.file + '|' + el.info.tag + '|' + el.info.name;
+// identidade da peça, que sobrevive à reexportação e à troca do nome do arquivo:
+// GUID quando houver; senão tag + nome + caminho na árvore do modelo
+const keyOf = el => el.info.guid ? 'g:' + el.info.guid : 'n:' + el.info.tag + '|' + el.info.name + '|' + (el.path || '');
+const legacyKey = el => 'n:' + el.file + '|' + el.info.tag + '|' + el.info.name; // formato da v0.1–0.5
+let manualInfo = new Map(jget('p4d-manual-info-v1', [])); // chave -> [tag, nome, arquivo], para sugerir troca quando a peça some
 const store = { get() { try { return new Map(JSON.parse(localStorage.getItem('p4d-manual-v1') || '[]')); } catch { return new Map(); } },
   set(m) { try { localStorage.setItem('p4d-manual-v1', JSON.stringify([...m])); } catch {} } };
 let manual = store.get();
@@ -117,6 +121,7 @@ async function loadFbx(file) {
   group.name = file.name;
   group.userData.mpu = (meta.unitScale || 1) / 100; // FBX guarda centímetros por unidade
   const byNode = new Map(), byGen = new Map();
+  const pathOf = n => { const a = []; while (n && n !== group) { a.unshift(n.name); n = n.parent; } return a.join('/'); };
   group.traverse(o => {
     if (o.isLine || o.isPoints) { o.visible = false; return; }
     if (!o.isMesh) return;
@@ -128,14 +133,14 @@ async function loadFbx(file) {
       const rec = n.ID !== undefined ? meta.get(n.ID) : null;
       if (rec) {
         const info = elementInfo(rec);
-        if (info) { el = { info, meshes: [], file: file.name, props: rec }; byNode.set(n, el); elements.push(el); break; }
+        if (info) { el = { info, meshes: [], file: file.name, props: rec, path: pathOf(n) }; byNode.set(n, el); elements.push(el); break; }
         if (!gen && Object.keys(rec).length > 1) gen = [n, rec];
       }
       n = n.parent;
     }
     if (!el && gen) {
       el = byGen.get(gen[0]);
-      if (!el) { el = { info: elementInfo({ ...gen[1], _generic: true }), meshes: [], file: file.name, props: gen[1] }; byGen.set(gen[0], el); elements.push(el); }
+      if (!el) { el = { info: elementInfo({ ...gen[1], _generic: true }), meshes: [], file: file.name, props: gen[1], path: pathOf(gen[0]) }; byGen.set(gen[0], el); elements.push(el); }
     }
     o.userData.el = el;
     if (el) el.meshes.push(o);
@@ -223,13 +228,16 @@ function relink() {
     }
   }
   const byCode = new Map(xer.tasks.map(t => [t.code, t]));
+  let migrated = false;
   for (const el of elements) {
     const k = keyOf(el);
+    if (!manual.has(k) && manual.has(legacyKey(el))) { manual.set(k, manual.get(legacyKey(el))); manual.delete(legacyKey(el)); migrated = true; }
     if (!manual.has(k)) { el.manual = false; continue; }
     const code = manual.get(k), t = byCode.get(code);
     if (code === '') { el.manual = true; el.link = { rule: 'desvinculado à mão' }; el.task = null; el.start = el.end = null; el.tasksAll = []; }
     else if (t) { el.manual = true; el.link = { rule: 'vínculo manual' }; el.task = t; el.tasksAll = [t]; el.start = t.start; el.end = t.end; }
   }
+  if (migrated) store.set(manual);
   const linked = elements.filter(e => e.start);
   const tm = new Map();
   for (const el of linked) for (const t of el.tasksAll) { const r = tm.get(t) || { t, els: [] }; r.els.push(el); tm.set(t, r); }
@@ -359,8 +367,11 @@ function renderGantt() {
 }
 
 function setManual(els, code) {
-  for (const el of els) code === undefined ? manual.delete(keyOf(el)) : manual.set(keyOf(el), code);
-  store.set(manual); relink(); showInfo();
+  for (const el of els) {
+    const k = keyOf(el);
+    if (code === undefined) { manual.delete(k); manualInfo.delete(k); } else { manual.set(k, code); manualInfo.set(k, [el.info.tag, el.info.name, el.file]); }
+  }
+  store.set(manual); jset('p4d-manual-info-v1', [...manualInfo]); relink(); showInfo();
 }
 
 function showInfo() {
@@ -493,7 +504,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], duracoes: [...durEdits], perfis: [...profiles], aparencia: look, regras: rules, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], aparencia: look, regras: rules, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -514,6 +525,7 @@ async function openProject(file) {
   try { p = JSON.parse(await file.text()); if (!['fv-planner-4d', 'planejador-4d'].includes(p.formato)) throw new Error('não é um projeto do FV Planner 4D'); }
   catch (err) { status(`Erro ao abrir ${file.name}: ${err.message}`); return; }
   manual = new Map(p.vinculosManuais || []); store.set(manual);
+  manualInfo = new Map(p.vinculosInfo || []); jset('p4d-manual-info-v1', [...manualInfo]);
   durEdits = new Map(p.duracoes || []); durStore.set(durEdits);
   profiles = new Map(p.perfis || []); jset('p4d-prof-v1', [...profiles]);
   if (Array.isArray(p.regras)) { rules = p.regras; saveRules(); }
@@ -542,6 +554,7 @@ async function openProject(file) {
     if (v.data && t1 > t0) { cur = Math.min(Math.max(v.data, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); }
   }
   status(missing.length ? `Projeto aberto. Abra agora: ${missing.join(', ')}` : `Projeto ${file.name} aberto`);
+  if (!missing.length && orphans().length) { lastReport = null; openConcil(); }
 }
 
 // ---------- vídeo ----------
@@ -932,6 +945,101 @@ gw.addEventListener('drop', e => {
 });
 $('tUnl').onchange = () => { tree = null; renderTree(); };
 
+// ---------- revisão do modelo: substituir e conciliar vínculos ----------
+let replacedFrom = new Map(), lastReport = null; // nome antigo -> nome novo; resumo da última substituição
+function openReplace() {
+  if (!files.length) { status('Abra um modelo antes'); return; }
+  fillSel($('replModel'), files.map(f => [f, f]), files[0]); $('replMsg').textContent = ''; $('replDlg').showModal();
+}
+async function pickReplacement() {
+  if (isDesktop) { const [f] = await pickFiles('Escolher a revisão do modelo', 'Modelos 3D', ['fbx', 'ifc'], false); if (f) replaceModel(f); }
+  else $('fRepl').click();
+}
+$('fRepl').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) replaceModel(f); };
+$('replPick').onclick = pickReplacement;
+$('replClose').onclick = () => $('replDlg').close();
+async function replaceModel(file) {
+  const old = $('replModel').value;
+  if (file.name !== old && files.includes(file.name)) { $('replMsg').textContent = `${file.name} já está aberto.`; return; }
+  $('replMsg').textContent = `Lendo ${file.name}…`; await tick();
+  const oldEls = elements.filter(e => e.file === old), oldKeys = new Set(oldEls.map(keyOf));
+  const hidKeys = new Set([...hidden].filter(e => e.file === old).map(keyOf));
+  const view0 = { root: root.position.clone(), cam: camera.position.clone(), tgt: controls.target.clone(), near: camera.near, far: camera.far };
+  const g = root.children.find(c => c.name === old);
+  if (g) { root.remove(g); g.traverse(o => o.geometry?.dispose()); }
+  elements = elements.filter(e => e.file !== old); files = files.filter(f => f !== old);
+  selected = new Set(); hidden = new Set([...hidden].filter(e => e.file !== old)); isolated = null; selTask = null; selWbs = null;
+  try { await (/\.ifc$/i.test(file.name) ? loadIfc(file) : loadFbx(file)); }
+  catch (err) { $('replMsg').textContent = `Erro ao ler ${file.name}: ${err.message}. Abra o modelo antigo de novo.`; relink(); return; }
+  const i = loaded.models.findIndex(m => m.name === old), ref = { name: file.name, path: file.path || null };
+  i >= 0 ? loaded.models[i] = ref : loaded.models.push(ref);
+  if (old !== file.name) replacedFrom.set(old, file.name);
+  // mantém a vista de antes (as revisões costumam estar nas mesmas coordenadas)
+  root.position.copy(view0.root); root.updateMatrixWorld(true); camera.position.copy(view0.cam); controls.target.copy(view0.tgt);
+  camera.near = view0.near; camera.far = view0.far; camera.updateProjectionMatrix(); controls.update(); updClip();
+  const newEls = elements.filter(e => e.file === file.name), newKeys = new Set(newEls.map(keyOf));
+  for (const e of newEls) if (hidKeys.has(keyOf(e))) hidden.add(e);
+  for (const k of newKeys) if (manualInfo.has(k)) manualInfo.get(k)[2] = file.name;
+  jset('p4d-manual-info-v1', [...manualInfo]);
+  const keptManual = newEls.filter(e => manual.has(keyOf(e))).length;
+  lastReport = { old, now: file.name, total: newEls.length, kept: newEls.filter(e => oldKeys.has(keyOf(e))).length,
+    added: newEls.filter(e => !oldKeys.has(keyOf(e))), removed: [...oldKeys].filter(k => !newKeys.has(k)).length, keptManual };
+  relink(); paint(); showInfo();
+  $('replDlg').close(); openConcil();
+  status(`${old} substituído por ${file.name}`);
+}
+// vínculos manuais cuja peça não existe mais nos modelos abertos, com sugestão de troca pela mesma tag e nome
+function orphans() {
+  const present = new Set(elements.map(keyOf)), out = [];
+  const isOpen = f => files.includes(f) || files.includes(replacedFrom.get(f));
+  for (const [k, code] of manual) {
+    if (present.has(k)) continue;
+    const inf = manualInfo.get(k); if (!inf || !isOpen(inf[2])) continue; // modelo dessa peça não está aberto
+    const [tag, name] = inf;
+    const cands = name ? elements.filter(e => !manual.has(keyOf(e)) && e.info.name === name && (e.info.tag || '') === (tag || '')) : [];
+    out.push({ k, code, tag, name, file: inf[2], sug: cands.length === 1 ? cands[0] : null, n: cands.length });
+  }
+  return out;
+}
+let concRows = [];
+function openConcil() {
+  concRows = orphans();
+  const b = $('concBody'); b.textContent = '';
+  const r = lastReport, p = document.createElement('div'); p.className = 'csum';
+  p.textContent = (r ? `Revisão ${r.now} no lugar de ${r.old}: ${r.total} peças; ${r.kept} mantida(s), ${r.added.length} nova(s), ${r.removed} removida(s). ${r.keptManual} vínculo(s) manual(is) mantido(s). ` : '') +
+    (concRows.length ? `${concRows.length} vínculo(s) manual(is) ficaram sem peça.` : 'Nenhum vínculo manual ficou sem peça.');
+  b.append(p);
+  if (concRows.length) {
+    const w = document.createElement('div'); w.className = 'cwrap';
+    w.innerHTML = '<table class="ctab"><thead><tr><th></th><th>Peça que sumiu</th><th>Atividade</th><th>Sugestão (mesma tag e nome)</th></tr></thead><tbody></tbody></table>';
+    const tb = w.querySelector('tbody');
+    concRows.forEach((o, i) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td><input type="checkbox" data-i="${i}" ${o.sug ? 'checked' : 'disabled'} aria-label="Aplicar sugestão"></td><td>${esc(o.tag || '')} ${esc(o.name || '')}<br><small style="color:var(--suave)">${esc(o.file || '')}</small></td><td>${esc(o.code || '(desvinculada à mão)')}</td><td>${o.sug ? esc((o.sug.info.tag || '') + ' ' + (o.sug.info.name || '')) : o.n > 1 ? `${o.n} peças parecidas: ligue à mão` : 'nenhuma: ligue à mão'}</td>`;
+      tb.append(tr);
+    });
+    b.append(w);
+  }
+  $('concApply').disabled = !concRows.some(o => o.sug); $('concDrop').disabled = !concRows.length;
+  $('concNew').disabled = !(r && r.added.length);
+  if (!$('concDlg').open) $('concDlg').showModal();
+}
+$('concApply').onclick = () => {
+  let n = 0;
+  for (const cb of $('concBody').querySelectorAll('input[data-i]:checked')) {
+    const o = concRows[+cb.dataset.i]; if (!o.sug) continue;
+    const k = keyOf(o.sug); manual.set(k, o.code); manualInfo.set(k, [o.sug.info.tag, o.sug.info.name, o.sug.file]);
+    manual.delete(o.k); manualInfo.delete(o.k); n++;
+  }
+  store.set(manual); jset('p4d-manual-info-v1', [...manualInfo]); relink(); showInfo(); openConcil(); status(`${n} vínculo(s) passados para as peças da revisão`);
+};
+$('concDrop').onclick = () => {
+  for (const o of concRows) { manual.delete(o.k); manualInfo.delete(o.k); }
+  store.set(manual); jset('p4d-manual-info-v1', [...manualInfo]); relink(); showInfo(); openConcil();
+};
+$('concNew').onclick = () => { if (!lastReport) return; selected = new Set(lastReport.added); selTask = null; selWbs = null; renderGantt(); paint(); showInfo(); $('concDlg').close(); status(`${lastReport.added.length} peça(s) nova(s) selecionada(s)`); };
+$('concClose').onclick = () => $('concDlg').close();
+
 // ---------- faixa de comandos ----------
 document.querySelectorAll('.rb-tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.rb-tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
@@ -954,7 +1062,7 @@ const CMD = {
   clip: () => toggleClip(), clipSel: () => clipToSel(), clipClear: () => clipClear(),
   measure: () => setMeasuring(!measuring), measureClear: () => clearMeasures(),
   fitSel: () => fitSel(), viewTop: () => viewDir(0, 1, 0.0001), viewFront: () => viewDir(0, 0, 1), viewIso: () => viewDir(1, 0.75, 1),
-  look: () => openLook(), rules: () => openRules(),
+  look: () => openLook(), rules: () => openRules(), replace: () => openReplace(), concil: () => { lastReport = null; openConcil(); },
   selUnlinked: () => { const s = elements.filter(e => !e.start); selected = new Set(s); selTask = null; selWbs = null; renderGantt(); paint(); showInfo(); status(`${s.length} peça(s) sem atividade selecionada(s)`); }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && !b.disabled && CMD[b.dataset.cmd]) CMD[b.dataset.cmd](b); });
