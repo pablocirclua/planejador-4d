@@ -20,14 +20,20 @@ export function readMspdi(buf) {
       stack.push({ id, lvl });
     } else {
       const done = q(n, 'PercentComplete');
+      const dm = (q(n, 'Duration') || '').match(/PT(\d+)H(\d+)M/);
+      const preds = [...n.getElementsByTagName('PredecessorLink')].map(l => ({ id: 'msp-' + q(l, 'PredecessorUID'), type: ['FF', 'FS', 'SF', 'SS'][+q(l, 'Type')] || 'FS', lag: Math.round((+q(l, 'LinkLag') || 0) / 10) }));
       tasks.push({
         id: 'msp-' + uid, code: q(n, 'WBS') || outline, name, wbs: parent,
         start: d(q(n, 'ActualStart') || q(n, 'Start')), end: d(q(n, 'ActualFinish') || q(n, 'Finish')),
-        pct: +done || 0, type: q(n, 'Milestone') === '1' ? 'TT_Mile' : 'TT_Task'
+        pct: +done || 0, type: q(n, 'Milestone') === '1' ? 'TT_FinMile' : 'TT_Task',
+        dur: dm ? +dm[1] * 60 + +dm[2] : null, preds, status: 'TK_NotStart'
       });
     }
   }
   for (const w of wbs.values()) wbs.get(w.parent)?.kids.push(w);
   for (const k of tasks) wbs.get(k.wbs)?.tasks.push(k);
-  return { tasks, wbs, project: proj };
+  // sem duração no arquivo: deduz do início e fim no calendário padrão
+  const starts = tasks.map(t => t.start).filter(Boolean);
+  const dataDate = starts.length ? new Date(Math.min(...starts)).toISOString().slice(0, 16).replace('T', ' ') : '';
+  return { tasks, wbs, project: proj, calendars: new Map(), defaultCal: '', dataDate, lagCal: 'pred', source: 'msp' };
 }

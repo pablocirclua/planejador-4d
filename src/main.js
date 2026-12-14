@@ -4,6 +4,7 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { readFbxMeta } from './fbxmeta.js';
 import { readXer } from './xer.js';
 import { readMspdi } from './mspdi.js';
+import { parseCalendar, schedule, toMin, fromMin } from './cpm.js';
 import { elementInfo, buildLinker } from './link.js';
 
 {
@@ -35,6 +36,35 @@ const keyOf = el => el.info.guid ? 'g:' + el.info.guid : 'n:' + el.file + '|' + 
 const store = { get() { try { return new Map(JSON.parse(localStorage.getItem('p4d-manual-v1') || '[]')); } catch { return new Map(); } },
   set(m) { try { localStorage.setItem('p4d-manual-v1', JSON.stringify([...m])); } catch {} } };
 let manual = store.get();
+const durStore = { get() { try { return new Map(JSON.parse(localStorage.getItem('p4d-dur-v1') || '[]')); } catch { return new Map(); } },
+  set(m) { try { localStorage.setItem('p4d-dur-v1', JSON.stringify([...m])); } catch {} } };
+let durEdits = durStore.get(), cpmInfo = null;
+
+// calcula o cronograma (caminho crítico) com as durações atuais
+function runCpm() {
+  if (!xer) return;
+  const cals = new Map();
+  const calOf = id => {
+    if (cals.has(id)) return cals.get(id);
+    const c = xer.calendars.get(id), base = c && c.base_clndr_id && c.base_clndr_id !== id ? calOf(c.base_clndr_id) : null;
+    const k = parseCalendar(c ? c.clndr_data : '(0||CalendarData()((0||DaysOfWeek()((0||1()())(0||2()((0||0(s|08:00|f|12:00)())(0||1(s|13:00|f|17:00)())))(0||3()((0||0(s|08:00|f|12:00)())(0||1(s|13:00|f|17:00)())))(0||4()((0||0(s|08:00|f|12:00)())(0||1(s|13:00|f|17:00)())))(0||5()((0||0(s|08:00|f|12:00)())(0||1(s|13:00|f|17:00)())))(0||6()((0||0(s|08:00|f|12:00)())(0||1(s|13:00|f|17:00)())))(0||7()()))))', base);
+    cals.set(id, k); return k;
+  };
+  const byId = new Map(xer.tasks.map(t => [t.id, t]));
+  const items = [];
+  for (const t of xer.tasks) {
+    const cal = calOf(t.clndr || xer.defaultCal);
+    if (t.dur0 === undefined) t.dur0 = t.dur ?? (t.start && t.end ? cal.work(toMin(t.start.toISOString().slice(0, 16)) , toMin(t.end.toISOString().slice(0, 16))) : 0);
+    t.dur = durEdits.has(t.code) ? durEdits.get(t.code) : t.dur0;
+    items.push({ id: t.id, dur: t.dur, cal, type: t.type, preds: (t.preds || []).filter(p => byId.has(p.id)), ref: t });
+  }
+  const start = toMin(xer.dataDate) ?? Math.min(...items.map(i => i.ref.start ? toMin(i.ref.start.toISOString().slice(0, 16)) : Infinity));
+  const r = schedule(items, { start, lagCal: xer.lagCal });
+  for (const i of items) { const t = i.ref; t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.critical = i.tf <= 0; t.calDay = 480; }
+  if (!cpmInfo) cpmInfo = { finish0: r.finish };
+  cpmInfo.finish = r.finish; cpmInfo.loops = r.loops;
+  $('proj').textContent = (xer.project ? '· ' + xer.project + ' ' : '') + '· término ' + fmt(fromMin(r.finish));
+}
 const fmt = d => d ? d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 const status = s => { $('status').textContent = s; };
 const tick = () => new Promise(r => setTimeout(r, 30));
@@ -135,7 +165,7 @@ function relink() {
   computeAgg();
   if (linked.length) {
     t0 = Math.min(...linked.map(e => +e.start)); t1 = Math.max(...linked.map(e => +e.end));
-    cur = t0; $('slider').disabled = $('play').disabled = false; $('slider').value = 0;
+    cur = cur > 0 ? Math.min(Math.max(cur, t0), t1) : t0; $('slider').disabled = $('play').disabled = false; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
   }
   $('kEl').textContent = `${linked.length} de ${elements.length}`;
   $('kTk').textContent = tasksLinked.length;
@@ -209,7 +239,8 @@ function renderGantt() {
     const els = linkCount.get(t) || [];
     const d = document.createElement('div'); d.className = 'row task' + (els.length ? '' : ' off') + (selTask === t ? ' sel' : '');
     d.style.paddingLeft = 14 + depth * 14 + 'px';
-    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = t.name; nm.title = t.name;
+    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = (t.critical ? '● ' : '') + (durEdits.has(t.code) ? '✎ ' : '') + t.name; nm.title = t.name + (t.critical ? ' (caminho crítico)' : '');
+    if (t.critical) d.classList.add('crit');
     const cd = document.createElement('div'); cd.className = 'cd';
     const a = document.createElement('span'); a.textContent = t.code;
     const b = document.createElement('span'); b.textContent = (els.length ? els.length + ' peças · ' : '') + fmt(t.start) + ' a ' + fmt(t.end);
@@ -261,7 +292,26 @@ function showInfo() {
   const btn = (txt, fn, primary) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = fn; if (primary) b.className = 'pri'; return b; };
   if (selTask) {
     const h = document.createElement('b'); h.textContent = 'Atividade: ' + selTask.name;
-    info.append(h, dlOf([['Código', selTask.code], ['Período', fmt(selTask.start) + ' a ' + fmt(selTask.end)], ['Peças ligadas', String(linkCount.get(selTask)?.length || 0)]]));
+    const tf = selTask.tf !== undefined ? (selTask.tf / 480).toFixed(1).replace('.', ',') + ' dias' : '';
+    info.append(h, dlOf([['Código', selTask.code], ['Período', fmt(selTask.start) + ' a ' + fmt(selTask.end)], ['Folga total', tf + (selTask.critical ? ' (crítica)' : '')], ['Peças ligadas', String(linkCount.get(selTask)?.length || 0)]]));
+    if (selTask.dur !== undefined && !/Mile/.test(selTask.type)) {
+      const row = document.createElement('div'); row.className = 'durrow';
+      const lab = document.createElement('label'); lab.textContent = 'Duração (dias de 8 h)';
+      const inp = document.createElement('input'); inp.type = 'number'; inp.min = '0'; inp.step = '0.5'; inp.value = +(selTask.dur / 480).toFixed(2); inp.id = 'durInput';
+      const ok = document.createElement('button'); ok.textContent = 'Recalcular'; ok.className = 'pri';
+      ok.onclick = () => { const v = Math.max(0, +inp.value || 0); setDur(selTask, Math.round(v * 480)); };
+      inp.onkeydown = e => { if (e.key === 'Enter') ok.click(); };
+      lab.append(inp); row.append(lab, ok);
+      if (durEdits.has(selTask.code)) row.append(Object.assign(document.createElement('button'), { textContent: 'Voltar ao original (' + +(selTask.dur0 / 480).toFixed(2) + ' d)', onclick: () => setDur(selTask, null) }));
+      info.append(row);
+    }
+  }
+  if (cpmInfo && durEdits.size) {
+    const p = document.createElement('p'); p.className = 'delta';
+    const dd = Math.round((cpmInfo.finish - cpmInfo.finish0) / 1440);
+    p.textContent = `${durEdits.size} duração(ões) alterada(s). Término do projeto: ${fmt(fromMin(cpmInfo.finish))} (${dd === 0 ? 'sem mudança' : (dd > 0 ? '+' : '') + dd + ' dias corridos'}).`;
+    const u = document.createElement('button'); u.textContent = 'Desfazer todas'; u.onclick = () => { durEdits = new Map(); durStore.set(durEdits); runCpm(); relink(); showInfo(); };
+    p.append(' ', u); info.append(p);
   }
   if (els.length === 1) {
     const e = els[0], i = e.info;
@@ -283,6 +333,10 @@ function showInfo() {
   if (selTask || els.length) acts.append(btn('Limpar seleção', clearSel));
   if (!selTask && !els.length) info.append(Object.assign(document.createElement('span'), { textContent: 'Clique numa peça (Shift + clique soma peças) ou numa atividade. Para ligar à mão: escolha a atividade, selecione as peças e clique em Ligar.' }));
   if (acts.children.length) info.append(acts);
+}
+function setDur(t, mins) {
+  mins === null ? durEdits.delete(t.code) : durEdits.set(t.code, mins);
+  durStore.set(durEdits); runCpm(); relink(); showInfo();
 }
 function clearSel() { selTask = null; selected = new Set(); renderGantt(); paint(); showInfo(); }
 function select(els) { selected = new Set(els); paint(); showInfo(); }
@@ -308,8 +362,8 @@ async function handle(list) {
     status(`Lendo ${f.name}…`); await tick();
     try { xer = /\.xml$/i.test(f.name) ? readMspdi(await f.arrayBuffer()) : readXer(await f.arrayBuffer()); }
     catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
-    expanded = new Set(); selTask = null;
-    $('proj').textContent = xer.project ? '· ' + xer.project : '';
+    expanded = new Set(); selTask = null; cpmInfo = null;
+    try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
   }
   for (const f of arr.filter(f => /\.fbx$/i.test(f.name))) {
     try { await loadFbx(f); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
