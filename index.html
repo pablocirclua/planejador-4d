@@ -3,100 +3,291 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Planejador 4D</title>
-<meta name="claude:search" content="Protótipo de simulação 4D de obra que roda no navegador. A pessoa abre modelos 3D em FBX ou IFC e um cronograma do Primavera P6 (XER) ou do MS Project (XML); o programa vincula os elementos às atividades por código, calcula o caminho crítico (CPM) com os calendários do cronograma, permite editar durações, permite ligar peças à mão e reproduz a construção ao longo do tempo, com Gantt por EAP ao lado. Parecido com ferramentas de planejamento 4D BIM.">
+<title>FV Planner 4D</title>
+<meta name="claude:search" content="FV Planner 4D, da Future Vision Project Control: programa de planejamento e simulação 4D de obras. Abre modelos 3D em FBX ou IFC e cronogramas do Primavera P6 (XER) ou do MS Project (XML); vincula as peças às atividades por código ou à mão, calcula o caminho crítico com os calendários do cronograma, permite editar durações, mostra o Gantt com escala de tempo, reproduz a construção ao longo do tempo, salva o projeto e exporta vídeo MP4.">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0b0f,#e8ebf5);--mut:light-dark(#5a6072,#97a0b8);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d6dcf0,#252d46);--cob:#1240e0;--acc:light-dark(#e2600a,#ff8a3d)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{--magenta:#EC008B;--rosa:#FB2597;--verm:#EE3342;--grafite:#4D4D4F;--cinza:#6D6E71;--bg:#f6f6f7;--card:#fff;--linha:#e3e3e6;--linha2:#cfcfd4;--texto:#26262a;--suave:#6D6E71;--sel:#fde3f1;--crit:#c81e1e;--azul:#2563eb;--zona:#eef0f4}
 *{box-sizing:border-box;min-width:0}
-html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr auto;overflow:hidden}
-header{background:var(--cob);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:10px 16px}
-h1{font:600 20px/1.1 'Space Grotesk',sans-serif;margin:0;margin-right:auto}
-header small{opacity:.8;font-size:13px}
-button,.btn{font:500 14px Inter,sans-serif;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:0 14px;min-height:40px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
-header .btn{background:#fff;color:var(--cob);border-color:#fff}
-button:focus-visible,.btn:focus-within,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-.btn input{display:none}
-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,420px);min-height:0}
-#view{position:relative;min-height:0;background:var(--zone)}
-#view canvas{display:block;width:100%;height:100%}
-#drop{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;gap:10px;color:var(--mut)}
-#drop b{font:600 28px/1.1 'Space Grotesk',sans-serif;color:var(--ink)}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);color:var(--texto);font:13px/1.4 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--magenta);outline-offset:1px}
+
+/* ---------- faixa de comandos ---------- */
+.ribbon{background:#fff;border-bottom:3px solid var(--magenta)}
+.rb-top{display:flex;align-items:center;gap:14px;padding:6px 14px 0}
+.rb-top img{height:40px;display:block}
+.rb-title{font-size:15px;font-weight:600;color:var(--grafite);white-space:nowrap}
+.rb-title small{font-weight:400;color:var(--suave);font-size:12px}
+#proj{color:var(--suave);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.rb-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--linha)}
+.rb-tabs button{border:0;background:none;padding:7px 14px 6px;border-bottom:3px solid transparent;color:var(--suave);font-weight:500}
+.rb-tabs button:hover{color:var(--magenta)}
+.rb-tabs button[aria-selected=true]{color:var(--magenta);border-bottom-color:var(--magenta);font-weight:600}
+.rb-tabs button.arq{color:#fff;background:var(--magenta);border-radius:4px 4px 0 0;border-bottom-color:var(--magenta)}
+.rb-body{display:flex;align-items:stretch;min-height:84px;padding:4px 6px;overflow-x:auto}
+.rb-pane{display:none;align-items:stretch}
+.rb-pane.on{display:flex}
+.grp{display:flex;flex-direction:column;padding:0 8px;border-right:1px solid var(--linha)}
+.grp:last-child{border-right:0}
+.grp .its{display:flex;gap:2px;align-items:flex-start;flex:1}
+.grp .cap{font-size:11px;color:var(--suave);text-align:center;padding-top:2px;white-space:nowrap}
+.rb{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid transparent;background:none;border-radius:6px;padding:4px 6px;min-width:62px;max-width:92px;font-size:12px;color:var(--grafite);text-align:center;line-height:1.15}
+.rb svg{width:26px;height:26px;stroke:var(--grafite);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.rb:hover:not(:disabled){background:var(--sel);border-color:#f6b9da}
+.rb:hover:not(:disabled) svg{stroke:var(--magenta)}
+.rb:disabled{opacity:.4;cursor:default}
+.rb.on{background:var(--sel);border-color:var(--magenta)}
+.rb.on svg{stroke:var(--magenta)}
+.col{display:flex;flex-direction:column;gap:3px;justify-content:center;padding:2px 4px}
+.col label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--grafite);white-space:nowrap}
+.col select{border:1px solid var(--linha2);border-radius:4px;padding:2px 4px;background:#fff}
+.hide-input{display:none}
+
+/* ---------- área de trabalho ---------- */
+#ws{display:grid;grid-template-columns:minmax(0,1fr) 6px var(--propw,330px);grid-template-rows:minmax(0,var(--topH,1fr)) 6px minmax(0,var(--botH,1fr));min-height:0}
+.pane{background:var(--card);display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;border:1px solid var(--linha)}
+.ph{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;background:#fafafb;border-bottom:1px solid var(--linha);font-weight:600;color:var(--grafite);font-size:12.5px;flex:none}
+.ph .sp{flex:1}
+.ph button{border:1px solid transparent;background:none;border-radius:4px;padding:1px 6px;color:var(--suave);font-weight:500}
+.ph button:hover{border-color:var(--linha2);color:var(--magenta)}
+.split{background:var(--bg)}
+.split.v{cursor:col-resize}
+.split.h{cursor:row-resize;grid-column:1/-1}
+.split:hover{background:#f6b9da}
+#paneView{grid-column:1;grid-row:1}
+#paneProps{grid-column:3;grid-row:1}
+#paneGantt{grid-column:1/-1;grid-row:3}
+body.noprops #ws{grid-template-columns:minmax(0,1fr) 0 0}
+body.noprops #paneProps,body.noprops #ws>.split.v{display:none}
+body.nogantt #ws{grid-template-rows:minmax(0,1fr) 0 0}
+body.nogantt #paneGantt,body.nogantt #ws>.split.h{display:none}
+
+#view{position:relative;flex:1;min-height:0;background:linear-gradient(#f9fafc,#e9ecf2)}
+#view canvas{width:100%;height:100%;display:block}
+#drop{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;text-align:center;color:var(--suave);padding:24px}
+#drop img{width:84px;opacity:.9}
+#drop b{color:var(--grafite);font-size:20px;font-weight:600}
 #drop.hide{display:none}
-#legend[hidden]{display:none}
-#legend{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px 14px;background:color-mix(in srgb,var(--bg) 88%,transparent);padding:8px 12px;border-radius:6px;font-size:13px}
-#legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
-aside{border-left:1px solid var(--line);display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto;min-height:0}
-.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line)}
-.kpis div{padding:10px 14px;border-right:1px solid var(--line)}.kpis div:last-child{border:0}
-.kpis b{display:block;font:600 22px/1.1 'Space Grotesk',sans-serif}
-.kpis span{font-size:13px;color:var(--mut)}
-h2{font:600 15px 'Space Grotesk',sans-serif;margin:0;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--zone)}
-#gantt{overflow:auto}
-.row{display:grid;grid-template-columns:minmax(0,1fr);padding:7px 14px;border-bottom:1px solid var(--line);cursor:pointer}
-.row:hover,.row.sel{background:var(--zone)}
-.row .nm{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.row .cd{font-size:13px;color:var(--mut);display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 8px}.row .cd span:first-child{white-space:nowrap}
-.bar{position:relative;height:8px;margin-top:4px;background:var(--line);border-radius:4px}
-.bar i{position:absolute;top:0;bottom:0;border-radius:4px}
-.bar .now{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
-.row.off{opacity:.55}
-.row.crit .nm{color:#c62828}.row.crit .bar{outline:1px solid #c62828}
-.durrow{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:6px 0}.durrow label{display:grid;gap:2px;color:var(--mut)}.durrow input{font:16px Inter,sans-serif;width:7em;min-height:36px;border:1px solid var(--line);border-radius:6px;padding:0 8px;background:var(--bg);color:var(--ink)}
-.delta{margin:8px 0 0;padding:8px;background:var(--zone);border-radius:6px}
-#info{border-top:1px solid var(--line);padding:10px 14px;font-size:13px;max-height:34vh;overflow:auto}
-.tools{display:flex;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line)}.tools input[type=search]{flex:1;font:16px Inter,sans-serif;min-height:40px;border:1px solid var(--line);border-radius:6px;padding:0 10px;background:var(--bg);color:var(--ink)}
-.row.wbs .nm{font-weight:600}
-.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.acts button{min-height:36px;font-size:13px;padding:0 10px}button.pri{background:var(--cob);color:#fff;border-color:var(--cob)}
-#info b{display:block}#info b+dl{margin-bottom:8px}
-#info dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin:6px 0 0}
-#info dt{color:var(--mut)}#info dd{margin:0;overflow-wrap:anywhere}
-footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 16px;border-top:1px solid var(--line)}
-#date{font:600 18px 'Space Grotesk',sans-serif;min-width:9.5em}
-#slider{flex:1 1 260px;accent-color:var(--cob);height:40px}
-select{font:500 14px Inter,sans-serif;min-height:40px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);padding:0 8px}
-label.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;min-height:40px}
-#status{font-size:13px;color:var(--mut)}
-dialog{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:min(480px,92vw);padding:0 18px 18px}
+#hud{position:absolute;left:12px;top:12px;background:rgba(255,255,255,.92);border:1px solid var(--linha);border-left:4px solid var(--magenta);border-radius:6px;padding:6px 12px;pointer-events:none}
+#hud b{display:block;font-size:20px;color:var(--grafite);font-weight:600}
+#hud span{font-size:12px;color:var(--suave)}
+#hud[hidden],#legend[hidden]{display:none}
+#legend{position:absolute;left:12px;bottom:10px;display:flex;flex-wrap:wrap;gap:4px 12px;background:rgba(255,255,255,.92);border:1px solid var(--linha);border-radius:6px;padding:5px 10px;font-size:12px}
+#legend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+
+/* propriedades */
+#info{overflow:auto;padding:8px 12px;flex:1}
+#info .vazio{color:var(--suave);padding:6px 0}
+#info h3{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--suave);margin:10px 0 4px;font-weight:600;border-bottom:1px solid var(--linha);padding-bottom:3px}
+#info h3:first-child{margin-top:0}
+#info b.tt{display:block;color:var(--grafite);font-size:13.5px;margin-bottom:4px}
+#info dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin:0}
+#info dt{color:var(--suave)}
+#info dd{margin:0;overflow-wrap:anywhere}
+.durrow{display:flex;flex-wrap:wrap;align-items:end;gap:6px;margin:8px 0}
+.durrow label{display:grid;gap:2px;color:var(--suave)}
+.durrow input{width:7em;border:1px solid var(--linha2);border-radius:4px;padding:3px 6px}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.acts button,.durrow button,.delta button{border:1px solid var(--linha2);background:#fff;border-radius:5px;padding:4px 10px;color:var(--grafite)}
+.acts button:hover,.durrow button:hover,.delta button:hover{border-color:var(--magenta);color:var(--magenta)}
+button.pri{background:var(--magenta)!important;border-color:var(--magenta)!important;color:#fff!important}
+button.pri:hover{background:#c80076!important}
+.delta{background:#fbf3f8;border-left:4px solid var(--magenta);border-radius:4px;margin:8px 0 0;padding:7px 9px}
+
+/* ---------- Gantt ---------- */
+.gtools{display:flex;align-items:center;gap:8px;font-weight:400}
+.gtools input[type=search]{border:1px solid var(--linha2);border-radius:4px;padding:2px 8px;width:220px;background:#fff}
+.gtools label{display:flex;align-items:center;gap:4px;color:var(--grafite);font-size:12px}
+#gwrap{flex:1;display:grid;grid-template-columns:var(--gtw,min(780px,52%)) 5px minmax(0,1fr);min-height:0}
+#gwrap>.split{cursor:col-resize}
+.gt,.gc{display:grid;grid-template-rows:38px minmax(0,1fr);min-height:0;min-width:0}
+.gth{display:grid;border-bottom:1px solid var(--linha2);background:#fafafb;font-size:11.5px;color:var(--suave);font-weight:600;text-transform:uppercase;letter-spacing:.02em}
+.gth div{display:flex;align-items:flex-end;padding:0 6px 5px;border-right:1px solid var(--linha)}
+.gth div.n{justify-content:flex-end}
+.gtb{overflow:hidden;position:relative}
+.gtb .rows{position:absolute;left:0;right:0;top:0}
+.gr{position:absolute;left:0;right:0;display:grid;align-items:center;border-bottom:1px solid #f0f0f2;cursor:pointer;white-space:nowrap}
+.gr>div{overflow:hidden;text-overflow:ellipsis;padding:0 6px}
+.gr>div.n{text-align:right;font-variant-numeric:tabular-nums}
+.gr:hover{background:#faf5f8}
+.gr.sel{background:var(--sel)}
+.gr.wbs{font-weight:600;color:var(--grafite);background:#f7f7f9}
+.gr.wbs.sel{background:var(--sel)}
+.gr.dim{color:#9a9aa0}
+.gr.crit .nm{color:var(--crit)}
+.gr .tg{display:inline-block;width:14px;color:var(--suave)}
+.gr .pc{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:#fde3f1;color:#9d0a62;font-size:11px;font-weight:600;text-align:center}
+.gch{position:relative;border-bottom:1px solid var(--linha2);background:#fafafb;overflow:hidden;cursor:col-resize}
+.gcb{overflow:auto;position:relative}
+.gcb .spacer{position:absolute;left:0;top:0;width:1px;height:1px}
+.gcb canvas,.gch canvas{position:sticky;left:0;top:0;display:block}
+.gempty{padding:16px;color:var(--suave)}
+
+/* ---------- barra inferior ---------- */
+footer{display:flex;align-items:center;gap:10px;padding:5px 12px;background:#fff;border-top:1px solid var(--linha);flex-wrap:wrap}
+footer .pb{border:1px solid var(--linha2);background:#fff;border-radius:5px;width:32px;height:28px;display:grid;place-items:center;padding:0}
+footer .pb svg{width:16px;height:16px;fill:var(--grafite)}
+footer .pb:hover:not(:disabled){border-color:var(--magenta)}
+footer .pb:hover:not(:disabled) svg{fill:var(--magenta)}
+footer .pb:disabled{opacity:.4}
+#date{font-weight:600;color:var(--grafite);min-width:8.5em}
+#slider{flex:1 1 220px;accent-color:var(--magenta);height:24px}
+#speed{border:1px solid var(--linha2);border-radius:4px;padding:2px 4px;background:#fff}
+.kp{display:flex;gap:14px;color:var(--suave);font-size:12px;white-space:nowrap}
+.kp b{color:var(--grafite);font-weight:600}
+#status{color:var(--suave);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38vw}
+
+dialog{border:1px solid var(--linha);border-radius:10px;background:#fff;color:var(--texto);max-width:min(480px,92vw);padding:0 18px 18px}
 dialog::backdrop{background:#0008}
-dialog h2{margin:0 -18px 12px;border-radius:8px 8px 0 0}
-dialog label{display:grid;gap:4px;margin:10px 0;color:var(--mut);font-size:13px}
-dialog progress{width:100%;margin-top:8px;accent-color:var(--cob)}
-@media(max-width:860px){body{overflow:auto;grid-template-rows:auto auto auto}main{grid-template-columns:1fr}#view{height:60vh}aside{border-left:0;max-height:none}#gantt{max-height:50vh}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+dialog h2{margin:0 -18px 12px;padding:10px 18px;font-size:15px;color:var(--grafite);border-bottom:3px solid var(--magenta)}
+dialog label{display:grid;gap:4px;margin:10px 0;color:var(--suave);font-size:12.5px}
+dialog select{border:1px solid var(--linha2);border-radius:5px;padding:4px 6px}
+dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
+#aboutDlg p{color:var(--grafite)}
+#aboutDlg img{height:46px;margin:6px 0}
+@media(max-width:900px){#ws{grid-template-columns:minmax(0,1fr) 0 0}#paneProps,#ws>.split.v{display:none}.rb-top img{height:26px}#gwrap{grid-template-columns:240px 5px minmax(0,1fr)}}
 </style>
 </head>
 <body>
-<header>
-  <h1>Planejador 4D <small id="proj"></small></h1>
-  <label class="btn">Abrir projeto<input id="fPrj" type="file" accept=".p4d,.json"></label>
-  <button id="savePrj" class="btn">Salvar projeto</button>
-  <label class="btn">Abrir modelos (FBX ou IFC)<input id="fFbx" type="file" accept=".fbx,.ifc" multiple></label>
-  <label class="btn">Abrir cronograma (XER ou XML)<input id="fXer" type="file" accept=".xer,.xml"></label>
+<header class="ribbon">
+  <div class="rb-top">
+    <img id="logo" alt="Future Vision Project Control">
+    <div class="rb-title">FV Planner 4D <small>v0.2</small></div>
+    <div id="proj"></div>
+  </div>
+  <div class="rb-tabs" role="tablist">
+    <button role="tab" data-tab="arquivo" class="arq" aria-selected="false">Arquivo</button>
+    <button role="tab" data-tab="inicio" aria-selected="true">Início</button>
+    <button role="tab" data-tab="vinculo" aria-selected="false">Vínculo 4D</button>
+    <button role="tab" data-tab="sim" aria-selected="false">Simulação</button>
+    <button role="tab" data-tab="exibir" aria-selected="false">Exibir</button>
+    <button role="tab" data-tab="ajuda" aria-selected="false">Ajuda</button>
+  </div>
+  <div class="rb-body">
+    <div class="rb-pane" data-pane="arquivo">
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="openPrj"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/><path d="M3 7V5h6l2 2"/></svg>Abrir projeto</button>
+        <button class="rb" data-cmd="savePrj" id="savePrj"><svg viewBox="0 0 24 24"><path d="M5 3h12l3 3v15H4V3z"/><path d="M8 3v6h8V3M7 21v-7h10v7"/></svg>Salvar projeto</button>
+      </div><div class="cap">Projeto (.p4d)</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="openModels"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 12l9-5M12 12v10M12 12L3 7"/></svg>Abrir modelos</button>
+        <button class="rb" data-cmd="openSched"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M8 2v4M16 2v4M7 13h5M9 17h8"/></svg>Abrir cronograma</button>
+      </div><div class="cap">Importar (FBX, IFC, XER, XML)</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="video" id="vidBtn"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
+      </div><div class="cap">Exportar</div></div>
+    </div>
+    <div class="rb-pane on" data-pane="inicio">
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="openModels"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 12l9-5M12 12v10M12 12L3 7"/></svg>Modelos 3D</button>
+        <button class="rb" data-cmd="openSched"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M8 2v4M16 2v4M7 13h5M9 17h8"/></svg>Cronograma</button>
+        <button class="rb" data-cmd="savePrj"><svg viewBox="0 0 24 24"><path d="M5 3h12l3 3v15H4V3z"/><path d="M8 3v6h8V3M7 21v-7h10v7"/></svg>Salvar</button>
+      </div><div class="cap">Arquivos</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="play" data-play><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg><span>Reproduzir</span></button>
+        <button class="rb" data-cmd="toStart"><svg viewBox="0 0 24 24"><path d="M6 4v16M19 4L9 12l10 8z"/></svg>Início</button>
+        <button class="rb" data-cmd="toEnd"><svg viewBox="0 0 24 24"><path d="M18 4v16M5 4l10 8-10 8z"/></svg>Fim</button>
+      </div><div class="cap">Simulação</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="fit"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="8" y="8" width="8" height="8"/></svg>Enquadrar</button>
+        <button class="rb" data-cmd="clearSel"><svg viewBox="0 0 24 24"><path d="M4 4l16 16M20 4L4 20"/></svg>Limpar seleção</button>
+      </div><div class="cap">Vista</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="crit" data-toggle="crit"><svg viewBox="0 0 24 24"><path d="M3 18h4l3-6 4 4 3-8h4"/><circle cx="10" cy="12" r="1.5"/><circle cx="17" cy="8" r="1.5"/></svg>Caminho crítico</button>
+      </div><div class="cap">Cronograma</div></div>
+    </div>
+    <div class="rb-pane" data-pane="vinculo">
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="link" id="rbLink" disabled><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1"/><path d="M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1"/></svg>Ligar seleção à atividade</button>
+        <button class="rb" data-cmd="unlink" id="rbUnlink" disabled><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 006 0l1-1M14 10a4 4 0 00-6 0l-1 1"/><path d="M4 4l16 16"/></svg>Desvincular</button>
+        <button class="rb" data-cmd="reset" id="rbReset" disabled><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 108-8H7"/><path d="M10 1L7 4l3 3"/></svg>Voltar à regra</button>
+      </div><div class="cap">Peças selecionadas</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="selTag" id="rbTag" disabled><svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>Selecionar o tag</button>
+        <button class="rb" data-cmd="selTask" id="rbSelTask" disabled><svg viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="5"/><rect x="8" y="14" width="13" height="5"/><path d="M6 10v6.5h2"/></svg>Peças da atividade</button>
+      </div><div class="cap">Selecionar</div></div>
+      <div class="grp"><div class="col" style="max-width:260px;color:var(--suave);font-size:12px;white-space:normal">Clique numa atividade no Gantt, selecione peças no 3D (Shift soma) e clique em “Ligar”. O vínculo manual vale mais que a regra automática e fica salvo no projeto.</div><div class="cap">Como ligar à mão</div></div>
+    </div>
+    <div class="rb-pane" data-pane="sim">
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="play" data-play><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg><span>Reproduzir</span></button>
+        <button class="rb" data-cmd="toStart"><svg viewBox="0 0 24 24"><path d="M6 4v16M19 4L9 12l10 8z"/></svg>Início</button>
+        <button class="rb" data-cmd="toEnd"><svg viewBox="0 0 24 24"><path d="M18 4v16M5 4l10 8-10 8z"/></svg>Fim</button>
+      </div><div class="cap">Reprodução</div></div>
+      <div class="grp"><div class="col">
+        <label>Velocidade <select id="speed" aria-label="Velocidade"><option value="7">1 semana/s</option><option value="30" selected>1 mês/s</option><option value="120">4 meses/s</option></select></label>
+        <label><input id="ghost" type="checkbox" checked> Mostrar o que falta como fantasma</label>
+      </div><div class="cap">Opções</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="video"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
+      </div><div class="cap">Vídeo</div></div>
+    </div>
+    <div class="rb-pane" data-pane="exibir">
+      <div class="grp"><div class="its">
+        <button class="rb on" data-cmd="tglProps" data-toggle="props"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M15 3v18"/></svg>Propriedades</button>
+        <button class="rb on" data-cmd="tglGantt" data-toggle="gantt"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M3 14h18M6 17h6M9 20h0"/></svg>Gantt</button>
+      </div><div class="cap">Painéis</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="zoomIn"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L20 20M7 10h6M10 7v6"/></svg>Aproximar</button>
+        <button class="rb" data-cmd="zoomOut"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L20 20M7 10h6"/></svg>Afastar</button>
+        <button class="rb" data-cmd="zoomFit"><svg viewBox="0 0 24 24"><path d="M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>Tudo</button>
+        <button class="rb" data-cmd="goToday"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><circle cx="12" cy="12" r="3"/></svg>Ir para a data</button>
+      </div><div class="cap">Escala do Gantt</div></div>
+      <div class="grp"><div class="col">
+        <label><input id="onlyModel" type="checkbox" checked> Só atividades com peças</label>
+      </div><div class="cap">Filtro</div></div>
+    </div>
+    <div class="rb-pane" data-pane="ajuda">
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>Sobre</button>
+      </div><div class="cap">FV Planner 4D</div></div>
+    </div>
+  </div>
+  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc" multiple>
+  <input id="fXer" class="hide-input" type="file" accept=".xer,.xml">
+  <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
 </header>
-<main>
-  <section id="view">
-    <div id="drop"><b>Arraste aqui os modelos (FBX ou IFC) e o cronograma</b><span>Cronograma em XER (Primavera P6) ou XML (MS Project). Tudo é lido no seu computador; nada é enviado para a internet.</span></div>
-    <div id="legend" hidden></div>
+
+<main id="ws">
+  <section class="pane" id="paneView" aria-label="Vista 3D">
+    <div class="ph">Vista 3D<span class="sp"></span><button data-cmd="fit" title="Enquadrar o modelo">Enquadrar</button></div>
+    <div id="view">
+      <div id="drop"><img id="dropLogo" alt=""><b>Arraste aqui os modelos e o cronograma</b><span>Modelos em FBX ou IFC. Cronograma em XER (Primavera P6) ou XML (MS Project).<br>Tudo é lido no seu computador; nada é enviado para a internet.</span></div>
+      <div id="hud" hidden><b id="hudDate">—</b><span id="hudPc"></span></div>
+      <div id="legend" hidden></div>
+    </div>
   </section>
-  <aside>
-    <div class="kpis"><div><b id="kEl">0</b><span>elementos vinculados</span></div><div><b id="kTk">0</b><span>atividades com modelo</span></div><div><b id="kPc">0%</b><span>construído na data</span></div></div>
-    <h2 id="gTitle">Atividades com peças do modelo</h2>
-    <div class="tools"><input id="q" type="search" placeholder="Buscar atividade por código ou nome" aria-label="Buscar atividade"><label class="chk"><input id="onlyModel" type="checkbox" checked> Só com peças</label></div>
-    <div id="gantt"></div>
-    <div id="info">Clique num elemento do modelo ou numa atividade.</div>
-  </aside>
+  <div class="split v" id="splitV" role="separator" aria-orientation="vertical" aria-label="Redimensionar propriedades"></div>
+  <section class="pane" id="paneProps" aria-label="Propriedades">
+    <div class="ph">Propriedades</div>
+    <div id="info"></div>
+  </section>
+  <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
+  <section class="pane" id="paneGantt" aria-label="Gantt">
+    <div class="ph"><span id="gTitle">Gantt</span><span class="sp"></span>
+      <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
+        <button data-cmd="zoomOut" title="Afastar">−</button><button data-cmd="zoomIn" title="Aproximar">+</button><button data-cmd="zoomFit" title="Mostrar tudo">Tudo</button></div>
+    </div>
+    <div id="gwrap">
+      <div class="gt"><div class="gth" id="gth"></div><div class="gtb" id="gtb"><div class="rows" id="grows"></div></div></div>
+      <div class="split" id="splitG" role="separator" aria-orientation="vertical" aria-label="Redimensionar tabela do Gantt"></div>
+      <div class="gc"><div class="gch" id="gch" title="Clique ou arraste para mudar a data da simulação"><canvas id="gcHead"></canvas></div><div class="gcb" id="gcb"><canvas id="gcBody"></canvas><div class="spacer" id="gsp"></div></div></div>
+    </div>
+  </section>
 </main>
+
 <footer>
-  <button id="play" disabled>Reproduzir</button>
+  <button class="pb" data-cmd="toStart" title="Início" aria-label="Início"><svg viewBox="0 0 16 16"><path d="M3 2h2v12H3zM14 2v12L6 8z"/></svg></button>
+  <button class="pb" id="play" data-cmd="play" title="Reproduzir" aria-label="Reproduzir" disabled><svg viewBox="0 0 16 16"><path d="M4 2l10 6-10 6z"/></svg></button>
+  <button class="pb" data-cmd="toEnd" title="Fim" aria-label="Fim"><svg viewBox="0 0 16 16"><path d="M11 2h2v12h-2zM2 2v12l8-6z"/></svg></button>
   <span id="date">—</span>
   <input id="slider" type="range" min="0" max="1000" value="0" disabled aria-label="Data da simulação">
-  <select id="speed" aria-label="Velocidade"><option value="7">1 semana/s</option><option value="30" selected>1 mês/s</option><option value="120">4 meses/s</option></select>
-  <label class="chk"><input id="ghost" type="checkbox" checked> Mostrar o que falta como fantasma</label>
-  <button id="vidBtn">Exportar vídeo</button>
+  <div class="kp"><span>Peças vinculadas <b id="kEl">0</b></span><span>Atividades com peças <b id="kTk">0</b></span><span>Construído <b id="kPc">0%</b></span></div>
   <span id="status"></span>
 </footer>
+
 <dialog id="vidDlg" aria-labelledby="vidH">
   <h2 id="vidH">Exportar vídeo da simulação</h2>
   <p>O vídeo usa a vista atual da câmera e vai do início ao fim das atividades com peças, com a data na tela.</p>
@@ -105,6 +296,14 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--cob)}
   <progress id="vidProg" value="0" max="1"></progress>
   <p id="vidMsg" role="status"></p>
   <div class="acts"><button id="vidGo" class="pri">Gerar vídeo</button><button id="vidClose">Fechar</button></div>
+</dialog>
+<dialog id="aboutDlg" aria-labelledby="aboutH">
+  <h2 id="aboutH">Sobre o FV Planner 4D</h2>
+  <img id="aboutLogo" alt="Future Vision Project Control">
+  <p><b>FV Planner 4D</b> versão 0.2: planejamento e simulação 4D de obras.</p>
+  <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
+  <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
+  <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>
 </dialog>
 <script type="module" src="/src/main.js"></script>
 </body>

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Planejador 4D",
-  "version": "0.1.0",
-  "identifier": "br.com.planejador4d.app",
+  "productName": "FV Planner 4D",
+  "version": "0.2.0",
+  "identifier": "br.com.futurevision.fvplanner4d",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -11,21 +11,58 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Planejador 4D", "width": 1400, "height": 860, "minWidth": 900, "minHeight": 600, "maximized": true, "dragDropEnabled": false }
+      {
+        "label": "main",
+        "title": "FV Planner 4D",
+        "width": 1400,
+        "height": 860,
+        "minWidth": 900,
+        "minHeight": 600,
+        "maximized": true,
+        "dragDropEnabled": false
+      }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "publisher": "Planejador 4D",
-    "shortDescription": "Simulação 4D de obras",
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "publisher": "Future Vision Project Control",
+    "shortDescription": "FV Planner 4D: simulação 4D de obras",
     "longDescription": "Abre modelos FBX/IFC e cronogramas P6 (XER) ou MS Project (XML), vincula as peças às atividades, calcula o caminho crítico e gera vídeo da construção.",
-    "fileAssociations": [{ "ext": ["p4d"], "name": "Projeto Planejador 4D", "description": "Projeto do Planejador 4D", "role": "Editor" }],
+    "fileAssociations": [
+      {
+        "ext": [
+          "p4d"
+        ],
+        "name": "Projeto FV Planner 4D",
+        "description": "Projeto do FV Planner 4D",
+        "role": "Editor"
+      }
+    ],
     "windows": {
-      "webviewInstallMode": { "type": "embedBootstrapper" },
-      "nsis": { "languages": ["PortugueseBR"], "installMode": "currentUser" }
-    }
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "languages": [
+          "PortugueseBR"
+        ],
+        "installMode": "currentUser"
+      }
+    },
+    "copyright": "© Future Vision Project Control"
   }
 }

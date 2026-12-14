@@ -1,7 +1,7 @@
 {
   "name": "planejador-4d",
-  "version": "0.1.0",
-  "description": "Planejamento 4D/5D de obras",
+  "version": "0.2.0",
+  "description": "FV Planner 4D: planejamento e simulação 4D de obras (Future Vision Project Control)",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -9,8 +9,6 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@fontsource/inter": "^5.3.2",
-    "@fontsource/space-grotesk": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@types/three": "^0.187.0",

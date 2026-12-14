@@ -1,8 +1,3 @@
-import '@fontsource/inter/latin-400.css';
-import '@fontsource/inter/latin-500.css';
-import '@fontsource/inter/latin-600.css';
-import '@fontsource/space-grotesk/latin-500.css';
-import '@fontsource/space-grotesk/latin-600.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
@@ -14,6 +9,9 @@ import { parseCalendar, schedule, toMin, fromMin } from './cpm.js';
 import { elementInfo, buildLinker } from './link.js';
 import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './platform.js';
 import { exportVideo } from './video.js';
+import { createGantt } from './gantt.js';
+import logoUrl from './assets/logo-fv.png';
+import conchaUrl from './assets/concha.png';
 
 {
 const $ = id => document.getElementById(id);
@@ -40,6 +38,7 @@ const M = {
 
 let xer = null, elements = [], tasksLinked = [], t0 = 0, t1 = 0, cur = 0, playing = false, selected = new Set(), files = [];
 let loaded = { schedule: null, models: [] }; // arquivos abertos (nome e, no desktop, caminho)
+let selWbs = null, showCrit = false;
 let selTask = null, onlyModel = true, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
 const keyOf = el => el.info.guid ? 'g:' + el.info.guid : 'n:' + el.file + '|' + el.info.tag + '|' + el.info.name;
 const store = { get() { try { return new Map(JSON.parse(localStorage.getItem('p4d-manual-v1') || '[]')); } catch { return new Map(); } },
@@ -223,8 +222,10 @@ function paint() {
   $('legend').hidden = !xer;
   $('kPc').textContent = lk.length ? Math.round(done / lk.length * 100) + '%' : '0%';
   $('date').textContent = xer && lk.length ? fmt(new Date(cur)) : '—';
-  const pos = t1 > t0 ? (cur - t0) / (t1 - t0) * 100 : 0;
-  document.querySelectorAll('.bar .now').forEach(n => n.style.left = pos + '%');
+  $('hud').hidden = !(xer && lk.length);
+  $('hudDate').textContent = $('date').textContent;
+  $('hudPc').textContent = lk.length ? `${Math.round(done / lk.length * 100)}% construído · ${lk.filter(e => cur >= e.start && cur <= e.end).length} peças em execução` : '';
+  gantt?.redraw();
 }
 
 function computeAgg() {
@@ -240,68 +241,52 @@ function computeAgg() {
   if (!expanded.size) for (const [w, a] of agg) if (a.n) expanded.add(w.id);
 }
 
-function bar(start, end, span0, span, color) {
-  const b = document.createElement('div'); b.className = 'bar';
-  if (start && end) {
-    const i = document.createElement('i');
-    i.style.left = (start - span0) / span * 100 + '%'; i.style.width = Math.max(0.6, (end - start) / span * 100) + '%';
-    i.style.background = color; b.append(i);
-  }
-  const now = document.createElement('b'); now.className = 'now'; b.append(now);
-  return b;
-}
-
-function renderGantt() {
-  const g = $('gantt'); g.textContent = '';
-  if (!xer) { g.innerHTML = '<p style="padding:14px;color:var(--mut)">Abra o cronograma (XER do P6 ou XML do MS Project).</p>'; return; }
-  const all = xer.tasks.filter(t => t.start && t.end);
-  const s0 = onlyModel && tasksLinked.length ? t0 : Math.min(...all.map(t => +t.start));
-  const s1 = onlyModel && tasksLinked.length ? t1 : Math.max(...all.map(t => +t.end));
-  const span = s1 - s0 || 1;
-  const frag = document.createDocumentFragment();
+// linhas do Gantt (árvore da EAP achatada, só os ramos abertos)
+function ganttRows() {
+  if (!xer) return [];
+  const out = [], d = m => m === undefined ? undefined : m / 480;
   const taskRow = (t, depth) => {
-    const els = linkCount.get(t) || [];
-    const d = document.createElement('div'); d.className = 'row task' + (els.length ? '' : ' off') + (selTask === t ? ' sel' : '');
-    d.style.paddingLeft = 14 + depth * 14 + 'px';
-    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = (t.critical ? '● ' : '') + (durEdits.has(t.code) ? '✎ ' : '') + t.name; nm.title = t.name + (t.critical ? ' (caminho crítico)' : '');
-    if (t.critical) d.classList.add('crit');
-    const cd = document.createElement('div'); cd.className = 'cd';
-    const a = document.createElement('span'); a.textContent = t.code;
-    const b = document.createElement('span'); b.textContent = (els.length ? els.length + ' peças · ' : '') + fmt(t.start) + ' a ' + fmt(t.end);
-    cd.append(a, b);
-    const color = els.length ? (DISC[els[0].info.disc] || DISC.C)[1] : '#8a93ad';
-    d.append(nm, cd, bar(t.start, t.end, s0, span, color));
-    d.onclick = () => { selTask = t; selected = new Set(els); renderGantt(); paint(); showInfo(); };
-    frag.append(d);
+    const n = linkCount.get(t)?.length || 0;
+    out.push({ kind: 'task', key: 't:' + t.id, ref: t, depth, code: t.code, name: t.name, start: t.start, end: t.end, dur: d(t.dur), tf: d(t.tf), n,
+      crit: t.critical, edited: durEdits.has(t.code), mile: /Mile/.test(t.type || ''), dim: !n && !onlyModel });
   };
+  if (showCrit) { // só o caminho crítico, em ordem de início
+    xer.tasks.filter(t => t.critical).sort((a, b) => a.start - b.start).forEach(t => taskRow(t, 0));
+    return out;
+  }
   if (query) {
     const ql = query.toLowerCase();
-    const hits = xer.tasks.filter(t => (t.code + ' ' + t.name).toLowerCase().includes(ql) && (!onlyModel || linkCount.has(t))).slice(0, 300);
-    hits.forEach(t => taskRow(t, 0));
-    if (!hits.length) frag.append(Object.assign(document.createElement('p'), { textContent: 'Nenhuma atividade encontrada.', style: 'padding:14px;color:var(--mut)' }));
-  } else {
-    const node = (w, depth) => {
-      const a = agg.get(w); if (!a || !a.tk || (onlyModel && !a.n)) return;
-      const open = expanded.has(w.id);
-      const d = document.createElement('div'); d.className = 'row wbs'; d.style.paddingLeft = 14 + depth * 14 + 'px';
-      const nm = document.createElement('div'); nm.className = 'nm';
-      nm.textContent = (open ? '▾ ' : '▸ ') + (w.short && !w.name.startsWith(w.short) ? w.short + ' · ' : '') + w.name;
-      const cd = document.createElement('div'); cd.className = 'cd';
-      const x = document.createElement('span'); x.textContent = a.tk + ' ativ.' + (a.n ? ' · ' + a.n + ' peças' : '');
-      const y = document.createElement('span'); y.textContent = isFinite(a.st) ? fmt(new Date(a.st)) + ' a ' + fmt(new Date(a.en)) : '';
-      cd.append(x, y);
-      d.append(nm, cd, bar(isFinite(a.st) && a.st, isFinite(a.en) && a.en, s0, span, 'var(--mut)'));
-      d.onclick = () => { open ? expanded.delete(w.id) : expanded.add(w.id); renderGantt(); paint(); };
-      frag.append(d);
-      if (!open) return;
-      for (const t of [...w.tasks].sort((p, q) => p.start - q.start)) if (!onlyModel || linkCount.has(t)) taskRow(t, depth + 1);
-      for (const k of w.kids) node(k, depth + 1);
-    };
-    for (const w of xer.wbs.values()) if (!xer.wbs.has(w.parent)) node(w, 0);
-    if (!xer.wbs.size) xer.tasks.filter(t => !onlyModel || linkCount.has(t)).forEach(t => taskRow(t, 0));
+    xer.tasks.filter(t => (t.code + ' ' + t.name).toLowerCase().includes(ql) && (!onlyModel || linkCount.has(t))).slice(0, 2000).forEach(t => taskRow(t, 0));
+    return out;
   }
-  g.append(frag);
-  $('gTitle').textContent = onlyModel ? 'Atividades com peças do modelo' : 'Cronograma completo';
+  const node = (w, depth) => {
+    const a = agg.get(w); if (!a || !a.tk || (onlyModel && !a.n)) return;
+    const open = expanded.has(w.id);
+    out.push({ kind: 'wbs', key: 'w:' + w.id, ref: w, depth, code: w.short && !w.name.startsWith(w.short) ? w.short : '', name: w.name,
+      start: isFinite(a.st) ? new Date(a.st) : null, end: isFinite(a.en) ? new Date(a.en) : null, n: a.n, open });
+    if (!open) return;
+    for (const t of [...w.tasks].sort((p, q) => p.start - q.start)) if (!onlyModel || linkCount.has(t)) taskRow(t, depth + 1);
+    for (const k of w.kids) node(k, depth + 1);
+  };
+  for (const w of xer.wbs.values()) if (!xer.wbs.has(w.parent)) node(w, 0);
+  if (!xer.wbs.size) xer.tasks.filter(t => !onlyModel || linkCount.has(t)).forEach(t => taskRow(t, 0));
+  return out;
+}
+let gantt = null;
+function renderGantt() {
+  if (!gantt) gantt = createGantt({
+    onSelect: r => {
+      if (r.kind === 'task') { selTask = r.ref; selWbs = null; selected = new Set(linkCount.get(r.ref) || []); }
+      else { selWbs = r.ref; selTask = null; const s = new Set(); const walk = w => { for (const t of w.tasks) for (const e of linkCount.get(t) || []) s.add(e); w.kids.forEach(walk); }; walk(r.ref); selected = s; }
+      renderGantt(); paint(); showInfo();
+    },
+    onToggle: r => { expanded.has(r.ref.id) ? expanded.delete(r.ref.id) : expanded.add(r.ref.id); renderGantt(); },
+    onSetDate: t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); },
+    getCur: () => xer && t1 > t0 ? cur : 0
+  });
+  const sel = selTask ? 't:' + selTask.id : selWbs ? 'w:' + selWbs.id : null;
+  gantt.render(ganttRows(), sel, xer ? (query ? 'Nenhuma atividade encontrada.' : onlyModel ? 'Nenhuma atividade com peças. Desmarque “Só atividades com peças” (aba Exibir) para ver o cronograma todo.' : '') : 'Abra o cronograma (XER do Primavera P6 ou XML do MS Project).');
+  $('gTitle').textContent = 'Gantt · ' + (showCrit ? 'caminho crítico' : query ? 'resultado da busca' : onlyModel ? 'atividades com peças do modelo' : 'cronograma completo');
 }
 
 function setManual(els, code) {
@@ -312,58 +297,66 @@ function setManual(els, code) {
 function showInfo() {
   const info = $('info'); info.textContent = '';
   const els = [...selected].filter(Boolean);
-  const dlOf = rows => { const dl = document.createElement('dl'); for (const [k, v] of rows) if (v) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; dl.append(dt, dd); } return dl; };
-  const btn = (txt, fn, primary) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = fn; if (primary) b.className = 'pri'; return b; };
+  const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
+  const dlOf = rows => { const dl = document.createElement('dl'); for (const [k, v] of rows) if (v) dl.append(el('dt', '', k), el('dd', '', v)); return dl; };
+  const btn = (txt, fn, primary) => { const b = el('button', primary ? 'pri' : '', txt); b.onclick = fn; return b; };
+  const dias = m => m === undefined ? '' : (m / 480).toFixed(1).replace('.', ',') + ' d';
   if (selTask) {
-    const h = document.createElement('b'); h.textContent = 'Atividade: ' + selTask.name;
-    const tf = selTask.tf !== undefined ? (selTask.tf / 480).toFixed(1).replace('.', ',') + ' dias' : '';
-    info.append(h, dlOf([['Código', selTask.code], ['Período', fmt(selTask.start) + ' a ' + fmt(selTask.end)], ['Folga total', tf + (selTask.critical ? ' (crítica)' : '')], ['Peças ligadas', String(linkCount.get(selTask)?.length || 0)]]));
-    if (selTask.dur !== undefined && !/Mile/.test(selTask.type)) {
-      const row = document.createElement('div'); row.className = 'durrow';
-      const lab = document.createElement('label'); lab.textContent = 'Duração (dias de 8 h)';
-      const inp = document.createElement('input'); inp.type = 'number'; inp.min = '0'; inp.step = '0.5'; inp.value = +(selTask.dur / 480).toFixed(2); inp.id = 'durInput';
-      const ok = document.createElement('button'); ok.textContent = 'Recalcular'; ok.className = 'pri';
-      ok.onclick = () => { const v = Math.max(0, +inp.value || 0); setDur(selTask, Math.round(v * 480)); };
+    const t = selTask;
+    info.append(el('h3', '', 'Atividade'), el('b', 'tt', t.name));
+    info.append(dlOf([['Código', t.code], ['Início', fmt(t.start)], ['Término', fmt(t.end)], ['Duração', dias(t.dur) + (durEdits.has(t.code) ? ' (editada; original ' + dias(t.dur0) + ')' : '')],
+      ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)]]));
+    if (t.dur !== undefined && !/Mile/.test(t.type)) {
+      const row = el('div', 'durrow');
+      const lab = el('label', '', 'Nova duração (dias de 8 h)');
+      const inp = el('input'); inp.type = 'number'; inp.min = '0'; inp.step = '0.5'; inp.value = +(t.dur / 480).toFixed(2); inp.id = 'durInput';
+      const ok = btn('Recalcular', () => setDur(t, Math.round(Math.max(0, +inp.value || 0) * 480)), true);
       inp.onkeydown = e => { if (e.key === 'Enter') ok.click(); };
       lab.append(inp); row.append(lab, ok);
-      if (durEdits.has(selTask.code)) row.append(Object.assign(document.createElement('button'), { textContent: 'Voltar ao original (' + +(selTask.dur0 / 480).toFixed(2) + ' d)', onclick: () => setDur(selTask, null) }));
+      if (durEdits.has(t.code)) row.append(btn('Voltar ao original', () => setDur(t, null)));
       info.append(row);
     }
+  } else if (selWbs) {
+    const a = agg.get(selWbs) || {};
+    info.append(el('h3', '', 'Grupo da EAP'), el('b', 'tt', selWbs.name));
+    info.append(dlOf([['Código', selWbs.short], ['Início', isFinite(a.st) ? fmt(new Date(a.st)) : ''], ['Término', isFinite(a.en) ? fmt(new Date(a.en)) : ''], ['Atividades', String(a.tk || 0)], ['Peças ligadas', String(a.n || 0)]]));
   }
   if (cpmInfo && durEdits.size) {
-    const p = document.createElement('p'); p.className = 'delta';
+    const p = el('p', 'delta');
     const dd = Math.round((cpmInfo.finish - cpmInfo.finish0) / 1440);
-    p.textContent = `${durEdits.size} duração(ões) alterada(s). Término do projeto: ${fmt(fromMin(cpmInfo.finish))} (${dd === 0 ? 'sem mudança' : (dd > 0 ? '+' : '') + dd + ' dias corridos'}).`;
-    const u = document.createElement('button'); u.textContent = 'Desfazer todas'; u.onclick = () => { durEdits = new Map(); durStore.set(durEdits); runCpm(); relink(); showInfo(); };
-    p.append(' ', u); info.append(p);
+    p.textContent = `${durEdits.size} duração(ões) alterada(s). Término do projeto: ${fmt(fromMin(cpmInfo.finish))} (${dd === 0 ? 'sem mudança' : (dd > 0 ? '+' : '') + dd + ' dias corridos'}). `;
+    p.append(btn('Desfazer todas', () => { durEdits = new Map(); durStore.set(durEdits); runCpm(); relink(); showInfo(); }));
+    info.append(p);
   }
   if (els.length === 1) {
     const e = els[0], i = e.info;
-    const h = document.createElement('b'); h.textContent = 'Peça: ' + (i.desc || i.name || i.tag);
-    info.append(h, dlOf([['Tag', i.tag], ['Disciplina', (DISC[i.disc] || [i.disc])[0]], ['Tipo', i.type], ['Classe', i.ifc], ['GUID', i.guid], ['CWP', i.cwp], ['Arquivo', e.file],
-      ['Atividade', e.start ? e.tasksAll.map(t => t.code + ' ' + t.name).join(' | ') : (xer ? 'nenhuma' : 'abra o cronograma')], ['Regra', e.link?.rule], ['Período', e.start ? fmt(e.start) + ' a ' + fmt(e.end) : '']]));
+    info.append(el('h3', '', 'Peça do modelo'), el('b', 'tt', i.desc || i.name || i.tag || 'Peça'));
+    info.append(dlOf([['Tag', i.tag], ['Disciplina', (DISC[i.disc] || [i.disc])[0]], ['Tipo', i.type], ['Classe', i.ifc], ['GUID', i.guid], ['CWP', i.cwp], ['Arquivo', e.file],
+      ['Atividade', e.start ? e.tasksAll.map(t => t.code + ' ' + t.name).join(' | ') : (xer ? 'nenhuma' : 'abra o cronograma')], ['Vínculo', e.link?.rule], ['Período', e.start ? fmt(e.start) + ' a ' + fmt(e.end) : '']]));
   } else if (els.length > 1) {
-    const h = document.createElement('b'); h.textContent = els.length + ' peças selecionadas';
-    const tags = [...new Set(els.map(e => e.info.tag))];
-    info.append(h, dlOf([['Tags', tags.slice(0, 6).join(', ') + (tags.length > 6 ? '…' : '')], ['Manuais', String(els.filter(e => e.manual).length)]]));
+    const tags = [...new Set(els.map(e => e.info.tag).filter(Boolean))];
+    info.append(el('h3', '', 'Peças selecionadas'), el('b', 'tt', els.length + ' peças'));
+    info.append(dlOf([['Tags', tags.slice(0, 6).join(', ') + (tags.length > 6 ? '…' : '')], ['Vinculadas', String(els.filter(e => e.start).length)], ['Vínculo manual', String(els.filter(e => e.manual).length)]]));
   }
-  const acts = document.createElement('div'); acts.className = 'acts';
+  const acts = el('div', 'acts');
   if (els.length) {
-    if (els.length === 1 && els[0].info.tag) acts.append(btn('Selecionar o tag inteiro', () => { selected = new Set(elements.filter(e => e.info.tag === els[0].info.tag)); paint(); showInfo(); }));
-    if (els.length === 1 && els[0].info.ifc && els[0].props) acts.append(btn('Selecionar a mesma classe', () => { selected = new Set(elements.filter(e => e.file === els[0].file && e.info.ifc === els[0].info.ifc)); paint(); showInfo(); }));
     if (selTask && xer) acts.append(btn(`Ligar ${els.length === 1 ? 'a peça' : 'as ' + els.length + ' peças'} a ${selTask.code}`, () => setManual(els, selTask.code), true));
-    if (els.some(e => e.start)) acts.append(btn('Desvincular', () => setManual(els, '')));
-    if (els.some(e => e.manual)) acts.append(btn('Voltar à regra automática', () => setManual(els, undefined)));
+    if (els.length === 1 && els[0].info.ifc && els[0].props) acts.append(btn('Selecionar a mesma classe', () => { selected = new Set(elements.filter(e => e.file === els[0].file && e.info.ifc === els[0].info.ifc)); paint(); showInfo(); }));
   }
-  if (selTask || els.length) acts.append(btn('Limpar seleção', clearSel));
-  if (!selTask && !els.length) info.append(Object.assign(document.createElement('span'), { textContent: 'Clique numa peça (Shift + clique soma peças) ou numa atividade. Para ligar à mão: escolha a atividade, selecione as peças e clique em Ligar.' }));
   if (acts.children.length) info.append(acts);
+  if (!selTask && !selWbs && !els.length) info.append(el('p', 'vazio', 'Clique numa peça no 3D (Shift + clique soma peças) ou numa atividade no Gantt. Para ligar à mão: escolha a atividade, selecione as peças e use a aba Vínculo 4D.'));
+  // estado dos botões da faixa
+  $('rbLink').disabled = !(selTask && els.length);
+  $('rbUnlink').disabled = !els.some(e => e.start);
+  $('rbReset').disabled = !els.some(e => e.manual);
+  $('rbTag').disabled = !(els.length === 1 && els[0].info.tag);
+  $('rbSelTask').disabled = !(selTask && linkCount.get(selTask)?.length);
 }
 function setDur(t, mins) {
   mins === null ? durEdits.delete(t.code) : durEdits.set(t.code, mins);
   durStore.set(durEdits); runCpm(); relink(); showInfo();
 }
-function clearSel() { selTask = null; selected = new Set(); renderGantt(); paint(); showInfo(); }
+function clearSel() { selTask = null; selWbs = null; selected = new Set(); renderGantt(); paint(); showInfo(); }
 function select(els) { selected = new Set(els); paint(); showInfo(); }
 
 // seleção por clique no modelo
@@ -402,16 +395,16 @@ if (isDesktop) { // no desktop usa a janela nativa, que dá o caminho do arquivo
   document.body.classList.add('desktop');
   $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc'], true)); };
   $('fXer').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir cronograma', 'Cronograma', ['xer', 'xml'], false)); };
-  $('fPrj').onclick = async e => { e.preventDefault(); const [f] = await pickFiles('Abrir projeto', 'Projeto 4D', ['p4d', 'json'], false); if (f) openProject(f); };
+  $('fPrj').onclick = async e => { e.preventDefault(); const [f] = await pickFiles('Abrir projeto', 'Projeto FV Planner 4D', ['p4d', 'json'], false); if (f) openProject(f); };
 }
 $('fPrj').onchange = e => { if (e.target.files[0]) openProject(e.target.files[0]); e.target.value = ''; };
 
 // ---------- projeto (.p4d): arquivos usados, vínculos manuais, durações editadas e vista ----------
 let projPath = null;
-$('savePrj').onclick = async () => {
+async function saveProject() {
   const name = (loaded.schedule?.name || 'projeto').replace(/\.[^.]+$/, '');
   const data = (where) => ({
-    formato: 'planejador-4d', versao: 1, salvoEm: new Date().toISOString(),
+    formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
     vinculosManuais: [...manual], duracoes: [...durEdits],
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
@@ -420,18 +413,18 @@ $('savePrj').onclick = async () => {
   // no desktop o caminho relativo depende de onde o projeto vai ser salvo; grava, e regrava com os relativos
   const enc = o => new TextEncoder().encode(JSON.stringify(o, null, 1));
   let path;
-  try { path = await saveBytes(projPath ? projPath.split(/[\\/]/).pop() : name + '.p4d', enc(data(null)), 'Projeto 4D', ['p4d']); } catch (err) { status('Erro ao salvar: ' + err.message); return; }
+  try { path = await saveBytes(projPath ? projPath.split(/[\\/]/).pop() : name + '.p4d', enc(data(null)), 'Projeto FV Planner 4D', ['p4d']); } catch (err) { status('Erro ao salvar: ' + err.message); return; }
   if (!path) return;
   if (isDesktop) { projPath = path; await saveBytesTo(path, enc(data(path))); }
   status(`Projeto salvo: ${path.split(/[\\/]/).pop()}`);
-};
+}
 async function saveBytesTo(path, bytes) {
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('gravar_arquivo', bytes, { headers: { caminho: encodeURIComponent(path) } });
 }
 async function openProject(file) {
   let p;
-  try { p = JSON.parse(await file.text()); if (p.formato !== 'planejador-4d') throw new Error('não é um projeto do Planejador 4D'); }
+  try { p = JSON.parse(await file.text()); if (!['fv-planner-4d', 'planejador-4d'].includes(p.formato)) throw new Error('não é um projeto do FV Planner 4D'); }
   catch (err) { status(`Erro ao abrir ${file.name}: ${err.message}`); return; }
   manual = new Map(p.vinculosManuais || []); store.set(manual);
   durEdits = new Map(p.duracoes || []); durStore.set(durEdits);
@@ -461,11 +454,12 @@ async function openProject(file) {
 
 // ---------- vídeo ----------
 let vidCancel = false;
-$('vidBtn').onclick = () => { if (!xer || !elements.some(e => e.start)) { status('Abra o modelo e o cronograma antes de gerar o vídeo'); return; } $('vidDlg').showModal(); };
+const logoImg = new Image(); logoImg.src = logoUrl;
+function openVideo() { if (!xer || !elements.some(e => e.start)) { status('Abra o modelo e o cronograma antes de gerar o vídeo'); return; } $('vidDlg').showModal(); }
 $('vidClose').onclick = () => { vidCancel = true; $('vidDlg').close(); };
 $('vidGo').onclick = async () => {
   const [w, h] = $('vidRes').value.split('x').map(Number), secs = +$('vidLen').value, fps = 30;
-  const go = $('vidGo'); go.disabled = true; vidCancel = false; playing = false; $('play').textContent = 'Reproduzir';
+  const go = $('vidGo'); go.disabled = true; vidCancel = false; setPlaying(false);
   const saved = { cur, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio() };
   renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   const title = (xer.project || loaded.schedule?.name || '');
@@ -476,15 +470,16 @@ $('vidGo').onclick = async () => {
       drawFrame: (i, n, ctx) => {
         cur = t0 + (t1 - t0) * i / Math.max(1, n - 1);
         paint(); controls.update(); renderer.render(scene, camera);
-        ctx.fillStyle = '#eef2ff'; ctx.fillRect(0, 0, w, h);
+        { const gr = ctx.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#f9fafc'); gr.addColorStop(1, '#e9ecf2'); ctx.fillStyle = gr; ctx.fillRect(0, 0, w, h); }
         ctx.drawImage(renderer.domElement, 0, 0, w, h);
         const u = h / 720, lk = elements.filter(e => e.start), done = lk.filter(e => cur > e.end).length;
-        ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(24 * u, 24 * u, 430 * u, 104 * u);
-        ctx.fillStyle = '#0b0b0f'; ctx.font = `600 ${34 * u}px "Space Grotesk", sans-serif`; ctx.fillText(fmt(new Date(cur)), 44 * u, 70 * u);
-        ctx.font = `${18 * u}px Inter, sans-serif`; ctx.fillStyle = '#5a6072';
+        ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(24 * u, 24 * u, 430 * u, 104 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(24 * u, 24 * u, 6 * u, 104 * u);
+        ctx.fillStyle = '#0b0b0f'; ctx.font = `600 ${34 * u}px "Segoe UI", system-ui, sans-serif`; ctx.fillText(fmt(new Date(cur)), 44 * u, 70 * u);
+        ctx.font = `${18 * u}px "Segoe UI", system-ui, sans-serif`; ctx.fillStyle = '#5a6072';
         ctx.fillText(`${Math.round(done / lk.length * 100)}% construído · ${title}`.slice(0, 48), 44 * u, 104 * u);
-        ctx.fillStyle = '#d6dcf0'; ctx.fillRect(0, h - 8 * u, w, 8 * u); ctx.fillStyle = '#1240e0'; ctx.fillRect(0, h - 8 * u, w * i / Math.max(1, n - 1), 8 * u);
-        let x = 24 * u; ctx.font = `${16 * u}px Inter, sans-serif`;
+        ctx.fillStyle = '#d6dcf0'; ctx.fillRect(0, h - 8 * u, w, 8 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(0, h - 8 * u, w * i / Math.max(1, n - 1), 8 * u);
+        if (logoImg.complete && logoImg.naturalWidth) { const lh = 52 * u, lw = lh * logoImg.naturalWidth / logoImg.naturalHeight; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(w - lw - 44 * u, 24 * u, lw + 20 * u, lh + 16 * u); ctx.drawImage(logoImg, w - lw - 34 * u, 32 * u, lw, lh); }
+        let x = 24 * u; ctx.font = `${16 * u}px "Segoe UI", system-ui, sans-serif`;
         for (const [, [nm, c]] of Object.entries(DISC)) { ctx.fillStyle = c; ctx.fillRect(x, h - 40 * u, 14 * u, 14 * u); ctx.fillStyle = '#0b0b0f'; ctx.fillText(nm, x + 20 * u, h - 28 * u); x += ctx.measureText(nm).width + 48 * u; }
       }
     });
@@ -505,13 +500,56 @@ $('slider').oninput = e => { cur = t0 + (t1 - t0) * e.target.value / 1000; paint
 $('ghost').onchange = paint;
 $('onlyModel').onchange = e => { onlyModel = e.target.checked; renderGantt(); paint(); };
 $('q').oninput = e => { query = e.target.value.trim(); renderGantt(); paint(); };
-addEventListener('keydown', e => { if (e.key === 'Escape') clearSel(); });
+addEventListener('keydown', e => {
+  if (e.target.matches('input,select,textarea')) return;
+  if (e.key === 'Escape') clearSel();
+  else if (e.key === ' ' && t1 > t0) { e.preventDefault(); setPlaying(!playing); }
+});
 let last = 0;
-$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'Pausar' : 'Reproduzir'; if (playing && cur >= t1) cur = t0; last = performance.now(); };
+const PLAY = '<svg viewBox="0 0 16 16"><path d="M4 2l10 6-10 6z"/></svg>', PAUSE = '<svg viewBox="0 0 16 16"><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>';
+function setPlaying(on) {
+  playing = on; if (on && cur >= t1) cur = t0; last = performance.now();
+  $('play').innerHTML = on ? PAUSE : PLAY; $('play').title = on ? 'Pausar' : 'Reproduzir';
+  document.querySelectorAll('[data-play] span').forEach(s => s.textContent = on ? 'Pausar' : 'Reproduzir');
+  document.querySelectorAll('[data-play] path').forEach(p => p.setAttribute('d', on ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4l13 8-13 8z'));
+}
+const setCur = t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); };
+// ---------- faixa de comandos ----------
+document.querySelectorAll('.rb-tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.rb-tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
+  document.querySelectorAll('.rb-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === b.dataset.tab));
+});
+const CMD = {
+  openPrj: () => $('fPrj').click(), savePrj: () => saveProject(), openModels: () => $('fFbx').click(), openSched: () => $('fXer').click(),
+  video: () => openVideo(), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
+  fit: () => { if (elements.length) fit(); }, clearSel: () => clearSel(),
+  crit: () => { showCrit = !showCrit; document.querySelectorAll('[data-toggle=crit]').forEach(b => b.classList.toggle('on', showCrit)); renderGantt(); },
+  link: () => { const els = [...selected]; if (selTask && els.length) setManual(els, selTask.code); },
+  unlink: () => setManual([...selected], ''), reset: () => setManual([...selected], undefined),
+  selTag: () => { const [e] = selected; if (e?.info.tag) { selected = new Set(elements.filter(x => x.info.tag === e.info.tag)); paint(); showInfo(); } },
+  selTask: () => { if (selTask) { selected = new Set(linkCount.get(selTask) || []); paint(); showInfo(); } },
+  tglProps: b => { document.body.classList.toggle('noprops'); b.classList.toggle('on', !document.body.classList.contains('noprops')); },
+  tglGantt: b => { document.body.classList.toggle('nogantt'); b.classList.toggle('on', !document.body.classList.contains('nogantt')); },
+  zoomIn: () => gantt?.zoomIn(), zoomOut: () => gantt?.zoomOut(), zoomFit: () => gantt?.zoomFit(), goToday: () => gantt?.scrollToDate(cur),
+  about: () => $('aboutDlg').showModal()
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && !b.disabled && CMD[b.dataset.cmd]) CMD[b.dataset.cmd](b); });
+// ---------- divisórias arrastáveis ----------
+function dragSplit(id, fn) {
+  const s = $(id); let on = false;
+  s.addEventListener('pointerdown', e => { on = true; s.setPointerCapture(e.pointerId); e.preventDefault(); });
+  s.addEventListener('pointermove', e => { if (on) fn(e); });
+  s.addEventListener('pointerup', () => { on = false; });
+}
+const ws = $('ws');
+dragSplit('splitV', e => { const r = ws.getBoundingClientRect(); ws.style.setProperty('--propw', Math.min(Math.max(220, r.right - e.clientX), r.width * 0.6) + 'px'); });
+dragSplit('splitH', e => { const r = ws.getBoundingClientRect(), top = Math.min(Math.max(120, e.clientY - r.top), r.height - 120); ws.style.setProperty('--topH', top + 'px'); ws.style.setProperty('--botH', (r.height - top - 6) + 'px'); });
+dragSplit('splitG', e => { const r = $('gwrap').getBoundingClientRect(); $('gwrap').style.setProperty('--gtw', Math.min(Math.max(160, e.clientX - r.left), r.width - 120) + 'px'); });
+$('logo').src = logoUrl; $('dropLogo').src = conchaUrl; $('aboutLogo').src = logoUrl;
 function loop(now) {
   if (playing) {
     cur += (now - last) / 1000 * (+$('speed').value) * 864e5;
-    if (cur >= t1) { cur = t1; playing = false; $('play').textContent = 'Reproduzir'; }
+    if (cur >= t1) { cur = t1; setPlaying(false); }
     $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint();
   }
   last = now;

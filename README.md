@@ -1,4 +1,4 @@
-# Planejador 4D
+# FV Planner 4D
 
 Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, depois IFC) e cronogramas (Primavera P6 XER, MS Project XML), vincula as peças às atividades e simula a construção no tempo. Roda inteiro no computador do usuário, sem servidor.
 

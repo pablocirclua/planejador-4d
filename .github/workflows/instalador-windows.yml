@@ -1,4 +1,4 @@
-# Gera o instalador do Planejador 4D para Windows (gratuito, dentro da cota do GitHub Actions).
+# Gera o instalador do FV Planner 4D para Windows (gratuito, dentro da cota do GitHub Actions).
 # Roda quando alguém clica em "Run workflow" na aba Actions, ou quando uma versão é marcada (tag v0.2.0, por exemplo).
 # Na tag, o instalador também é anexado a uma versão (release) em rascunho.
 name: Instalador Windows

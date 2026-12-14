@@ -1,7 +1,7 @@
 [package]
 name = "planejador-4d"
-version = "0.1.0"
-description = "Planejador 4D: simulação 4D de obras"
+version = "0.2.0"
+description = "FV Planner 4D: simulação 4D de obras (Future Vision Project Control)"
 edition = "2021"
 
 [lib]

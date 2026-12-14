@@ -47,5 +47,5 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![ler_arquivo, gravar_arquivo])
         .run(tauri::generate_context!())
-        .expect("erro ao iniciar o Planejador 4D");
+        .expect("erro ao iniciar o FV Planner 4D");
 }
