@@ -5,6 +5,7 @@ import { readFbxMeta } from './fbxmeta.js';
 import { loadIfc as readIfc } from './ifc.js';
 import { readXer } from './xer.js';
 import { readMspdi } from './mspdi.js';
+import { readPmxml, isPmxml } from './pmxml.js';
 import { parseCalendar, schedule, toMin, fromMin } from './cpm.js';
 import { elementInfo, buildLinker } from './link.js';
 import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './platform.js';
@@ -25,6 +26,16 @@ const camera = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
 camera.position.set(1000, 1000, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+let dirty = true; // só redesenha quando algo muda (poupa a placa de vídeo e a bateria)
+controls.addEventListener('change', () => { dirty = true; });
+// materiais iguais viram um só (o FBX cria um material por malha)
+const matCache = new Map();
+function shareMat(m) {
+  if (Array.isArray(m)) return m.map(shareMat);
+  const k = [m.type, m.color?.getHexString(), m.emissive?.getHexString(), m.opacity, m.transparent, m.side, m.vertexColors, m.map?.uuid, m.wireframe].join('|');
+  const got = matCache.get(k); if (got && got !== m) { m.dispose(); return got; }
+  matCache.set(k, m); return m;
+}
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 2.2));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(1, 2, 1.3); scene.add(sun);
 const root = new THREE.Group(); scene.add(root);
@@ -92,6 +103,7 @@ const status = s => { $('status').textContent = s; };
 const tick = () => new Promise(r => setTimeout(r, 30));
 
 function resize() {
+  dirty = true;
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
 }
@@ -108,7 +120,7 @@ async function loadFbx(file) {
   group.traverse(o => {
     if (o.isLine || o.isPoints) { o.visible = false; return; }
     if (!o.isMesh) return;
-    o.userData.orig = o.material;
+    o.material = shareMat(o.material); o.userData.orig = o.material;
     // a peça é o ancestral mais próximo com tag; sem tag, o ancestral mais próximo que tenha propriedades (peça genérica)
     let n = o, el = null, gen = null;
     while (n && n !== group) {
@@ -253,6 +265,7 @@ function stateOf(el) {
   return 'done';
 }
 function paint() {
+  dirty = true;
   const ghost = $('ghost').checked;
   let done = 0, linked = 0;
   for (const o of root.children) o.traverse(m => {
@@ -448,7 +461,11 @@ async function handle(list) {
   const arr = [...list];
   for (const f of arr.filter(f => /\.(xer|xml)$/i.test(f.name))) {
     status(`Lendo ${f.name}…`); await tick();
-    try { xer = /\.xml$/i.test(f.name) ? readMspdi(await f.arrayBuffer()) : readXer(await f.arrayBuffer()); }
+    try {
+      const buf = await f.arrayBuffer();
+      if (/\.xml$/i.test(f.name)) { const txt = new TextDecoder('utf-8').decode(buf); xer = isPmxml(txt) ? readPmxml(txt) : readMspdi(buf); }
+      else xer = readXer(buf);
+    }
     catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
     expanded = new Set(); selTask = null; cpmInfo = null; loaded.schedule = { name: f.name, path: f.path || null };
     try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
@@ -634,6 +651,7 @@ const planes = Array.from({ length: 6 }, () => new THREE.Plane());
 const clipHelper = new THREE.Box3Helper(new THREE.Box3(), 0xEC008B); clipHelper.visible = false; clipHelper.material.depthTest = false; clipHelper.renderOrder = 9; scene.add(clipHelper);
 const clipBase = () => coreBox ? coreBox.clone().translate(root.position) : null;
 function updClip() {
+  dirty = true;
   const b = clipBase();
   document.querySelectorAll('[data-toggle=clip]').forEach(x => x.classList.toggle('on', clipOn));
   $('clipPanel').hidden = !clipOn;
@@ -677,14 +695,14 @@ function measText(m) {
   return { main: nf(d) + ' m', sub: dv > 0.005 ? '↕ ' + nf(dv) + ' m' : '' };
 }
 function mpuOf(o) { while (o && o.parent && o.parent !== root) o = o.parent; return o?.userData.mpu ?? 1; }
-function dotAt(p) { const g = new THREE.BufferGeometry().setFromPoints([p]); const d = new THREE.Points(g, mDot); d.renderOrder = 11; measG.add(d); return d; }
+function dotAt(p) { dirty = true; const g = new THREE.BufferGeometry().setFromPoints([p]); const d = new THREE.Points(g, mDot); d.renderOrder = 11; measG.add(d); return d; }
 function addMeasurePoint(hit) {
   const p = hit.point.clone();
   if (!mA) { mA = { p, mpu: mpuOf(hit.object), dot: dotAt(p) }; status('Clique no segundo ponto da medida'); return; }
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([mA.p, p]), mLine); line.renderOrder = 10; measG.add(line);
   const lab = document.createElement('div'); lab.className = 'mlab'; $('marks').append(lab);
   const m = { a: mA.p, b: p, mpu: mA.mpu, objs: [mA.dot, dotAt(p), line], lab };
-  measures.push(m); mA = null; updMarks();
+  measures.push(m); mA = null; dirty = true;
   status(`Distância: ${measText(m).main}${measText(m).sub ? ' · vertical ' + measText(m).sub.slice(2) : ''}`);
 }
 function updMarks() {
@@ -700,10 +718,11 @@ function updMarks() {
 function setMeasuring(on) {
   measuring = on; view.classList.toggle('measuring', on);
   document.querySelectorAll('[data-toggle=measure]').forEach(x => x.classList.toggle('on', on));
-  if (!on && mA) { measG.remove(mA.dot); mA = null; }
+  if (!on && mA) { measG.remove(mA.dot); mA = null; dirty = true; }
   status(on ? 'Medição: clique em dois pontos do modelo (Esc termina)' : '');
 }
 function clearMeasures() {
+  dirty = true;
   for (const m of measures) { m.objs.forEach(o => { measG.remove(o); o.geometry.dispose(); }); m.lab.remove(); }
   measures = []; if (mA) { measG.remove(mA.dot); mA = null; }
 }
@@ -958,7 +977,8 @@ function loop(now) {
     $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint();
   }
   last = now;
-  controls.update(); renderer.render(scene, camera); updMarks();
+  controls.update();
+  if (dirty || playing) { dirty = false; renderer.render(scene, camera); updMarks(); }
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

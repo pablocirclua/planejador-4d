@@ -5,7 +5,8 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 ## Estado atual (fase 1, MVP 4D)
 
 - Leitura de FBX binário com propriedades do Navisworks (`src/fbxmeta.js`) e geometria via three.js.
-- Leitura de XER (`src/xer.js`) e de MS Project XML (`src/mspdi.js`).
+- Leitura de XER (`src/xer.js`), XML do P6 / PMXML (`src/pmxml.js`, mesmo resultado do XER no CPM: 1635/1635 datas no PN01) e MS Project XML (`src/mspdi.js`).
+- Desempenho: materiais iguais compartilhados (FBX do 1300: 8142 → 11) e desenho só quando algo muda (parado = 0 quadros).
 - Vínculo automático (`src/link.js`): EAP do P6 (área > subárea > tag > disciplina), tipo da peça escolhe a atividade, "Elevação NN" dividida por faixa de altura; regra geral pelo código da atividade.
 - Gantt pela EAP, simulação no tempo, vínculo manual guardado por GUID.
 - Ferramentas 3D (aba *Vista 3D*): árvore de peças (arquivo › disciplina › tag) com busca e olho para ocultar, isolar/ocultar/mostrar tudo (teclas I e H), caixa de corte e "cortar pela seleção", medição de distância (unidade lida do FBX: `UnitScaleFactor`; IFC em metros), vistas topo/frente/isométrica, exportar imagem PNG.
