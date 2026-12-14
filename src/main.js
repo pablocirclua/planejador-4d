@@ -402,7 +402,7 @@ if (isDesktop) { // no desktop usa a janela nativa, que dá o caminho do arquivo
   document.body.classList.add('desktop');
   $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc'], true)); };
   $('fXer').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir cronograma', 'Cronograma', ['xer', 'xml'], false)); };
-  $('fPrj').onclick = async e => { e.preventDefault(); const [f] = await pickFiles('Abrir projeto', 'Projeto 4D', ['p4d'], false); if (f) openProject(f); };
+  $('fPrj').onclick = async e => { e.preventDefault(); const [f] = await pickFiles('Abrir projeto', 'Projeto 4D', ['p4d', 'json'], false); if (f) openProject(f); };
 }
 $('fPrj').onchange = e => { if (e.target.files[0]) openProject(e.target.files[0]); e.target.value = ''; };
 
@@ -419,7 +419,8 @@ $('savePrj').onclick = async () => {
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
   // no desktop o caminho relativo depende de onde o projeto vai ser salvo; grava, e regrava com os relativos
   const enc = o => new TextEncoder().encode(JSON.stringify(o, null, 1));
-  const path = await saveBytes(projPath ? projPath.split(/[\\/]/).pop() : name + '.p4d', enc(data(null)), 'Projeto 4D', ['p4d']);
+  let path;
+  try { path = await saveBytes(projPath ? projPath.split(/[\\/]/).pop() : name + '.p4d', enc(data(null)), 'Projeto 4D', ['p4d']); } catch (err) { status('Erro ao salvar: ' + err.message); return; }
   if (!path) return;
   if (isDesktop) { projPath = path; await saveBytesTo(path, enc(data(path))); }
   status(`Projeto salvo: ${path.split(/[\\/]/).pop()}`);

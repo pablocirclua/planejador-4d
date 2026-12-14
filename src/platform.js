@@ -38,6 +38,13 @@ export async function saveBytes(suggested, bytes, name, exts) {
     await core.invoke('gravar_arquivo', bytes, { headers: { caminho: encodeURIComponent(path) } });
     return path;
   }
+  // dentro do Claude (artefato) o download passa pela permissão "downloads"; .p4d vira .p4d.json (extensão aceita lá)
+  const dl = typeof window.claude?.use === 'function' ? await window.claude.use('downloads').catch(() => null) : null;
+  if (dl) {
+    const filename = /\.p4d$/i.test(suggested) ? suggested + '.json' : suggested;
+    try { await dl.save({ filename, data: new Blob([bytes]) }); return filename; }
+    catch (e) { if (e?.code === 'declined') return null; throw new Error(e?.message || 'não foi possível salvar o arquivo'); }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([bytes]));
   a.download = suggested; document.body.append(a); a.click(); a.remove();
