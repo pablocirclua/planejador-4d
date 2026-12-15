@@ -1104,6 +1104,8 @@ const HEAT = {
     val: t => taskCost.get(t.code) ?? null },
   avanco: { nome: '% concluído', faixas: [[-Infinity, 0.5, 'não iniciada', '#94a3b8'], [0.5, 25, '1 a 25%', '#fde68a'], [25, 50, '25 a 50%', '#facc15'], [50, 75, '50 a 75%', '#84cc16'], [75, 99.5, '75 a 99%', '#22c55e'], [99.5, Infinity, 'concluída', '#15803d']],
     val: t => t.pctEff ?? t.pct ?? 0 },
+  medido: { nome: 'Avanço medido por peça', porPeca: true, precisa: () => medicao.size ? '' : 'Nenhuma peça medida ainda (Planejamento › Avanço pelo modelo)', faixas: [[-Infinity, 0.5, '0% (medida)', '#94a3b8'], [0.5, 50, '1 a 49%', '#facc15'], [50, 99.5, '50 a 99%', '#84cc16'], [99.5, Infinity, 'construída (100%)', '#15803d']],
+    val: e => medicao.get(keyOf(e))?.pct ?? null },
   cpi: { nome: 'CPI (FV Custos)', precisa: () => fvCustos ? '' : 'Importe o resultado do FV Custos (aba Suíte FV)', faixas: [[-Infinity, 0.8, 'abaixo de 0,80', '#7f1d1d'], [0.8, 0.9, '0,80 a 0,90', '#dc2626'], [0.9, 0.95, '0,90 a 0,95', '#f97316'], [0.95, 1, '0,95 a 1,00', '#facc15'], [1, 1.05, '1,00 a 1,05', '#84cc16'], [1.05, Infinity, 'acima de 1,05', '#16a34a']],
     val: t => fvCustos?.ativ?.[t.code]?.cpi ?? null },
   spi: { nome: 'SPI (FV Custos)', precisa: () => fvCustos ? '' : 'Importe o resultado do FV Custos (aba Suíte FV)', faixas: [[-Infinity, 0.8, 'abaixo de 0,80', '#7f1d1d'], [0.8, 0.9, '0,80 a 0,90', '#dc2626'], [0.9, 0.95, '0,90 a 0,95', '#f97316'], [0.95, 1, '0,95 a 1,00', '#facc15'], [1, 1.05, '1,00 a 1,05', '#84cc16'], [1.05, Infinity, 'acima de 1,05', '#16a34a']],
@@ -1116,6 +1118,7 @@ function heatMap() {
   const msg = H.precisa?.(); if (msg) { status(msg); cLegend = [[msg, '#c3c7d0', 0]]; return; }
   const taskOf = e => e.task || e.tasksAll?.[0] || null;
   const vals = new Map();
+  if (H.porPeca) { const n = H.faixas.map(() => 0); for (const e of elements) { const v = H.val(e); if (v == null) continue; const i = H.faixas.findIndex(([a, b]) => v >= a && v < b); if (i >= 0) { cMap.set(e, H.faixas[i][3]); n[i]++; } } cLegend = H.faixas.map(([, , nome, c], i) => [nome, c, n[i]]); return; }
   for (const e of elements) { const t = taskOf(e); if (!t) continue; if (!vals.has(t)) vals.set(t, H.val(t)); }
   let faixas = H.faixas;
   if (H.quantis) { // custo: 5 faixas pelos quantis das atividades com peças
@@ -1386,7 +1389,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], fvCustos, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], fvCustos, medicaoPecas: [...medicao], pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1426,6 +1429,7 @@ async function openProject(file) {
   if (p.cenarios?.lista) { scen = p.cenarios; saveScen(); fillScen(); }
   if (p.nivelamento) { lev = { on: false, limites: {}, ...p.nivelamento }; jset('p4d-lev-v1', lev); }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
+  if (Array.isArray(p.medicaoPecas)) { medicao = new Map(p.medicaoPecas); saveMed(); }
   if (p.fvCustos !== undefined) { fvCustos = p.fvCustos; try { jset('p4d-fvc-v1', fvCustos); } catch {} }
   if (Array.isArray(p.sequenciaIgnorar)) { seqIgn = new Set(p.sequenciaIgnorar); jset('p4d-seqign-v1', [...seqIgn]); seqRes = null; }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
@@ -3924,6 +3928,58 @@ $('heatSel').onchange = e => {
 };
 heatUi();
 
+
+// ---------- avanço físico medido no modelo: peça a peça, vira % da atividade (peso = volume) ----------
+let medicao = new Map(jget('p4d-med-v1', [])); // chave da peça -> { pct, data: 'AAAA-MM-DD' }
+const saveMed = () => jset('p4d-med-v1', [...medicao]);
+const medData = () => isoD(dataStatus() || new Date());
+function medMarcar(pct) {
+  const els = [...selected].filter(e => e && !e.prim); if (!els.length) { status('Selecione as peças no modelo (Ctrl+clique soma)'); return; }
+  const d = medData();
+  for (const e of els) pct == null ? medicao.delete(keyOf(e)) : medicao.set(keyOf(e), { pct: Math.max(0, Math.min(100, pct)), data: d });
+  saveMed(); paint();
+  const ts = new Set(els.map(e => e.task).filter(Boolean));
+  status(pct == null ? `${els.length} peça(s) sem medição` : `${els.length} peça(s) medidas com ${pct}% em ${dd(new Date(d + 'T00:00'))} · ${ts.size} atividade(s). Clique em “Aplicar ao cronograma” para levar ao % físico`);
+}
+function medPorAtividade() { // código -> { pct, n, nMed, ini, fim }
+  const r = new Map();
+  for (const e of elements) {
+    const t = e.task; if (!t) continue;
+    let o = r.get(t.code); if (!o) r.set(t.code, o = { t, soma: 0, peso: 0, n: 0, nMed: 0, ini: '', fim: '' });
+    const q = elementQty(e, elMpu(e)), w = q.vol > 1e-6 ? q.vol : q.area > 1e-6 ? q.area * 0.01 : 0.001;
+    const m = medicao.get(keyOf(e)); o.peso += w; o.n++;
+    if (m) { o.soma += w * m.pct; o.nMed++; if (m.pct > 0 && (!o.ini || m.data < o.ini)) o.ini = m.data; if (!o.fim || m.data > o.fim) o.fim = m.data; }
+  }
+  for (const o of r.values()) o.pct = o.peso ? o.soma / o.peso : 0;
+  return r;
+}
+function medAplicar() {
+  if (!xer) { status('Abra o cronograma antes'); return; }
+  const r = [...medPorAtividade().values()].filter(o => o.nMed);
+  if (!r.length) { status('Nenhuma peça medida ainda. Selecione peças e use “Marcar construídas”'); return; }
+  const f0 = cpmInfo?.finish; let n = 0;
+  for (const o of r) {
+    const t = o.t, pct = Math.round(o.pct * 10) / 10;
+    const as = t._as != null ? isoD(fromMin(t._as)) : pct > 0 ? o.ini : '';
+    const ae = pct >= 99.95 ? (o.fim || medData()) : '';
+    progEdits.set(t.code, { pct: pct >= 99.95 ? 100 : pct, as: as || '', ae: ae || '' }); n++;
+  }
+  saveProg(); runCpm(); relink(); renderGantt(); showInfo(); paint();
+  const f1 = cpmInfo?.finish;
+  status(`% físico de ${n} atividade(s) atualizado pelo modelo (peso = volume das peças).${f0 != null && f1 != null && f0 !== f1 ? ` Término: ${fmt(fromMin(f0))} → ${fmt(fromMin(f1))}` : ''} Exporte o XER (Arquivo) ou o avanço para o FV Custos (Suíte FV)`);
+}
+function medResumo() {
+  const r = [...medPorAtividade().values()].filter(o => o.nMed).sort((a, b) => b.pct - a.pct);
+  const b = $('medBody');
+  if (!r.length) { b.innerHTML = '<p class="vazio">Nenhuma peça medida. Selecione as peças construídas no modelo e clique em “Marcar construídas” (ou informe o %). A data da medição é a data de status.</p>'; return; }
+  b.innerHTML = '<table class="rs"><thead><tr><th>Atividade</th><th>Peças medidas</th><th>% pelo modelo</th><th>% no cronograma</th></tr></thead><tbody>' +
+    r.map(o => `<tr><td><b>${esc(o.t.code)}</b> ${esc(String(o.t.name || '').slice(0, 50))}</td><td>${o.nMed} de ${o.n}</td><td><b>${(Math.round(o.pct * 10) / 10).toLocaleString('pt-BR')}%</b></td><td>${Math.round(o.t.pctEff || 0)}%</td></tr>`).join('') + '</tbody></table>';
+}
+Object.assign(CMD, {
+  med100: () => medMarcar(100), medPct: () => medMarcar(Math.max(0, Math.min(100, +$('medPct').value || 0))), med0: () => medMarcar(null), medAplicar,
+  medVer: () => { medResumo(); $('medDlg').showModal(); },
+});
+$('medAplicar2').onclick = () => { medAplicar(); medResumo(); };
 // ---------- Suíte FV: troca de dados com FV Riscos, FV Custos, FV CAPEX e Schedule Analyzer ----------
 let fvCustos = jget('p4d-fvc-v1', null); // { arquivo, data, ativ: { código: { bac, pv, ev, ac, pct, cv, sv, cpi, spi } } }
 const n2 = v => v == null || !isFinite(v) ? '—' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -4118,6 +4174,7 @@ function ctxMenu(x, y) {
     ok: !!(t && n), principal: true, fn: () => { setManual(els, t.code); pick3d = new Set(); selected = new Set(els); renderGantt(); paint(); showInfo(); status(`${pecas} ligada(s) à atividade ${t.code}`); } });
   it.push({ txt: 'Desvincular as peças selecionadas', ok: n > 0, fn: () => { setManual(els, ''); status(`${pecas} sem atividade`); } });
   it.push({ txt: 'Voltar à regra de vínculo', ok: n > 0 && els.some(e => manual.has(keyOf(e))), fn: () => { setManual(els, undefined); status('Vínculo manual desfeito; vale a regra'); } });
+  it.push({ txt: 'Marcar como construída (100% na data de status)', ok: n > 0, fn: () => medMarcar(100) }, { txt: 'Tirar a medição de avanço', ok: els.some(e => medicao.has(keyOf(e))), fn: () => medMarcar(null) });
   it.push({ txt: 'Selecionar as peças da atividade', ok: !!t, fn: () => { pick3d = new Set(); selected = new Set(linkCount.get(t) || []); paint(); showInfo(); } });
   it.push(null);
   it.push({ txt: 'Isolar', ok: n > 0, fn: () => isolateSel() }, { txt: 'Ocultar', ok: n > 0, fn: () => hideSel() }, { txt: 'Mostrar tudo', ok: true, fn: () => showAll() }, { txt: 'Enquadrar seleção', ok: n > 0, fn: () => fitSel() });

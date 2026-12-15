@@ -482,7 +482,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.34</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.35</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -582,6 +582,13 @@ body.dragging .tn{cursor:grabbing}
         <label>Data de status <input id="statusDate" type="date" aria-label="Data de status"></label>
         <label><button class="rbx" data-cmd="applyStatus">Recalcular</button><button class="rbx" data-cmd="resetStatus">Usar a do arquivo</button></label>
       </div><div class="cap">Avanço</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="med100" title="Marca as peças selecionadas como construídas (100%) na data de status"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M8 12l3 3 5-6" stroke="#16a34a"/></svg>Marcar construídas</button>
+        <button class="rb" data-cmd="medAplicar" title="Calcula o % físico de cada atividade pelas peças medidas (peso = volume) e recalcula o cronograma"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M6 14h8" /><path d="M6 14h4" stroke-width="3"/><path d="M15 16l2 2 4-5"/></svg>Aplicar ao cronograma</button>
+      </div><div class="col">
+        <label><button class="rbx" data-cmd="medPct">Marcar</button><input id="medPct" type="number" min="0" max="100" value="50" style="width:52px" aria-label="Percentual"> %</label>
+        <label><button class="rbx" data-cmd="med0">Desmarcar</button><button class="rbx" data-cmd="medVer">Resumo</button></label>
+      </div><div class="cap">Avanço pelo modelo</div></div>
       <div class="grp"><div class="col">
         <label>Janela 1 <select id="simMode" aria-label="O que a janela 1 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real">realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option></select></label>
         <label><input type="checkbox" id="splitOn"> Janela 2 <select id="simMode2" aria-label="O que a janela 2 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real" selected>realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option></select></label>
@@ -1067,6 +1074,7 @@ body.dragging .tn{cursor:grabbing}
   </div>
   <div class="acts"><button id="lookOk" class="pri">Fechar</button><button id="pfApply">Aplicar à seleção do Gantt</button><button id="lookReset">Restaurar os perfis padrão</button></div>
 </dialog>
+<dialog id="medDlg" aria-labelledby="medH" style="max-width:760px"><h3 id="medH">Avanço medido no modelo</h3><p style="color:var(--suave);font-size:12px;margin-top:0">O % de cada atividade é a média do % das suas peças, com peso pelo volume. Peças não medidas contam como 0%.</p><div id="medBody" style="max-height:55vh;overflow:auto"></div><div class="dlgbtns" style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="medAplicar2" class="pri">Aplicar ao cronograma</button><button onclick="this.closest('dialog').close()">Fechar</button></div></dialog>
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
