@@ -20,7 +20,7 @@ import { createGantt } from './gantt.js';
 import { elementQty, sumQty, QTY } from './qto.js';
 import { writeXlsx } from './xlsxw.js';
 import { TRANSICOES, animAt, animDur, sortKeys } from './anim.js';
-import { Pdf } from './pdfw.js';
+import { Pdf, textWidth } from './pdfw.js';
 import { readCsv, readXlsx } from './sheet.js';
 import { parseBudget, itemQtd, itemTotal, brl } from './budget.js';
 import { normalizeProfiles, defaultProfiles, TIPOS, MODOS_FORA, MODOS_DURANTE, CRESC, legendColor, mix } from './profiles.js';
@@ -1297,7 +1297,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1331,6 +1331,7 @@ async function openProject(file) {
   if (p.filtrosAtivos) actFilt = { ativ: '', ativ3d: false, peca: '', acao: 'mostrar', ...p.filtrosAtivos };
   if (p.filtros || p.filtrosAtivos) { saveFilters(); fillFilterSelects(); }
   if (p.corPorPropriedade) { cprof = { ...cprof, ...p.corPorPropriedade }; saveCprof(); }
+  if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
   if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
@@ -2128,7 +2129,7 @@ addEventListener('keydown', e => { if (e.key === 'F1' && e.ctrlKey) { e.preventD
 setRibbonCollapsed(localStorage.getItem('p4d-rbcol-v1') === '1');
 const CMD = {
   openPrj: () => $('fPrj').click(), savePrj: () => saveProject(), openModels: () => $('fFbx').click(), openSched: () => $('fXer').click(),
-  delObj: delPrim, cprof: () => openCprof(), cprofTgl: () => { cprof.on = !cprof.on; cpApply(); }, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
+  delObj: delPrim, vpSave: () => { if (!elements.length) { status('Abra um modelo antes'); return; } const v = newVp(); saveVps(); vpSel = v.id; setBottom('vp'); status(`${v.nome} salvo`); }, redline: () => redl ? endRedline() : startRedline(), vpTab: () => setBottom('vp'), cprof: () => openCprof(), cprofTgl: () => { cprof.on = !cprof.on; cpApply(); }, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
   fLimpar: () => { setFilters({ ativ: '', peca: '' }); if (query) { query = ''; $('q').value = ''; renderGantt(); } }, video: () => openVideo(), animTab: () => setBottom('anim'), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
   fit: () => { if (elements.length) fit(); }, clearSel: () => clearSel(),
   crit: () => { showCrit = !showCrit; document.querySelectorAll('[data-toggle=crit]').forEach(b => b.classList.toggle('on', showCrit)); renderGantt(); },
@@ -2338,7 +2339,7 @@ function setBottom(tab) {
   bottomTab = tab; histoOn = tab === 'histo';
   $('paneGantt').dataset.tab = tab;
   document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === tab));
-  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else renderGantt();
+  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else renderGantt();
 }
 const setHisto = on => setBottom(on ? 'histo' : 'gantt');
 document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setBottom(b.dataset.btab));
@@ -2891,6 +2892,188 @@ async function clashPdf() {
 }
 $('ctPdf').onclick = clashPdf; $('ctXls').onclick = clashXlsx;
 fillCtSel();
+// ---------- pontos de vista com marcação e comentários (como os Viewpoints/Redlines do Navisworks) ----------
+let vps = jget('p4d-vps-v1', []), vpSel = null, vpShown = null, redl = null; // redl: { tool, marks, drawing }
+const saveVps = () => { try { jset('p4d-vps-v1', vps); } catch { status('Pontos de vista grandes demais para guardar no navegador: salve o projeto (.p4d)'); } };
+const vpById = id => vps.find(v => v.id === id);
+// desenha as marcas (coordenadas de 0 a 1 na vista) num contexto de w × h
+function drawMarks(c, w, h, marks) {
+  const u = Math.sqrt(w * h / (1280 * 720));
+  c.lineCap = c.lineJoin = 'round';
+  for (const m of marks) {
+    const P = m.pts.map(([x, y]) => [x * w, y * h]);
+    c.strokeStyle = c.fillStyle = m.cor; c.lineWidth = 3 * u;
+    if (m.tipo === 'livre') { c.beginPath(); P.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); }
+    else if (m.tipo === 'seta' && P.length > 1) {
+      const [[x0, y0], [x1, y1]] = [P[0], P.at(-1)], a = Math.atan2(y1 - y0, x1 - x0), L = 16 * u;
+      c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - L * Math.cos(a - 0.45), y1 - L * Math.sin(a - 0.45)); c.lineTo(x1 - L * Math.cos(a + 0.45), y1 - L * Math.sin(a + 0.45)); c.closePath(); c.fill();
+    } else if ((m.tipo === 'ret' || m.tipo === 'nuvem') && P.length > 1) {
+      const x0 = Math.min(P[0][0], P.at(-1)[0]), y0 = Math.min(P[0][1], P.at(-1)[1]), x1 = Math.max(P[0][0], P.at(-1)[0]), y1 = Math.max(P[0][1], P.at(-1)[1]);
+      if (m.tipo === 'ret') c.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      else { // nuvem de revisão: arcos ao longo do retângulo
+        const r = Math.max(6 * u, Math.min(14 * u, (x1 - x0) / 6, (y1 - y0) / 6)); c.beginPath();
+        const edge = (ax, ay, bx, by) => { const L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.round(L / (2 * r))), a = Math.atan2(by - ay, bx - ax); for (let i = 0; i < n; i++) { const cx = ax + (bx - ax) * (i + 0.5) / n, cy = ay + (by - ay) * (i + 0.5) / n; c.moveTo(cx - Math.cos(a) * L / n / 2, cy - Math.sin(a) * L / n / 2); c.arc(cx, cy, L / n / 2, a + Math.PI, a + 2 * Math.PI); } };
+        edge(x0, y0, x1, y0); edge(x1, y0, x1, y1); edge(x1, y1, x0, y1); edge(x0, y1, x0, y0); c.stroke();
+      }
+    } else if (m.tipo === 'texto') {
+      c.font = `600 ${16 * u}px "Segoe UI", system-ui, sans-serif`; const tw = c.measureText(m.texto).width, [x, y] = P[0];
+      c.fillStyle = 'rgba(255,255,255,.88)'; c.fillRect(x - 4 * u, y - 18 * u, tw + 8 * u, 24 * u); c.strokeRect(x - 4 * u, y - 18 * u, tw + 8 * u, 24 * u);
+      c.fillStyle = m.cor; c.fillText(m.texto, x, y);
+    }
+  }
+}
+function redraw2d() {
+  const cv = $('redl'), r = view.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, r.width, r.height);
+  const marks = redl ? redl.marks : vpShown ? vpById(vpShown)?.marcas || [] : [];
+  drawMarks(c, r.width, r.height, redl?.drawing ? [...marks, redl.drawing] : marks);
+}
+new ResizeObserver(() => { if (redl || vpShown) redraw2d(); }).observe(view);
+controls.addEventListener('start', () => { if (vpShown && !redl) { vpShown = null; redraw2d(); } }); // câmera mexeu: a marcação sai (ela vale para aquele enquadramento)
+function startRedline() {
+  if (!elements.length) { status('Abra um modelo antes'); return; }
+  const base = vpShown ? vpById(vpShown) : null;
+  redl = { tool: 'livre', marks: base ? JSON.parse(JSON.stringify(base.marcas || [])) : [], drawing: null, vp: base?.id || null };
+  view.classList.add('redlining'); $('redTools').hidden = false; controls.enabled = false; redraw2d();
+  status(base ? `Marcação do ponto de vista "${base.nome}"` : 'Marcação: desenhe sobre a vista e salve como ponto de vista');
+}
+function endRedline() { redl = null; view.classList.remove('redlining'); $('redTools').hidden = true; $('redTxt').hidden = true; controls.enabled = true; redraw2d(); }
+document.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { if (!redl) return; redl.tool = b.dataset.rt; document.querySelectorAll('[data-rt]').forEach(x => x.classList.toggle('on', x === b)); });
+const relPt = e => { const r = view.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+$('redl').addEventListener('pointerdown', e => {
+  if (!redl) return; e.preventDefault();
+  const p = relPt(e), cor = $('redCor').value;
+  if (redl.tool === 'texto') {
+    const r = view.getBoundingClientRect(), t = $('redTxt');
+    t.hidden = false; t.value = ''; t.style.left = (e.clientX - r.left) + 'px'; t.style.top = (e.clientY - r.top - 16) + 'px'; t.dataset.p = JSON.stringify(p); t.style.color = cor; t.focus(); setTimeout(() => t.focus(), 0); return;
+  }
+  redl.drawing = { tipo: redl.tool, cor, pts: [p] }; $('redl').setPointerCapture(e.pointerId);
+});
+$('redl').addEventListener('pointermove', e => {
+  if (!redl?.drawing) return; const p = relPt(e);
+  if (redl.drawing.tipo === 'livre') redl.drawing.pts.push(p); else redl.drawing.pts[1] = p;
+  redraw2d();
+});
+$('redl').addEventListener('pointerup', () => { if (!redl?.drawing) return; if (redl.drawing.pts.length > 1) redl.marks.push(redl.drawing); redl.drawing = null; redraw2d(); });
+function commitTxt() {
+  const t = $('redTxt'); if (t.hidden) return;
+  const v = t.value.trim(); t.hidden = true;
+  if (v && redl) { redl.marks.push({ tipo: 'texto', cor: $('redCor').value, pts: [JSON.parse(t.dataset.p)], texto: v }); redraw2d(); }
+}
+$('redTxt').addEventListener('keydown', e => { if (e.key === 'Escape') { $('redTxt').value = ''; $('redTxt').hidden = true; } else if (e.key === 'Enter') commitTxt(); });
+$('redTxt').addEventListener('blur', commitTxt);
+$('redUndo').onclick = () => { if (redl?.marks.length) { redl.marks.pop(); redraw2d(); } };
+$('redClear').onclick = () => { if (redl) { redl.marks = []; redraw2d(); } };
+$('redExit').onclick = endRedline;
+$('redSave').onclick = () => {
+  if (!redl) return;
+  let v = redl.vp && vpById(redl.vp);
+  if (v) { v.marcas = redl.marks; v.thumb = vpThumb(v.marcas); v.alterado = new Date().toISOString(); }
+  else v = newVp(redl.marks);
+  saveVps(); vpSel = vpShown = v.id; endRedline(); renderVps(); status(`Ponto de vista "${v.nome}" salvo com ${v.marcas.length} marca(s)`);
+};
+// imagem do ponto de vista (render + marcas)
+function vpImage(marks, w, h, q = 0.85) {
+  const pr = renderer.getPixelRatio(); renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const c = cv.getContext('2d');
+  drawComposite(c, w, h); drawMarks(c, w, h, marks || []);
+  renderer.setPixelRatio(pr); resize(); paint();
+  return cv;
+}
+function vpThumb(marks) {
+  const r = view.getBoundingClientRect(), w = 320, h = Math.round(320 * r.height / Math.max(1, r.width));
+  return vpImage(marks, w, h).toDataURL('image/jpeg', 0.72);
+}
+function newVp(marks = []) {
+  const r = view.getBoundingClientRect();
+  const v = {
+    id: 'vp' + Date.now().toString(36), nome: `Ponto de vista ${vps.length + 1}`, criado: new Date().toISOString(),
+    cam: { p: camera.position.toArray(), alvo: controls.target.toArray() }, aspecto: r.width / Math.max(1, r.height),
+    data: cur || null, modo: simMode, ocultas: [...hidden].map(keyOf), isoladas: isolated ? [...isolated].map(keyOf) : null,
+    marcas: marks, comentarios: []
+  };
+  v.thumb = vpThumb(marks); vps.push(v); return v;
+}
+function goVp(id) {
+  const v = vpById(id); if (!v) return;
+  if (v.modo && v.modo !== simMode && VISTAS[v.modo] && modeOk(v.modo)) { simMode = v.modo; $('simMode').value = v.modo; relink(); updLegend(); }
+  if (v.data && t1 > t0) setCur(v.data);
+  if (v.ocultas) { const m = elByKey(); hidden = new Set(v.ocultas.map(k => m.get(k)).filter(Boolean)); isolated = v.isoladas ? new Set(v.isoladas.map(k => m.get(k)).filter(Boolean)) : null; }
+  camera.position.fromArray(v.cam.p); controls.target.fromArray(v.cam.alvo); controls.update();
+  vpSel = vpShown = id; paint(); redraw2d(); renderVps();
+}
+function renderVps() {
+  if (bottomTab !== 'vp') return;
+  $('vsum').textContent = vps.length ? `${vps.length} ponto(s) de vista · ${vps.reduce((a, v) => a + (v.comentarios?.length || 0), 0)} comentário(s)` : '';
+  $('vpList').innerHTML = vps.length ? vps.map(v => `<button class="vpc ${v.id === vpSel ? 'sel' : ''}" data-vp="${v.id}"><img src="${v.thumb || ''}" alt=""><div><b>${esc(v.nome)}</b><small>${v.data ? fmt(new Date(v.data)) + ' · ' : ''}${v.marcas?.length || 0} marca(s) · ${v.comentarios?.length || 0} coment.</small></div></button>`).join('')
+    : '<p class="vazio" style="grid-column:1/-1">Enquadre a vista e clique em “Salvar a vista atual”. O ponto de vista guarda a câmera, a data da simulação e as peças ocultas. Use Marcação para desenhar setas, nuvens e textos por cima, e escreva comentários ao lado.</p>';
+  const v = vpById(vpSel);
+  if (!v) { $('vpDet').innerHTML = '<p class="vazio">Escolha um ponto de vista.</p>'; return; }
+  $('vpDet').innerHTML = `<label>Nome <input id="vpNome" value="${esc(v.nome)}"></label>
+    <p style="margin:6px 0;color:var(--suave);font-size:12px">${v.data ? 'Data da simulação ' + fmt(new Date(v.data)) + ' · ' : ''}${esc(VISTAS[v.modo] || '')} · criado em ${new Date(v.criado).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</p>
+    <div class="acts"><button class="pri" data-va="ir">Ir para</button><button data-va="marcar">Marcação</button><button data-va="atual">Atualizar com a vista atual</button><button data-va="del">Excluir</button></div>
+    <h4 style="margin:12px 0 4px;color:var(--grafite)">Comentários</h4>
+    ${(v.comentarios || []).map((c, i) => `<div class="vpcom"><button data-vcd="${i}" title="Excluir comentário">×</button>${esc(c.texto)}<small>${esc(c.autor || '')} · ${new Date(c.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</small></div>`).join('') || '<p class="vazio" style="margin:4px 0">Nenhum comentário.</p>'}
+    <label>Seu nome <input id="vpAutor" value="${esc(localStorage.getItem('p4d-autor') || '')}"></label>
+    <label>Comentário <textarea id="vpCom" rows="3" placeholder="ex.: confirmar com a montagem o acesso do guindaste"></textarea></label>
+    <div class="acts"><button class="pri" data-va="com">Adicionar comentário</button></div>`;
+}
+$('vpList').addEventListener('click', e => { const b = e.target.closest('[data-vp]'); if (b) goVp(b.dataset.vp); });
+$('vpDet').addEventListener('input', e => { const v = vpById(vpSel); if (v && e.target.id === 'vpNome') { v.nome = e.target.value || 'Sem nome'; saveVps(); const c = $('vpList').querySelector(`[data-vp="${v.id}"] b`); if (c) c.textContent = v.nome; } });
+$('vpDet').addEventListener('click', e => {
+  const v = vpById(vpSel); if (!v) return;
+  const d = e.target.closest('[data-vcd]'); if (d) { v.comentarios.splice(+d.dataset.vcd, 1); saveVps(); renderVps(); return; }
+  const a = e.target.closest('[data-va]')?.dataset.va; if (!a) return;
+  if (a === 'ir') goVp(v.id);
+  else if (a === 'marcar') { goVp(v.id); startRedline(); }
+  else if (a === 'atual') { const r = view.getBoundingClientRect(); Object.assign(v, { cam: { p: camera.position.toArray(), alvo: controls.target.toArray() }, aspecto: r.width / Math.max(1, r.height), data: cur || null, modo: simMode, ocultas: [...hidden].map(keyOf), isoladas: isolated ? [...isolated].map(keyOf) : null, marcas: [] }); v.thumb = vpThumb([]); saveVps(); vpShown = v.id; redraw2d(); renderVps(); status('Ponto de vista atualizado (as marcas antigas saíram, pois o enquadramento mudou)'); }
+  else if (a === 'del') {
+    const b = e.target.closest('button'); if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Confirmar exclusão'; return; }
+    vps = vps.filter(x => x !== v); vpSel = vps[0]?.id || null; if (vpShown === v.id) vpShown = null; saveVps(); redraw2d(); renderVps();
+  } else if (a === 'com') {
+    const t = $('vpCom').value.trim(); if (!t) return; const autor = $('vpAutor').value.trim(); localStorage.setItem('p4d-autor', autor);
+    (v.comentarios ||= []).push({ texto: t, autor, quando: new Date().toISOString() }); saveVps(); renderVps();
+  }
+});
+async function vpPdf() {
+  if (!vps.length) { status('Nenhum ponto de vista salvo'); return; }
+  status('Gerando relatório dos pontos de vista…'); await tick();
+  const P = new Pdf(842, 595), M0 = 28, R = 842 - 28, mag = '#EC008B', gr = '#4D4D4F', su = '#6D6E71', logo = logoJpeg();
+  const keep = { p: camera.position.clone(), t: controls.target.clone(), cur, hidden, isolated, simMode, vpShown };
+  vps.forEach((v, i) => {
+    if (i) P.page();
+    if (logo) P.image(logo.jpg, logo.w, logo.h, M0, 16, 38 * logo.w / logo.h, 38);
+    const x = M0 + (logo ? 38 * logo.w / logo.h + 14 : 0);
+    P.text(x, 32, `Pontos de vista · ${v.nome}`, { size: 15, bold: true, color: gr, maxW: R - x });
+    P.text(x, 48, `${xer?.project || loaded.schedule?.name || ''}${v.data ? ' · data da simulação ' + dd(new Date(v.data)) : ''} · ${VISTAS[v.modo] || ''}`, { size: 9, color: su, maxW: R - x });
+    P.rect(M0, 60, R - M0, 2.5, mag);
+    goVp(v.id);
+    const asp = v.aspecto || 4 / 3, wide = asp > 1.6; // vista larga: imagem na largura da página e comentários embaixo
+    const iw = wide ? Math.min(R - M0, 330 * asp) : Math.min(540, 440 * asp), ih = iw / asp;
+    const cv = vpImage(v.marcas, Math.round(iw * 2.4), Math.round(ih * 2.4)), jp = canvasJpeg(cv);
+    P.image(jp, cv.width, cv.height, M0, 76, iw, ih); P.rect(M0, 76, iw, ih, null, '#e3e3e6');
+    const kx = wide ? M0 + 8 : M0 + iw + 22; let y = wide ? 76 + ih + 22 : 84;
+    P.text(kx, y, 'COMENTÁRIOS', { size: 8, bold: true, color: su }); y += 16;
+    if (!v.comentarios?.length) P.text(kx, y, 'Nenhum comentário.', { size: 9.5, color: su });
+    for (const c of v.comentarios || []) {
+      if (y > 552) break;
+      P.rect(kx - 8, y - 10, 3, 30, mag);
+      // quebra o texto em linhas
+      const words = c.texto.split(/\s+/); let line = '', lines = [];
+      for (const w of words) { const t = line ? line + ' ' + w : w; if (textWidth(t, 9.5) > R - kx) { lines.push(line); line = w; } else line = t; }
+      if (line) lines.push(line);
+      for (const l of lines.slice(0, 8)) { P.text(kx, y, l, { size: 9.5, color: '#111111' }); y += 12; }
+      P.text(kx, y, `${c.autor || ''} · ${new Date(c.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`, { size: 7.5, color: su }); y += 18;
+    }
+  });
+  camera.position.copy(keep.p); controls.target.copy(keep.t); controls.update(); hidden = keep.hidden; isolated = keep.isolated; if (simMode !== keep.simMode) { simMode = keep.simMode; $('simMode').value = simMode; relink(); updLegend(); } if (keep.cur && t1 > t0) setCur(keep.cur); vpShown = keep.vpShown; paint(); redraw2d();
+  const n = P.pages.length, gen = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  P.pages.forEach((pg, i) => { P.cur = pg; P.line(M0, 572, R, 572, '#e3e3e6'); P.text(M0, 584, `FV Planner 4D · Future Vision Project Control · gerado em ${gen}`, { size: 7.5, color: su }); P.text(R, 584, `página ${i + 1} de ${n}`, { size: 7.5, color: su, align: 'right' }); });
+  try { const path = await saveBytes('pontos-de-vista.pdf', P.output(), 'Relatório PDF', ['pdf']); status(path ? `Relatório salvo: ${path.split(/[\\/]/).pop()} (${n} páginas)` : 'Cancelado'); } catch (err) { status('Erro ao salvar: ' + err.message); }
+}
+$('vpPdf').onclick = vpPdf;
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();
