@@ -308,7 +308,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.12</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.13</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -337,6 +337,11 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="video" id="vidBtn"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
         <button class="rb" data-cmd="image"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="9" cy="10" r="2"/><path d="M3 18l6-5 4 3 3-2 5 4"/></svg>Exportar imagem</button>
       </div><div class="cap">Exportar</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="repPdf" title="Vista 3D na data da simulação, indicadores e listas: em andamento, próximos 30 dias, atrasadas e caminho crítico"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5"/><path d="M9 13h8M9 17h6"/></svg>Relatório PDF</button>
+        <button class="rb" data-cmd="repXlsx" title="Planilha com as abas Atividades, Peças e Orçamento"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>Planilha Excel</button>
+        <button class="rb" data-cmd="expXml" title="Cronograma com as mudanças feitas aqui (durações, avanço, linha de base) em MS Project XML. O P6 importa pelo assistente Importar › Microsoft Project XML"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M7 13h6M9 17h8"/><path d="M15 2l4 4-4 4" transform="translate(0 0)"/></svg>Exportar para MS Project/P6</button>
+      </div><div class="cap">Relatórios e exportação</div></div>
     </div>
     <div class="rb-pane on" data-pane="inicio">
       <div class="grp"><div class="its">
@@ -490,7 +495,7 @@ body.dragging .tn{cursor:grabbing}
     </div>
   </div>
   <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc,.glb,.gltf,.obj" multiple>
-  <input id="fXer" class="hide-input" type="file" accept=".xer,.xml">
+  <input id="fXer" class="hide-input" type="file" accept=".xer,.xml,.mpp">
   <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
   <input id="fRepl" class="hide-input" type="file" accept=".fbx,.ifc">
   <input id="fBudget" class="hide-input" type="file" accept=".xlsx,.csv,.txt">
@@ -636,7 +641,7 @@ body.dragging .tn{cursor:grabbing}
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
-  <p><b>FV Planner 4D</b> versão 0.12: planejamento e simulação 4D de obras.</p>
+  <p><b>FV Planner 4D</b> versão 0.13: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
   <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>

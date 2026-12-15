@@ -35,6 +35,8 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 
 - v0.12: caminho animado dos objetos de canteiro (Vista 3D › Pontos do caminho; o objeto anda pelos pontos e gira o ângulo pedido durante a atividade ligada a ele; `posicoes[].caminho/giro`). Partes construtivas (Vínculo 4D › Dividir em partes): divide a peça em N partes iguais na altura, comprimento ou largura, por planos de corte; cada parte tem chave própria (`GUID#k`) e liga a outra atividade; quantitativos divididos por N; divisões salvas no projeto (`divisoes`) e reaplicadas ao abrir o modelo; Juntar partes desfaz.
 
+- v0.13: relatórios (Arquivo › Relatórios e exportação): PDF de situação 4D gerado sem biblioteca (`src/pdfw.js`: vista 3D na data, indicadores, em andamento, próximos 30 dias, atrasadas x linha de base, caminho crítico) e planilha XLSX (`src/xlsxw.js`: Atividades, Peças, Orçamento). Exportar cronograma em MS Project XML (`src/mspdiw.js`; EAP como resumos, vínculos, avanço, linha de base, código e nº de peças em Texto1/Número1; conferido no MPXJ: 1635 atividades e 4767 vínculos). Arquivo .mpp: mensagem para salvar como XML no MS Project. Corrigido: o campo "Giro durante" da v0.12 registrava o evento a cada quadro.
+
 ## Rodar
 
 ```

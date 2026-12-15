@@ -8,6 +8,7 @@ import { readFbxMeta } from './fbxmeta.js';
 import { loadIfc as readIfc } from './ifc.js';
 import { readXer } from './xer.js';
 import { readMspdi } from './mspdi.js';
+import { writeMspdi } from './mspdiw.js';
 import { readPmxml, isPmxml } from './pmxml.js';
 import { parseCalendar, schedule, toMin, fromMin } from './cpm.js';
 import { elementInfo, buildLinker } from './link.js';
@@ -15,6 +16,8 @@ import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './
 import { exportVideo } from './video.js';
 import { createGantt } from './gantt.js';
 import { elementQty, sumQty, QTY } from './qto.js';
+import { writeXlsx } from './xlsxw.js';
+import { Pdf } from './pdfw.js';
 import { readCsv, readXlsx } from './sheet.js';
 import { parseBudget, itemQtd, itemTotal, brl } from './budget.js';
 import { normalizeProfiles, defaultProfiles, TIPOS, MODOS_FORA, MODOS_DURANTE, CRESC, legendColor, mix } from './profiles.js';
@@ -795,6 +798,8 @@ renderer.domElement.addEventListener('pointerup', e => {
 // arquivos
 async function handle(list) {
   const arr = [...list];
+  const mppMsg = arr.some(f => /\.mpp$/i.test(f.name)) ? 'Arquivo .mpp: no MS Project use Arquivo › Salvar como › XML (*.xml) e abra aqui o .xml (formato fechado da Microsoft)' : '';
+  if (mppMsg && arr.every(f => /\.mpp$/i.test(f.name))) { status(mppMsg); return; }
   for (const f of arr.filter(f => /\.(xer|xml)$/i.test(f.name))) {
     status(`Lendo ${f.name}…`); await tick();
     try {
@@ -812,7 +817,7 @@ async function handle(list) {
     try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj)$/i.test(f.name) ? loadMesh(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
   }
   relink();
-  status(`${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}`);
+  status(mppMsg || `${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}`);
 }
 $('fFbx').onchange = e => handle(e.target.files);
 if (isDesktop) { // no desktop usa a janela nativa, que dá o caminho do arquivo (para reabrir o projeto depois)
@@ -1480,6 +1485,7 @@ const CMD = {
     if (!one.size) { status('Selecione uma parte de peça dividida'); return; }
     const back = [...one.values()].map(joinEl); relink(); select(back); renderTree?.(); status(`${back.length} peça(s) inteira(s) de novo`);
   },
+  repPdf: () => reportPdf(), repXlsx: () => reportXlsx(), expXml: () => exportMspdi(),
   pathAdd: () => { const g = objGroupOf([...selected][0]); if (!g) { status('Selecione um objeto glTF/GLB/OBJ'); return; } placing = null; pathing = g; view.classList.add('measuring'); status('Clique os pontos por onde o objeto passa durante a atividade (Esc termina)'); },
   pathClear: () => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.path = []; g.userData.giro = 0; $('giroObj').value = 0; savePlace(g, false); paint(); status(`Caminho de ${g.name} apagado`); },
   pathShow: () => { pathsOn = !pathsOn; drawPaths(); status(pathsOn ? 'Caminhos visíveis' : 'Caminhos ocultos'); },
@@ -1524,10 +1530,133 @@ function loop(now) {
   last = now;
   controls.update();
   if (dirty || playing) { dirty = false; renderer.render(scene, camera); updMarks(); }
-  if (/[?&]teste\b/.test(location.search)) window.__p4d = { root, objWindow, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; } };
-$('giroObj').addEventListener('change', e => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.giro = +e.target.value || 0; savePlace(g, false); paint(); status(`${g.name}: gira ${g.userData.giro}° durante a atividade`); });
-requestAnimationFrame(loop);
+  
+  requestAnimationFrame(loop);
 }
+// ---------- relatórios: PDF de situação 4D e planilha Excel ----------
+const DAY = 864e5, dd = d => d ? d.toLocaleDateString('pt-BR') : '', dn = m => m == null ? null : Math.round(m / 480 * 10) / 10;
+function repTasks() {
+  const withEls = xer.tasks.filter(t => linkCount.get(t)?.length);
+  return withEls.length ? withEls : xer.tasks.filter(t => t.start);
+}
+function canvasJpeg(cv, q = 0.88) { const b = atob(cv.toDataURL('image/jpeg', q).split(',')[1]); return Uint8Array.from(b, c => c.charCodeAt(0)); }
+function snapJpeg(w = 1600, h = 1200) { // imagem 4:3 com a câmera atual
+  const pr = renderer.getPixelRatio(); renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; drawComposite(cv.getContext('2d'), w, h);
+  renderer.setPixelRatio(pr); resize(); paint();
+  return { jpg: canvasJpeg(cv), w, h };
+}
+function logoJpeg() {
+  if (!logoImg.naturalWidth) return null;
+  const cv = document.createElement('canvas'); cv.width = logoImg.naturalWidth; cv.height = logoImg.naturalHeight;
+  const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(logoImg, 0, 0);
+  return { jpg: canvasJpeg(cv, 0.92), w: cv.width, h: cv.height };
+}
+async function reportPdf() {
+  if (!xer) { status('Abra o cronograma antes de gerar o relatório'); return; }
+  status('Gerando relatório PDF…'); await tick();
+  const P = new Pdf(842, 595), M0 = 28, R = 842 - 28, mag = '#EC008B', gr = '#4D4D4F', su = '#6D6E71';
+  const now = cur && t1 > t0 ? new Date(cur) : new Date(), base = curBase(), lk = elements.filter(e => e.start);
+  const title = xer.project || loaded.schedule?.name || 'Projeto', sd = statusDate || xer.dataDate;
+  const logo = logoJpeg();
+  const header = sub => {
+    if (logo) P.image(logo.jpg, logo.w, logo.h, M0, 16, 38 * logo.w / logo.h, 38);
+    const x = M0 + (logo ? 38 * logo.w / logo.h + 14 : 0);
+    P.text(x, 32, 'Relatório de situação 4D' + (sub ? ' · ' + sub : ''), { size: 15, bold: true, color: gr });
+    P.text(x, 48, `${title} · data da simulação ${dd(now)}${sd ? ' · data de status ' + dd(new Date(sd.replace(' ', 'T'))) : ''}${base ? ' · linha de base ' + base.nome : ''}`, { size: 9, color: su, maxW: R - x });
+    P.rect(M0, 60, R - M0, 2.5, mag);
+  };
+  // página 1: vista 3D e indicadores
+  header();
+  if (lk.length) {
+    const sn = snapJpeg(1600, 1200), ih = 420, iw = ih * sn.w / sn.h;
+    P.image(sn.jpg, sn.w, sn.h, M0, 76, iw, ih); P.rect(M0, 76, iw, ih, null, '#e3e3e6');
+  }
+  const rel = repTasks(), at = +now;
+  const done = rel.filter(t => t.end && +t.end < at).length, doing = rel.filter(t => t.start && +t.start <= at && +t.end >= at).length;
+  const kp = [
+    ['Peças construídas', lk.length ? Math.round(lk.filter(e => at > e.end).length / lk.length * 100) + '%' : '—', `${lk.filter(e => at > e.end).length} de ${lk.length} peças ligadas`],
+    ['Atividades', `${done} concluída${done === 1 ? '' : 's'}`, `${doing} em andamento · ${rel.length - done - doing} a iniciar`],
+    ['Término do projeto', fmt(xer.tasks.reduce((m, t) => t.end && (!m || t.end > m) ? t.end : m, null)), `${xer.tasks.filter(t => t.critical).length} atividades no caminho crítico`],
+  ];
+  if (base) { const late = rel.filter(t => { const b = base.datas[t.code]; return b && t.end && +t.end - +fromMin(b[1]) > DAY / 2; }).length; kp.push(['Linha de base', `${late} atrasadas`, 'término depois do previsto na linha de base']); }
+  if (taskCost.size) { const tot = [...taskCost.values()].reduce((a, b) => a + b, 0), real = costAt().match(/R\$ [^ ]+ ?\w*/)?.[0] || ''; kp.push(['Custo', real || brlK(tot), `de ${brlK(tot)} orçados`]); }
+  let ky = 76; const kx = lk.length ? M0 + 576 : M0, kw = R - kx;
+  for (const [a, b, c] of kp) {
+    P.rect(kx, ky, kw, 70, '#ffffff', '#e3e3e6'); P.rect(kx, ky, 4, 70, mag);
+    P.text(kx + 14, ky + 18, a.toUpperCase(), { size: 8, bold: true, color: su });
+    P.text(kx + 14, ky + 42, b, { size: 16, bold: true, color: '#111111', maxW: kw - 24 });
+    P.text(kx + 14, ky + 59, c, { size: 8.5, color: su, maxW: kw - 24 }); ky += 80;
+  }
+  // tabelas
+  const cols = [['Código', 120], ['Atividade', 300], ['Início', 62], ['Término', 62], ['Dur. (d)', 48], ['Folga (d)', 50], ['%', 36], ['Peças', 40], ['', 68]];
+  let y = 0;
+  const thead = (extra) => {
+    P.rect(M0, y, R - M0, 16, mag); let x = M0;
+    cols.forEach(([h, w], i) => { const hh = i === cols.length - 1 ? extra : h; P.text(i >= 4 ? x + w - 4 : x + 4, y + 11, hh, { size: 8, bold: true, color: '#ffffff', align: i >= 4 ? 'right' : 'left' }); x += w; });
+    y += 16;
+  };
+  const table = (nome, nota, list, extra, extraOf) => {
+    if (!list.length) return;
+    if (!y || y > 595 - 110) { P.page(); header(nome); y = 76; }
+    const tw = P.text(M0, y + 12, nome, { size: 12, bold: true, color: gr }); P.text(M0 + tw + 10, y + 12, nota, { size: 8.5, color: su });
+    y += 20; thead(extra);
+    list.forEach((t, i) => {
+      if (y > 595 - 40) { P.page(); header(nome + ' (cont.)'); y = 76; thead(extra); }
+      if (i % 2) P.rect(M0, y, R - M0, 14, '#f6f6f7');
+      const b = base?.datas[t.code];
+      const v = [t.code, t.name, dd(t.start), dd(t.end), dn(t.dur ?? t._dur), dn(t.tf), Math.round(t.pctEff || 0) + '%', linkCount.get(t)?.length || '', extraOf(t, b)];
+      let x = M0;
+      cols.forEach(([, w], k) => { const num = k >= 4; P.text(num ? x + w - 4 : x + 4, y + 10, v[k] == null ? '' : String(v[k]).replace('.', ','), { size: 8, color: k === 0 && t.critical ? '#c0007a' : '#222222', maxW: w - 8, align: num ? 'right' : 'left' }); x += w; });
+      y += 14;
+    });
+    y += 14;
+  };
+  const by = (a, b) => a.start - b.start;
+  table('Em andamento', `na data ${dd(now)}`, rel.filter(t => t.start && +t.start <= at && +t.end >= at).sort(by), 'Termina em', t => Math.max(0, Math.ceil((+t.end - at) / DAY)) + ' d');
+  table('Próximos 30 dias', 'atividades que começam', rel.filter(t => t.start && +t.start > at && +t.start <= at + 30 * DAY).sort(by), 'Começa em', t => Math.ceil((+t.start - at) / DAY) + ' d');
+  if (base) table('Atrasadas', 'término depois da linha de base', rel.filter(t => { const b = base.datas[t.code]; return b && t.end && +t.end - +fromMin(b[1]) > DAY / 2; }).sort((a, b) => (+b.end - +fromMin(base.datas[b.code][1])) - (+a.end - +fromMin(base.datas[a.code][1]))).slice(0, 200), 'Desvio', (t, b) => Math.round((+t.end - +fromMin(b[1])) / DAY) + ' d');
+  table('Caminho crítico', 'atividades não concluídas com folga zero', xer.tasks.filter(t => t.critical && t.start).sort(by).slice(0, 200), 'Situação', t => t.active ? 'andamento' : 'a iniciar');
+  // rodapé
+  const n = P.pages.length, gen = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  P.pages.forEach((pg, i) => { P.cur = pg; P.line(M0, 572, R, 572, '#e3e3e6'); P.text(M0, 584, `FV Planner 4D · Future Vision Project Control · gerado em ${gen}`, { size: 7.5, color: su }); P.text(R, 584, `página ${i + 1} de ${n}`, { size: 7.5, color: su, align: 'right' }); });
+  const bytes = P.output();
+  try { const path = await saveBytes(`relatorio-4d-${now.toISOString().slice(0, 10)}.pdf`, bytes, 'Relatório PDF', ['pdf']); status(path ? `Relatório salvo: ${path.split(/[\\/]/).pop()} (${n} página${n > 1 ? 's' : ''})` : 'Relatório cancelado'); }
+  catch (err) { status('Erro ao salvar o relatório: ' + err.message); }
+}
+async function exportMspdi() {
+  if (!xer) { status('Abra o cronograma antes de exportar'); return; }
+  const nome = xer.project?.proj_short_name || (typeof xer.project === 'string' ? xer.project : '') || loaded.schedule?.name?.replace(/\.[^.]+$/, '') || 'cronograma';
+  const sd = statusDate || xer.dataDate;
+  const xml = writeMspdi({ nome, tasks: xer.tasks, wbs: xer.wbs, pieces: t => linkCount.get(t)?.length || 0, base: curBase(), fromMin, statusDate: sd ? new Date(String(sd).replace(' ', 'T')) : null });
+  try { const path = await saveBytes(`${nome.replace(/[\\/:*?"<>|]/g, '_')}-fv4d.xml`, new TextEncoder().encode(xml), 'MS Project XML', ['xml']); status(path ? `Cronograma exportado: ${path.split(/[\\/]/).pop()} (abre no MS Project; no P6 use Importar › Microsoft Project XML)` : 'Exportação cancelada'); }
+  catch (err) { status('Erro ao exportar: ' + err.message); }
+}
+async function reportXlsx() {
+  if (!xer && !elements.length) { status('Abra o cronograma ou o modelo antes'); return; }
+  status('Gerando planilha…'); await tick();
+  const base = curBase(), sheets = [];
+  if (xer) {
+    const wbsName = id => xer.wbs?.get(id)?.name || '';
+    sheets.push({ name: 'Atividades', cols: [{ h: 'Código', w: 20 }, { h: 'Atividade', w: 50 }, { h: 'EAP', w: 28 }, { h: 'Início', w: 11, t: 'd' }, { h: 'Término', w: 11, t: 'd' }, { h: 'Duração (d)', w: 11, t: 'n' }, { h: 'Folga total (d)', w: 13, t: 'n' }, { h: '% concluído', w: 11, t: 'pct' }, { h: 'Situação', w: 13 }, { h: 'Crítica', w: 8 }, { h: 'Peças ligadas', w: 12, t: 'n' }, { h: 'Custo (R$)', w: 16, t: 'brl' }, { h: 'Início LB', w: 11, t: 'd' }, { h: 'Término LB', w: 11, t: 'd' }, { h: 'Desvio término (d)', w: 15, t: 'n' }],
+      rows: xer.tasks.filter(t => t.start).sort((a, b) => a.start - b.start).map(t => { const b = base?.datas[t.code], bs = b ? fromMin(b[0]) : null, be = b ? fromMin(b[1]) : null;
+        return [t.code, t.name, wbsName(t.wbs), t.start, t.end, dn(t.dur ?? t._dur), dn(t.tf), (t.pctEff || 0) / 100, t.done ? 'concluída' : t.active ? 'em andamento' : 'não iniciada', t.critical ? 'sim' : '', linkCount.get(t)?.length || 0, taskCost.get(t.code) || null, bs, be, be ? Math.round((+t.end - +be) / DAY * 10) / 10 : null]; }) });
+  }
+  if (elements.length) {
+    sheets.push({ name: 'Peças', cols: [{ h: 'Tag', w: 16 }, { h: 'Peça', w: 40 }, { h: 'Disciplina', w: 10 }, { h: 'Tipo', w: 14 }, { h: 'GUID', w: 26 }, { h: 'Arquivo', w: 18 }, { h: 'Atividade', w: 20 }, { h: 'Nome da atividade', w: 40 }, { h: 'Vínculo', w: 10 }, { h: 'Início', w: 11, t: 'd' }, { h: 'Término', w: 11, t: 'd' }, { h: 'Volume (m³)', w: 12, t: 'n' }, { h: 'Área (m²)', w: 12, t: 'n' }],
+      rows: elements.map(e => { const q = elementQty(e, elMpu(e)), t = e.task || e.tasksAll?.[0];
+        return [e.info.tag, e.info.desc || e.info.name, DISC[e.info.disc]?.[0] || e.info.disc || '', e.info.type || '', e.info.guid || '', e.file, t?.code || '', t?.name || '', manual.has(keyOf(e)) ? 'manual' : t ? 'regra' : '', e.start || null, e.end || null, Math.round(q.vol * 1000) / 1000, Math.round(q.area * 100) / 100]; }) });
+  }
+  if (budget?.itens?.length) {
+    sheets.push({ name: 'Orçamento', cols: [{ h: 'Item', w: 10 }, { h: 'Código', w: 14 }, { h: 'Descrição', w: 50 }, { h: 'Un.', w: 6 }, { h: 'Quantidade', w: 12, t: 'n' }, { h: 'Preço unitário', w: 14, t: 'brl' }, { h: 'Total (R$)', w: 16, t: 'brl' }, { h: 'Atividade', w: 20 }, { h: 'Origem da quantidade', w: 18 }],
+      rows: budget.itens.filter(it => !it.grupo).map(it => [it.item || '', it.codigo || '', it.desc || '', it.un || '', itemQtd(it, qtyOfCode), it.pu || null, itemTotal(it, qtyOfCode), it.ativ || '', it.fonte || 'planilha']) });
+  }
+  const bytes = writeXlsx(sheets), d = new Date().toISOString().slice(0, 10);
+  try { const path = await saveBytes(`fv-planner-4d-${d}.xlsx`, bytes, 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()} (${sheets.map(s => `${s.name} ${s.rows.length}`).join(', ')})` : 'Exportação cancelada'); }
+  catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
+}
+if (/[?&]teste\b/.test(location.search)) window.__p4d = { root, objWindow, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; } };
+$('giroObj').addEventListener('change', e => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.giro = +e.target.value || 0; savePlace(g, false); paint(); status(`${g.name}: gira ${g.userData.giro}° durante a atividade`); });
 // ---------- histograma de recursos ----------
 const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
 function setBottom(tab) {
