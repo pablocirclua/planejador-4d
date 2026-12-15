@@ -1,6 +1,6 @@
 {
   "name": "planejador-4d",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "description": "FV Planner 4D: planejamento e simulação 4D de obras (Future Vision Project Control)",
   "scripts": {
     "dev": "vite",
@@ -13,6 +13,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@types/three": "^0.187.0",
     "mediabunny": "^1.66.7",
+    "openskp": "^1.9.0",
     "pdfjs-dist": "^6.5.438",
     "three": "^0.187.0",
     "three-mesh-bvh": "^0.10.1",

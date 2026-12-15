@@ -32,6 +32,8 @@ import { createBatcher } from './batch.js';
 import { createAssistant } from './assist.js';
 import { calcCC, febre, zonaFebre, minPorDia } from './ccpm.js';
 import { checkSequence } from './seq.js';
+import { skpToThree } from './skp.js';
+import { pdfLinhas, lerQualidade } from './sanalyzer.js';
 import { buildKb } from './assistkb.js';
 import { patchXer, encode1252 } from './xerw.js';
 import { parseDxf, dxfPieces, coreExtent, fillGeometry, lineGeometry, polyArea } from './plan2d.js';
@@ -120,6 +122,8 @@ let lev = { on: false, limites: {}, ...jget('p4d-lev-v1', {}) }, levInfo = null;
 let statusDate = jget('p4d-status-v1', '') || ''; // data de status escolhida aqui ('' = a do arquivo)
 let baselines = jget('p4d-bases-v1', []), baseSel = jget('p4d-basesel-v1', '') || ''; // [{id, nome, criada, datas: {código: [início, fim] em minutos}}]
 let simMode = 'atual', cpmStart = 0, cpmItems = null;
+function n1(v) { return v == null ? '—' : (Math.round(v * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1 }); }
+let sAnal = jget('p4d-sa-v1', null), saMap = null; // avaliação de qualidade do Schedule Analyzer (PDF lido)
 let cc = { corte: 50, metodo: '', plano: null, ...jget('p4d-cc-v1', {}) }, ccRes = null; // corrente crítica: parâmetros e plano gravado (pulmões e gráfico de febre) // janela 1: 'atual' | 'base' | 'real' | 'comparar' | 'p50' | 'p80' | 'p90'
 let simMode2 = 'real', split = false, vm = 'atual', probRes = jget('p4d-risk-v1', null), probMap = null; // janela 2, duas janelas, modo que está sendo pintado agora
 const VISTAS = { atual: 'Planejado (cronograma atual)', base: 'Linha de base', real: 'Realizado (avanço até a data de status)', comparar: 'Planejado x linha de base', p50: 'Probabilístico P50', p80: 'Probabilístico P80', p90: 'Probabilístico P90' };
@@ -226,7 +230,9 @@ async function loadMesh(file) {
   status(`Lendo ${file.name}…`); await tick();
   const buf = await file.arrayBuffer();
   let scene;
+  let skpInfo = null;
   if (/\.obj$/i.test(file.name)) scene = new OBJLoader().parse(new TextDecoder().decode(buf));
+  else if (/\.skp$/i.test(file.name)) { await tick(); skpInfo = skpToThree(buf, file.name); scene = skpInfo.scene; }
   else scene = (await new GLTFLoader().parseAsync(buf, '')).scene;
   const group = new THREE.Group(); group.name = file.name; group.add(scene);
   // fica na mesma unidade do primeiro modelo aberto (o FBX do Navisworks é em cm)
@@ -237,7 +243,7 @@ async function loadMesh(file) {
   parts.forEach((part, i) => {
     const meshes = []; part.traverse(o => { if (o.isMesh) meshes.push(o); });
     if (!meshes.length) return;
-    const props = { _name: part.name || (parts.length > 1 ? `${base} ${i + 1}` : base), _generic: true, 'Item - Name': part.name || base, 'Item - Source File': file.name, ...Object.fromEntries(Object.entries(part.userData || {}).filter(([, v]) => typeof v !== 'object')) };
+    const props = { _name: part.name || (parts.length > 1 ? `${base} ${i + 1}` : base), _generic: true, 'Item - Name': part.name || base, 'Item - Source File': file.name, ...(skpInfo ? { _skp: true } : {}), ...Object.fromEntries(Object.entries(part.userData || {}).filter(([, v]) => typeof v !== 'object')) };
     const el = { info: elementInfo(props), meshes, file: file.name, props, path: part.name || String(i) };
     for (const m of meshes) { m.material = shareMat(m.material); m.userData.orig = m.material; m.userData.el = el; }
     elements.push(el);
@@ -255,6 +261,7 @@ async function loadMesh(file) {
   if (!coreBox) fit(); else dirty = true;
   baseOf(group); drawPaths();
   relink();
+  if (skpInfo) farNote = (farNote ? farNote + ' · ' : '') + `${file.name}: ${skpInfo.pecas} peça(s) (grupos/componentes), ${Math.round(skpInfo.triangulos).toLocaleString('pt-BR')} triângulos${skpInfo.ocultas ? `, ${skpInfo.ocultas} entidade(s) não lidas` : ''}`;
 }
 function applyPlace(group, pl) {
   const R = Math.PI / 180, mpu = group.userData.mpu || 1;
@@ -1112,6 +1119,9 @@ const HEAT = {
     val: t => fvCustos?.ativ?.[t.code]?.cpi ?? null },
   spi: { nome: 'SPI (FV Custos)', precisa: () => fvCustos ? '' : 'Importe o resultado do FV Custos (aba Suíte FV)', faixas: [[-Infinity, 0.8, 'abaixo de 0,80', '#7f1d1d'], [0.8, 0.9, '0,80 a 0,90', '#dc2626'], [0.9, 0.95, '0,90 a 0,95', '#f97316'], [0.95, 1, '0,95 a 1,00', '#facc15'], [1, 1.05, '1,00 a 1,05', '#84cc16'], [1.05, Infinity, 'acima de 1,05', '#16a34a']],
     val: t => fvCustos?.ativ?.[t.code]?.spi ?? null },
+  qualidade: { nome: 'Qualidade do cronograma (Schedule Analyzer)', precisa: () => sAnal ? '' : 'Importe a avaliação de qualidade do Schedule Analyzer (aba Suíte FV)',
+    faixas: [[-Infinity, 0.5, 'sem apontamento', '#16a34a'], [0.5, 1.5, '1 regra não atendida', '#facc15'], [1.5, 2.5, '2 regras', '#f97316'], [2.5, Infinity, '3 ou mais regras', '#dc2626']],
+    val: t => saRegras(t.code).length },
   corrente: { nome: 'Corrente crítica e cadeias de alimentação', precisa: () => ccRes ? '' : 'Calcule a corrente crítica (Planejamento › Corrente crítica)',
     faixas: [[1.5, Infinity, 'corrente crítica', '#dc2626'], [0.5, 1.5, 'cadeia de alimentação', '#f97316'], [-Infinity, 0.5, 'demais atividades', '#cbd5e1']],
     val: t => t.done ? null : ccRes ? (ccRes.naCadeia.has(t.id) ? 2 : ccRes.naAlim.has(t.id) ? 1 : 0) : null },
@@ -1206,7 +1216,7 @@ function showInfo() {
     const t = selTask;
     info.append(el('h3', '', 'Atividade'), el('b', 'tt', t.name));
     info.append(dlOf([['Código', t.code], ['Início', fmt(t.start)], ['Término', fmt(t.end)], ['Duração', dias(t.dur) + (durEdits.has(t.code) ? ' (editada; original ' + dias(t.dur0) + ')' : '')],
-      ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)], ['Nivelamento', t._lev ? 'início adiado para caber nos limites de recursos' : ''], ['FV Custos', fvcTxt(t)]]));
+      ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)], ['Nivelamento', t._lev ? 'início adiado para caber nos limites de recursos' : ''], ['FV Custos', fvcTxt(t)], ['Schedule Analyzer', saTxt(t)]]));
     info.append(profSel('Tipo de atividade', [t], profiles.get(t.code) || 'build'));
     logicPanel(t, info, el, btn);
     { // avanço físico
@@ -1371,9 +1381,9 @@ async function handle(list) {
     try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
     updBaseUi();
   }
-  for (const f of arr.filter(f => /\.(fbx|ifc|glb|gltf|obj|dxf|pdf|png|jpe?g)$/i.test(f.name))) {
+  for (const f of arr.filter(f => /\.(fbx|ifc|glb|gltf|obj|skp|dxf|pdf|png|jpe?g)$/i.test(f.name))) {
     if (files.includes(f.name)) { status(`${f.name} já está aberto`); continue; }
-    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj)$/i.test(f.name) ? loadMesh(f) : /\.(dxf|pdf|png|jpe?g)$/i.test(f.name) ? load2d(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
+    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj|skp)$/i.test(f.name) ? loadMesh(f) : /\.(dxf|pdf|png|jpe?g)$/i.test(f.name) ? load2d(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
   }
   buildPrims(); relink();
   status(mppMsg || `${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}` + (farNote ? ' · ' + farNote : '')); farNote = '';
@@ -1381,7 +1391,7 @@ async function handle(list) {
 $('fFbx').onchange = e => handle(e.target.files);
 if (isDesktop) { // no desktop usa a janela nativa, que dá o caminho do arquivo (para reabrir o projeto depois)
   document.body.classList.add('desktop');
-  $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc', 'glb', 'gltf', 'obj', 'dxf', 'pdf', 'png', 'jpg', 'jpeg'], true)); };
+  $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc', 'skp', 'glb', 'gltf', 'obj', 'dxf', 'pdf', 'png', 'jpg', 'jpeg'], true)); };
   $('fXer').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir cronograma', 'Cronograma', ['xer', 'xml'], false)); };
   $('fPrj').onclick = async e => { e.preventDefault(); const [f] = await pickFiles('Abrir projeto', 'Projeto FV Planner 4D', ['p4d', 'json'], false); if (f) openProject(f); };
 }
@@ -1394,7 +1404,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1437,6 +1447,7 @@ async function openProject(file) {
   if (Array.isArray(p.bookHistorico)) { bookHist = p.bookHistorico; jset('p4d-book-v1', bookHist); }
   if (Array.isArray(p.medicaoPecas)) { medicao = new Map(p.medicaoPecas); saveMed(); }
   if (p.fvCustos !== undefined) { fvCustos = p.fvCustos; try { jset('p4d-fvc-v1', fvCustos); } catch {} }
+  if (p.scheduleAnalyzer !== undefined) { sAnal = p.scheduleAnalyzer; saMap = null; try { sAnal ? jset('p4d-sa-v1', sAnal) : localStorage.removeItem('p4d-sa-v1'); } catch { /* */ } }
   if (p.correnteCritica) { cc = { corte: 50, metodo: '', plano: null, ...p.correnteCritica }; saveCc(); ccRes = null; }
   if (Array.isArray(p.sequenciaIgnorar)) { seqIgn = new Set(p.sequenciaIgnorar); jset('p4d-seqign-v1', [...seqIgn]); seqRes = null; }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
@@ -4060,6 +4071,7 @@ function renderSuite() {
   const st = [];
   st.push(`<b>FV Riscos</b> ${probRes ? '✓ resultado importado' + (probRes.projeto ? ' (' + esc(probRes.projeto) + ')' : '') : '— sem resultado'}`);
   st.push(`<b>FV Custos</b> ${fvCustos ? `✓ ${Object.keys(fvCustos.ativ).length} atividades${fvCustos.data ? ' · ' + dd(new Date(fvCustos.data + 'T00:00')) : ''}` : '— sem resultado'}`);
+  st.push(`<b>Schedule Analyzer</b> ${sAnal ? `✓ nota ${n1(sAnal.nota)} (${esc(sAnal.saude || '')}) · ${sAnal.regras.filter(r => /Não atende/.test(r.resultado)).length} regra(s) não atendida(s)` : '— sem avaliação'}`);
   st.push(`<b>FV CAPEX</b> ${budget ? `✓ ${budget.itens.filter(i => !i.grupo).length} itens${taskCost.size ? ' · ' + brlK([...taskCost.values()].reduce((a, v) => a + v, 0)) + ' ligados' : ''}` : '— sem CAPEX'}`);
   $('suiteInfo').innerHTML = st.join('<br>');
 }
@@ -4121,6 +4133,7 @@ async function bookPdf() {
   if (custoReal != null) kp.push(['Custo realizado', brlK(custoReal), `de ${brlK([...taskCost.values()].reduce((a, v) => a + v, 0))} orçados${ant?.custoReal != null ? ' · no mês ' + brlK(custoReal - ant.custoReal) : ''}`]);
   if (fvCustos) { const v = Object.values(fvCustos.ativ), sm = k => v.reduce((a, r) => a + (r[k] || 0), 0), ev = sm('ev'), ac = sm('ac'), pv = sm('pv'); kp.push(['FV Custos', `CPI ${n2(ac ? ev / ac : null)} · SPI ${n2(pv ? ev / pv : null)}`, `EV ${brlK(ev)} · AC ${brlK(ac)}${fvCustos.data ? ' · ' + dd(new Date(fvCustos.data + 'T00:00')) : ''}`]); }
   if (probRes?.prazo) kp.push(['Risco (FV Riscos)', 'P80 ' + fmt(isoDate(probRes.prazo.p80)), `P50 ${fmt(isoDate(probRes.prazo.p50))} · P90 ${fmt(isoDate(probRes.prazo.p90))}`]);
+  if (sAnal) kp.push(['Qualidade (Schedule Analyzer)', `${n1(sAnal.nota)} · ${sAnal.saude || ''}`, `perfil ${sAnal.perfil || '—'} · ${sAnal.regras.filter(g => /Não atende/.test(g.resultado)).length} regra(s) não atendida(s)`]);
   if (ccPlanoValido()) { const r = ccCalcular(); if (r?.febre) { const f = r.febre; kp.push(['Corrente crítica', `pulmão ${Math.round(f.consumo * 100)}% consumido`, `${zonaFebre(f.pctCadeia, f.consumo)} · corrente ${Math.round(f.pctCadeia * 100)}% feita · prometido ${cc.plano.prometido.split('-').reverse().join('/')}`]); } }
   if (seqAb != null) kp.push(['Sequência construtiva', `${seqAb} problema(s)`, 'peças que começam antes do apoio terminar']);
   const kw = (R - M0 - 3 * 12) / 4;
@@ -4178,6 +4191,55 @@ async function bookPdf() {
   await saveOut(`book-de-avanco-${slug(title)}-${atual.data}.pdf`, P.output(), 'PDF', 'pdf', `Book de avanço (${n} páginas; ${bookHist.length} mês(es) no histórico, guardado no projeto .p4d)`);
 }
 CMD.book = bookPdf;
+// ---------- Schedule Analyzer: avaliação de qualidade do cronograma (PDF) ----------
+function saRegras(code) {
+  if (!sAnal) return [];
+  if (!saMap) { saMap = new Map(); for (const r of sAnal.regras) if (/Não atende/.test(r.resultado)) for (const a of r.atividades || []) { let l = saMap.get(a); if (!l) saMap.set(a, l = []); if (!l.includes(r)) l.push(r); } }
+  return saMap.get(code) || [];
+}
+function saTxt(t) { const l = saRegras(t.code); return l.length ? l.map(r => `${r.codigo} ${r.regra}`).join(' · ') : sAnal ? 'nenhuma regra apontou esta atividade' : ''; }
+async function impSA(file) {
+  try {
+    status(`Lendo ${file.name}…`); await tick();
+    const pdfjs = await import('pdfjs-dist');
+    if (!pdfjs.GlobalWorkerOptions.workerPort) { const W = (await import('pdfjs-dist/build/pdf.worker.min.mjs?worker&inline')).default; pdfjs.GlobalWorkerOptions.workerPort = new W(); }
+    const r = lerQualidade(await pdfLinhas(pdfjs, new Uint8Array(await file.arrayBuffer())));
+    for (const g of r.regras) g.atividades = [...new Set(g.atividades)];
+    r.lido = isoD(new Date()); r.arquivoPdf = file.name;
+    const cods = new Set(r.regras.flatMap(g => g.atividades)), achadas = xer ? [...cods].filter(c => taskByCode(c)).length : null;
+    sAnal = r; saMap = null; try { jset('p4d-sa-v1', r); } catch { /* */ }
+    renderSuite(); showInfo(); if (cprof.on && cprof.modo === 'calor') paint();
+    const nao = r.regras.filter(g => /Não atende/.test(g.resultado)).length;
+    status(`Schedule Analyzer: nota ${n1(r.nota)} (${r.saude}), ${nao} de ${r.regras.length} regra(s) não atendida(s), ${cods.size} atividade(s) apontada(s)` + (achadas == null ? '' : achadas === cods.size ? ', todas encontradas no cronograma' : achadas ? `, ${achadas} encontradas no cronograma aberto` : `. Nenhuma existe no cronograma aberto: o relatório é de ${r.projeto || 'outro projeto'}`));
+    saVer();
+  } catch (err) { status('Não foi possível ler a avaliação: ' + err.message); }
+}
+async function openSA() {
+  if (isDesktop) { const [f] = await pickFiles('Importar avaliação do Schedule Analyzer', 'Avaliação de qualidade (PDF)', ['pdf'], false); if (f) impSA(f); }
+  else { const i = document.createElement('input'); i.type = 'file'; i.accept = '.pdf'; i.onchange = () => { const f = i.files[0]; if (f) impSA(f); }; i.click(); }
+}
+function saVer() {
+  const b = $('saBody'), r = sAnal;
+  if (!r) { b.innerHTML = '<p class="vazio">Nenhuma avaliação importada. No Schedule Analyzer, gere o relatório “Avaliação de qualidade” em PDF e importe aqui (Suíte FV › Importar avaliação).</p>'; $('saDlg').showModal(); return; }
+  const cor = /Saud/.test(r.saude) ? '#16a34a' : /Crít/.test(r.saude) ? '#dc2626' : '#d97706';
+  b.innerHTML = `<div style="display:flex;gap:16px;align-items:center;margin-bottom:8px"><div style="font-size:34px;font-weight:700;color:${cor}">${n1(r.nota)}</div><div><b style="color:${cor}">${esc(r.saude || '')}</b><br><small>${esc(r.projeto)}<br>${esc(r.origem)} · perfil ${esc(r.perfil)} · versão ${esc(r.versao)}${r.corte ? ' · corte ' + esc(r.corte) : ''} · ${esc(r.arquivo || '')}</small></div></div>`
+    + (r.categorias.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${r.categorias.map(c => `<span style="border:1px solid var(--linha);border-radius:8px;padding:3px 8px;font-size:12px">${esc(c.nome)} <b>${n1(c.nota)}</b></span>`).join('')}</div>` : '')
+    + '<table class="rs"><thead><tr><th>Regra</th><th>Resultado</th><th>Nota</th><th>Pontos</th><th>Atividades</th></tr></thead><tbody>'
+    + r.regras.map((g, i) => { const nao = /Não atende/.test(g.resultado), ach = g.atividades.filter(c => taskByCode(c)).length;
+      return `<tr${nao ? '' : ' style="color:#9a9aa2"'}><td><b>${esc(g.codigo)}</b> ${esc(g.regra)}${g.severidade ? ` <small>(${esc(g.severidade)})</small>` : ''}${nao && g.recomendacao ? `<br><small>${esc(g.recomendacao)}</small>` : ''}</td><td>${esc(g.resultado)}</td><td>${n1(g.nota)}</td><td>${g.pontos ? n1(g.pontos) : '0'}</td><td>${g.atividades.length ? `<button data-sa="${i}" title="Seleciona essas atividades e as peças delas">${g.atividades.length}${g.parcial ? ` de ${g.ocorrencias}` : ''} · ver</button>${xer && ach < g.atividades.length ? `<br><small>${ach} no cronograma</small>` : ''}` : g.ocorrencias ? String(g.ocorrencias) : '—'}</td></tr>`; }).join('')
+    + '</tbody></table>' + (r.regras.some(g => g.parcial) ? '<p style="font-size:12px;color:var(--suave)">O PDF mostra no máximo 50 atividades por regra; as demais estão no relatório em Excel do Schedule Analyzer.</p>' : '');
+  $('saDlg').showModal();
+}
+$('saBody').addEventListener('click', e => {
+  const bt = e.target.closest('[data-sa]'); if (!bt || !sAnal) return;
+  const g = sAnal.regras[+bt.dataset.sa], ts = g.atividades.map(taskByCode).filter(Boolean);
+  if (!ts.length) { status('Nenhuma dessas atividades existe no cronograma aberto'); return; }
+  const els = new Set(); for (const t of ts) for (const e2 of linkCount.get(t) || []) els.add(e2);
+  pick3d = new Set(); selTask = ts[0]; selWbs = null; selected = els; query = ''; 
+  $('saDlg').close(); if (els.size) fitSel(); renderGantt(); paint(); showInfo();
+  status(`${g.codigo} ${g.regra}: ${ts.length} atividade(s), ${els.size} peça(s) selecionada(s). Para ver no 3D: Filtros › Mapa de calor › Qualidade do cronograma`);
+});
+Object.assign(CMD, { saImp: openSA, saVer, saDel: () => { sAnal = null; saMap = null; localStorage.removeItem('p4d-sa-v1'); renderSuite(); showInfo(); paint(); status('Avaliação do Schedule Analyzer removida'); } });
 // ---------- corrente crítica (CCPM) ----------
 const saveCc = () => { try { jset('p4d-cc-v1', cc); } catch { /* */ } };
 const ccMetodo = () => { const m = cc.metodo || (probRes ? 'riscos' : 'corte'); return m === 'riscos' && !probRes ? 'corte' : m; };
@@ -4426,7 +4488,7 @@ function asGo(aba, cmd) {
 const asCtx = {
   link: asLink, xer: () => xer, els: () => elements, linkCount: () => linkCount, selTask: () => selTask, selected: () => selected,
   cur: () => cur, cpmInfo: () => cpmInfo, base: () => curBase(), fromMin, fmt, brlK, taskCost: () => taskCost, costAt: () => (elements.length || xer) ? costAt() : '',
-  probRes: () => probRes, probMap: () => { if (probRes && !probMap) buildProbMap(); return probMap; }, ctests: () => ctests, levInfo: () => levInfo, ccInfo: () => { if (!ccRes && xer && cpmItems) ccRes = ccCalcular(); if (!ccRes) return null; const P = ccPlanoValido() ? cc.plano : null; return { n: ccRes.cadeia.length, rec: ccRes.tipos.filter(x => x === 'recurso').length, metodo: ccRes.metodo, corte: cc.corte, pbDias: ccDias(ccRes.pb, ccRes.calFim), ccFim: fromMin(ccRes.ccFim), prometido: fromMin(ccRes.fimPrometido), alim: ccRes.alim.length, ruins: ccRes.alim.filter(a => a.fb > 0 && a.folga < a.fb).length, plano: P ? { prometido: P.prometido, pts: P.hist.length } : null, febre: P && ccRes.febre ? { x: ccRes.febre.pctCadeia, y: ccRes.febre.consumo, zona: zonaFebre(ccRes.febre.pctCadeia, ccRes.febre.consumo) } : null }; },
+  probRes: () => probRes, probMap: () => { if (probRes && !probMap) buildProbMap(); return probMap; }, ctests: () => ctests, levInfo: () => levInfo, sAnal: () => sAnal, ccInfo: () => { if (!ccRes && xer && cpmItems) ccRes = ccCalcular(); if (!ccRes) return null; const P = ccPlanoValido() ? cc.plano : null; return { n: ccRes.cadeia.length, rec: ccRes.tipos.filter(x => x === 'recurso').length, metodo: ccRes.metodo, corte: cc.corte, pbDias: ccDias(ccRes.pb, ccRes.calFim), ccFim: fromMin(ccRes.ccFim), prometido: fromMin(ccRes.fimPrometido), alim: ccRes.alim.length, ruins: ccRes.alim.filter(a => a.fb > 0 && a.folga < a.fb).length, plano: P ? { prometido: P.prometido, pts: P.hist.length } : null, febre: P && ccRes.febre ? { x: ccRes.febre.pctCadeia, y: ccRes.febre.consumo, zona: zonaFebre(ccRes.febre.pctCadeia, ccRes.febre.consumo) } : null }; },
   dataStatus, loaded: () => loaded, stAt, seqRes: () => seqRes, seqIgn: () => seqIgn, isManual: e => manual.has(keyOf(e)),
   taskById: () => new Map((xer?.tasks || []).map(t => [t.id, t])),
 };

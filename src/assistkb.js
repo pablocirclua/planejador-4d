@@ -178,6 +178,14 @@ export function buildKb(c) {
         return h;
       },
       s: ['critico', 'riscos_res', 'nivelar'] },
+    { id: 'schedule_analyzer', q: 'Como trazer a avaliação de qualidade do Schedule Analyzer?', p: ['schedule analyzer', 'qualidade do cronograma', 'avaliacao de qualidade', 'nota do cronograma', 'dcma', 'regras de qualidade', 'saude do cronograma'],
+      k: ['analyzer', 'qualidade', 'dcma', 'nota', 'avaliacao'], aba: 'suite', cmd: 'saImp', abaTxt: 'Importar avaliação',
+      r: () => {
+        let h = '<p>No Schedule Analyzer, gere o relatório <b>Avaliação de qualidade</b> em PDF. Aqui, aba <b>Suíte FV › Importar avaliação</b>: o programa lê a nota, as notas por categoria e, de cada regra, as atividades apontadas.</p><p>Depois: <b>Ver nota e regras</b> lista tudo e o botão de cada regra seleciona as atividades e as peças delas; Filtros › Mapa de calor › <b>Qualidade do cronograma</b> pinta o 3D pelo número de regras que cada atividade não atende; as Propriedades da atividade mostram as regras; o book mensal ganha o indicador. Para mandar o cronograma de volta ao Schedule Analyzer, use Exportar XER.</p>';
+        const a = c.sAnal?.(); if (a) h += `<p>Avaliação importada: nota <b>${String(a.nota ?? '—').replace('.', ',')}</b> (${a.saude}), perfil ${a.perfil}, ${a.regras.filter(g => /Não atende/.test(g.resultado)).length} regra(s) não atendida(s).</p>`;
+        return h;
+      },
+      s: ['suite', 'calor', 'exportar_xer'] },
     { id: 'nivel_res', q: 'O que o nivelamento mudou?', p: ['resultado do nivelamento', 'o que o nivelamento fez', 'atividades adiadas pelo nivelamento', 'nivelado'],
       k: ['nivelado'],
       r: precisaCron(() => {
@@ -191,9 +199,9 @@ export function buildKb(c) {
       k: ['comecar', 'tutorial', 'passos'],
       r: () => `<ol><li><b>Abra o cronograma</b> (XER ou XML do P6, XML do MS Project).</li><li><b>Abra os modelos</b> (FBX do Navisworks, IFC, glTF/OBJ, ou desenho 2D DXF/PDF). Também pode arrastar os arquivos para a tela.</li><li>As peças são ligadas às atividades pelas <b>regras de vínculo</b>; ajuste à mão arrastando peças para o Gantt.</li><li>Clique em <b>Reproduzir</b> para ver a obra no tempo.</li><li><b>Salve o projeto</b> (.p4d) para guardar vínculos, vistas e ajustes.</li></ol><p>${L('arquivo', 'openSched', 'Abrir cronograma')} · ${L('arquivo', 'openModels', 'Abrir modelos')}</p>`,
       s: ['abrir_modelo', 'abrir_cron', 'ligar', 'salvar'] },
-    { id: 'abrir_modelo', q: 'Como abrir um modelo 3D?', p: ['abrir modelo', 'importar modelo', 'importar fbx', 'importar ifc', 'abrir fbx', 'carregar modelo', 'navisworks', 'nwd', 'revit', 'formatos aceitos', 'abrir glb', 'abrir obj'],
-      k: ['fbx', 'ifc', 'modelo', 'navisworks', 'nwd', 'revit', 'gltf', 'obj'], aba: 'arquivo', cmd: 'openModels', abaTxt: 'Abrir modelos',
-      r: () => '<p>Arquivo › <b>Abrir modelos</b>, ou arraste os arquivos para a Vista 3D. Formatos: <b>FBX</b> (exporte do Navisworks: Saída › FBX), <b>IFC</b>, glTF/GLB e OBJ (objetos de canteiro). NWD e RVT não são lidos direto: exporte em FBX ou IFC.</p><p>Pode abrir vários modelos de uma vez. Modelos pesados (centenas de MB) levam alguns segundos; a barra de status mostra o progresso.</p>',
+    { id: 'abrir_modelo', q: 'Como abrir um modelo 3D?', p: ['abrir modelo', 'importar modelo', 'importar fbx', 'importar ifc', 'abrir fbx', 'carregar modelo', 'navisworks', 'nwd', 'revit', 'formatos aceitos', 'abrir glb', 'abrir obj', 'abrir skp', 'importar skp', 'sketchup', '3d warehouse'],
+      k: ['fbx', 'ifc', 'modelo', 'navisworks', 'nwd', 'revit', 'gltf', 'obj', 'skp', 'sketchup', 'warehouse'], aba: 'arquivo', cmd: 'openModels', abaTxt: 'Abrir modelos',
+      r: () => '<p>Arquivo › <b>Abrir modelos</b>, ou arraste os arquivos para a Vista 3D. Formatos: <b>FBX</b> (exporte do Navisworks: Saída › FBX), <b>IFC</b>, <b>SketchUp (SKP)</b>, glTF/GLB e OBJ. NWD e RVT não são lidos direto: exporte em FBX ou IFC.</p><p>Pode abrir vários modelos de uma vez. Modelos pesados (centenas de MB) levam alguns segundos; a barra de status mostra o progresso.</p><p><b>SKP</b> (SketchUp 2013 até as versões atuais, inclusive modelos do 3D Warehouse): cada grupo ou componente de primeiro nível vira uma peça, com nome, definição, camada (tag) e atributos; um atributo TAG, DISCIPLINA ou TIPO é usado pelas regras de vínculo. O modelo entra como objeto: aparece ao lado da obra e pode ser movido, girado e escalado em Objetos.</p>',
       s: ['posicao_modelo', 'pesado', 'substituir'] },
     { id: 'abrir_cron', q: 'Como abrir o cronograma?', p: ['abrir cronograma', 'importar xer', 'importar cronograma', 'abrir p6', 'abrir msproject', 'abrir mpp', 'importar xml', 'formatos de cronograma'],
       k: ['xer', 'cronograma', 'mpp', 'p6', 'msproject'], aba: 'arquivo', cmd: 'openSched', abaTxt: 'Abrir cronograma',
@@ -377,7 +385,7 @@ export function buildKb(c) {
       k: ['contato', 'suporte', 'whatsapp', 'licenca', 'comprar'], aba: 'ajuda', cmd: 'about', abaTxt: 'Sobre',
       r: () => '<p>O FV Planner 4D é da <b>Future Vision Project Control</b>, consultoria em project controls que também desenvolve o FV Riscos, FV CAPEX e FV Custos, e oferece treinamentos.</p><p>WhatsApp <a href="https://wa.me/5521988613314" target="_blank" rel="noopener">(21) 98861-3314</a> · <a href="mailto:contatofuturevision@gmail.com">contatofuturevision@gmail.com</a></p>' },
   ];
-  const LISTA = ['status', 'termino', 'critico', 'sequencia', 'calor', 'suite', 'medir_avanco', 'book', 'corrente', 'atrasadas', 'atividade', 'selecao', 'cores', 'custo_res', 'riscos_res', 'comecar', 'ligar', 'regras', 'simular', 'janelas', 'video', 'logica', 'posicao_modelo', 'interferencias', 'relatorio', 'salvar'];
+  const LISTA = ['status', 'termino', 'critico', 'sequencia', 'calor', 'suite', 'medir_avanco', 'book', 'corrente', 'schedule_analyzer', 'atrasadas', 'atividade', 'selecao', 'cores', 'custo_res', 'riscos_res', 'comecar', 'ligar', 'regras', 'simular', 'janelas', 'video', 'logica', 'posicao_modelo', 'interferencias', 'relatorio', 'salvar'];
   base.push({ id: 'q_lista', q: 'Quais perguntas posso fazer?', p: ['quais perguntas posso fazer', 'perguntas frequentes', 'o que posso perguntar', 'lista de perguntas', 'menu', 'opcoes'],
     k: ['perguntas', 'frequentes'], r: () => `<p>As perguntas mais comuns. Clique em uma:</p><div class="asLista">${LISTA.map(id => base.find(e => e.id === id)).map(e => `<button type="button" class="asChip" data-id="${e.id}" data-q="${esc(e.q)}">${esc(e.q)}</button>`).join('')}</div>` });
   return base;

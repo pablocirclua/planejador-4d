@@ -495,7 +495,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.37</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.38</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -783,6 +783,11 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="budgetOpen"><svg viewBox="0 0 24 24"><path d="M4 3h11l5 5v13H4z"/><path d="M15 3v5h5M8 12h8M8 16h8M8 8h4"/></svg>Importar CAPEX</button>
         <button class="rb" data-cmd="capexDes" title="Planilha com o valor de cada item do CAPEX distribuído mês a mês pelas datas da atividade ligada"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><rect x="5" y="12" width="3" height="9"/><rect x="10.5" y="8" width="3" height="13"/><rect x="16" y="14" width="3" height="7"/><path d="M17 3v6M14 6l3 3 3-3"/></svg>Enviar desembolso mensal</button>
       </div><div class="cap">FV CAPEX</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="saImp" title="Lê o PDF “Avaliação de qualidade” gerado pelo Schedule Analyzer: nota, regras e atividades apontadas"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5"/><path d="M9 14l2 2 4-5"/></svg>Importar avaliação</button>
+        <button class="rb" data-cmd="saVer"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Ver nota e regras</button>
+        <button class="rbx" data-cmd="saDel">Remover</button>
+      </div><div class="cap">Schedule Analyzer</div></div>
       <div class="grp"><div class="col" id="suiteInfo" style="max-width:300px;font-size:12px;white-space:normal;color:var(--grafite)"></div><div class="cap">Conexões deste projeto</div></div>
     </div>
     <div class="rb-pane" data-pane="ajuda">
@@ -792,7 +797,7 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">FV Planner 4D</div></div>
     </div>
   </div>
-  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc,.glb,.gltf,.obj,.dxf,.pdf,.png,.jpg,.jpeg" multiple>
+  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc,.skp,.glb,.gltf,.obj,.dxf,.pdf,.png,.jpg,.jpeg" multiple>
   <input id="fXer" class="hide-input" type="file" accept=".xer,.xml,.mpp">
   <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
   <input id="fRepl" class="hide-input" type="file" accept=".fbx,.ifc">
@@ -1100,12 +1105,13 @@ body.dragging .tn{cursor:grabbing}
   <div class="acts"><button id="lookOk" class="pri">Fechar</button><button id="pfApply">Aplicar à seleção do Gantt</button><button id="lookReset">Restaurar os perfis padrão</button></div>
 </dialog>
 <dialog id="medDlg" aria-labelledby="medH" style="max-width:760px"><h3 id="medH">Avanço medido no modelo</h3><p style="color:var(--suave);font-size:12px;margin-top:0">O % de cada atividade é a média do % das suas peças, com peso pelo volume. Peças não medidas contam como 0%.</p><div id="medBody" style="max-height:55vh;overflow:auto"></div><div class="dlgbtns" style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="medAplicar2" class="pri">Aplicar ao cronograma</button><button onclick="this.closest('dialog').close()">Fechar</button></div></dialog>
+<dialog id="saDlg" aria-labelledby="saH" style="max-width:820px"><h3 id="saH">Avaliação de qualidade do cronograma (Schedule Analyzer)</h3><div id="saBody" style="max-height:62vh;overflow:auto"></div><div class="dlgbtns" style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div></dialog>
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
-  <p><b>FV Planner 4D</b> versão 0.13: planejamento e simulação 4D de obras.</p>
-  <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
-  <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), three-mesh-bvh (MIT), web-ifc (MPL-2.0), pdf.js (Apache-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
+  <p><b>FV Planner 4D</b> versão 0.38: planejamento e simulação 4D de obras.</p>
+  <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX, IFC, SketchUp (SKP), glTF e OBJ e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
+  <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), three-mesh-bvh (MIT), web-ifc (MPL-2.0), pdf.js (Apache-2.0), Mediabunny (MPL-2.0), OpenSKP (MIT), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>
 </dialog>
 <script type="module" src="/src/main.js"></script>
