@@ -482,7 +482,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.33</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.34</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -496,6 +496,7 @@ body.dragging .tn{cursor:grabbing}
     <button role="tab" data-tab="custos" aria-selected="false">Custos 5D</button>
     <button role="tab" data-tab="sim" aria-selected="false">Simulação</button>
     <button role="tab" data-tab="exibir" aria-selected="false">Exibir</button>
+    <button role="tab" data-tab="suite" aria-selected="false">Suíte FV</button>
     <button role="tab" data-tab="ajuda" aria-selected="false">Ajuda</button>
     <button id="rbPin" class="rb-pin" type="button" title="Recolher a faixa de comandos (Ctrl+F1)"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg><span>Recolher</span></button>
   </div>
@@ -741,6 +742,24 @@ body.dragging .tn{cursor:grabbing}
       <div class="grp"><div class="col">
         <label><input id="onlyModel" type="checkbox"> Só atividades com peças</label>
       </div><div class="cap">Filtro</div></div>
+    </div>
+    <div class="rb-pane" data-pane="suite">
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="riskOpen"><svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>Importar resultado</button>
+        <button class="rb" data-cmd="riskShow"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M5 17c3-1 4-10 7-10s4 9 7 10"/></svg>Ver P50/P80/P90</button>
+        <button class="rb" data-cmd="expXer" title="Cronograma com as mudanças feitas aqui, para o FV Riscos ou o Schedule Analyzer"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M7 13h4M7 17h7"/><path d="M14 12l3 3 3-3M17 15V9"/></svg>Enviar cronograma (XER)</button>
+      </div><div class="cap">FV Riscos</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="fvcBase" title="Planilha id, grupo, nome, orçamento, início, término para o FV Custos (Linha de base › Importar linha de base)"><svg viewBox="0 0 24 24"><path d="M3 8h12M3 16h9"/><path d="M3 12h18" stroke-dasharray="2 2"/><path d="M17 3v6M14 6l3 3 3-3"/></svg>Enviar linha de base</button>
+        <button class="rb" data-cmd="fvcAvanco" title="CSV id;% com o avanço na data de status, para o FV Custos (Importar e lançar status › 1 · Importar avanço)"><svg viewBox="0 0 24 24"><rect x="3" y="10" width="18" height="5" rx="1"/><path d="M3 12.5h11" stroke-width="3"/><path d="M17 3v5M14 5l3 3 3-3"/></svg>Enviar avanço</button>
+        <button class="rb" data-cmd="fvcImp" title="Resultado por atividade (CPI, SPI, EV, AC) exportado pelo FV Custos (Dados e importação › Exportar resultado por atividade)"><svg viewBox="0 0 24 24"><path d="M3 20h18M3 20V4"/><path d="M5 16l4-5 4 3 6-8"/><path d="M17 21v-6M14 18l3-3 3 3"/></svg>Importar CPI/SPI</button>
+        <button class="rbx" data-cmd="fvcDel">Remover</button>
+      </div><div class="cap">FV Custos</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="budgetOpen"><svg viewBox="0 0 24 24"><path d="M4 3h11l5 5v13H4z"/><path d="M15 3v5h5M8 12h8M8 16h8M8 8h4"/></svg>Importar CAPEX</button>
+        <button class="rb" data-cmd="capexDes" title="Planilha com o valor de cada item do CAPEX distribuído mês a mês pelas datas da atividade ligada"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><rect x="5" y="12" width="3" height="9"/><rect x="10.5" y="8" width="3" height="13"/><rect x="16" y="14" width="3" height="7"/><path d="M17 3v6M14 6l3 3 3-3"/></svg>Enviar desembolso mensal</button>
+      </div><div class="cap">FV CAPEX</div></div>
+      <div class="grp"><div class="col" id="suiteInfo" style="max-width:300px;font-size:12px;white-space:normal;color:var(--grafite)"></div><div class="cap">Conexões deste projeto</div></div>
     </div>
     <div class="rb-pane" data-pane="ajuda">
       <div class="grp"><div class="its">

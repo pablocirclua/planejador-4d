@@ -22,7 +22,7 @@ import { elementQty, sumQty, QTY } from './qto.js';
 import { writeXlsx } from './xlsxw.js';
 import { TRANSICOES, animAt, animDur, sortKeys } from './anim.js';
 import { Pdf, textWidth } from './pdfw.js';
-import { readCsv, readXlsx } from './sheet.js';
+import { readCsv, readXlsx, toNum } from './sheet.js';
 import { parseBudget, itemQtd, itemTotal, brl } from './budget.js';
 import { normalizeProfiles, defaultProfiles, TIPOS, MODOS_FORA, MODOS_DURANTE, CRESC, legendColor, mix } from './profiles.js';
 import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv } from './histo.js';
@@ -1104,6 +1104,10 @@ const HEAT = {
     val: t => taskCost.get(t.code) ?? null },
   avanco: { nome: '% concluído', faixas: [[-Infinity, 0.5, 'não iniciada', '#94a3b8'], [0.5, 25, '1 a 25%', '#fde68a'], [25, 50, '25 a 50%', '#facc15'], [50, 75, '50 a 75%', '#84cc16'], [75, 99.5, '75 a 99%', '#22c55e'], [99.5, Infinity, 'concluída', '#15803d']],
     val: t => t.pctEff ?? t.pct ?? 0 },
+  cpi: { nome: 'CPI (FV Custos)', precisa: () => fvCustos ? '' : 'Importe o resultado do FV Custos (aba Suíte FV)', faixas: [[-Infinity, 0.8, 'abaixo de 0,80', '#7f1d1d'], [0.8, 0.9, '0,80 a 0,90', '#dc2626'], [0.9, 0.95, '0,90 a 0,95', '#f97316'], [0.95, 1, '0,95 a 1,00', '#facc15'], [1, 1.05, '1,00 a 1,05', '#84cc16'], [1.05, Infinity, 'acima de 1,05', '#16a34a']],
+    val: t => fvCustos?.ativ?.[t.code]?.cpi ?? null },
+  spi: { nome: 'SPI (FV Custos)', precisa: () => fvCustos ? '' : 'Importe o resultado do FV Custos (aba Suíte FV)', faixas: [[-Infinity, 0.8, 'abaixo de 0,80', '#7f1d1d'], [0.8, 0.9, '0,80 a 0,90', '#dc2626'], [0.9, 0.95, '0,90 a 0,95', '#f97316'], [0.95, 1, '0,95 a 1,00', '#facc15'], [1, 1.05, '1,00 a 1,05', '#84cc16'], [1.05, Infinity, 'acima de 1,05', '#16a34a']],
+    val: t => fvCustos?.ativ?.[t.code]?.spi ?? null },
   inicio: { nome: 'Dias até começar (a partir da data da simulação)', faixas: [[-Infinity, 0.5, 'já começou', '#94a3b8'], [0.5, 30, 'próximos 30 dias', '#dc2626'], [30, 90, '30 a 90 dias', '#f97316'], [90, 180, '90 a 180 dias', '#facc15'], [180, 365, '6 a 12 meses', '#84cc16'], [365, Infinity, 'mais de 1 ano', '#16a34a']],
     val: t => t.start ? (+t.start - cur) / DAY : null },
 };
@@ -1194,7 +1198,7 @@ function showInfo() {
     const t = selTask;
     info.append(el('h3', '', 'Atividade'), el('b', 'tt', t.name));
     info.append(dlOf([['Código', t.code], ['Início', fmt(t.start)], ['Término', fmt(t.end)], ['Duração', dias(t.dur) + (durEdits.has(t.code) ? ' (editada; original ' + dias(t.dur0) + ')' : '')],
-      ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)], ['Nivelamento', t._lev ? 'início adiado para caber nos limites de recursos' : '']]));
+      ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)], ['Nivelamento', t._lev ? 'início adiado para caber nos limites de recursos' : ''], ['FV Custos', fvcTxt(t)]]));
     info.append(profSel('Tipo de atividade', [t], profiles.get(t.code) || 'build'));
     logicPanel(t, info, el, btn);
     { // avanço físico
@@ -1382,7 +1386,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], fvCustos, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1422,6 +1426,7 @@ async function openProject(file) {
   if (p.cenarios?.lista) { scen = p.cenarios; saveScen(); fillScen(); }
   if (p.nivelamento) { lev = { on: false, limites: {}, ...p.nivelamento }; jset('p4d-lev-v1', lev); }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
+  if (p.fvCustos !== undefined) { fvCustos = p.fvCustos; try { jset('p4d-fvc-v1', fvCustos); } catch {} }
   if (Array.isArray(p.sequenciaIgnorar)) { seqIgn = new Set(p.sequenciaIgnorar); jset('p4d-seqign-v1', [...seqIgn]); seqRes = null; }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
@@ -3918,6 +3923,86 @@ $('heatSel').onchange = e => {
   cpApply(); heatUi();
 };
 heatUi();
+
+// ---------- Suíte FV: troca de dados com FV Riscos, FV Custos, FV CAPEX e Schedule Analyzer ----------
+let fvCustos = jget('p4d-fvc-v1', null); // { arquivo, data, ativ: { código: { bac, pv, ev, ac, pct, cv, sv, cpi, spi } } }
+const n2 = v => v == null || !isFinite(v) ? '—' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function fvcTxt(t) { const r = fvCustos?.ativ?.[t.code]; if (!r) return ''; return `CPI ${n2(r.cpi)} · SPI ${n2(r.spi)} · ${Math.round(r.pct || 0)}% · AC ${brlK(r.ac || 0)} de BAC ${brlK(r.bac || 0)}`; }
+const isoD = d => d ? `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` : '';
+const slug = s => String(s || 'projeto').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+async function saveOut(nome, bytes, tipo, ext, msg) {
+  try { const path = await saveBytes(nome, bytes, tipo, [ext]); status(path ? `${msg}: ${path.split(/[\\/]/).pop()}` : 'Exportação cancelada'); return !!path; }
+  catch (err) { status('Erro ao exportar: ' + err.message); return false; }
+}
+const tasksReais = () => (xer?.tasks || []).filter(t => !/Mile/i.test(t.type || '') && t.start && t.end);
+async function expCustosBase() {
+  if (!xer) { status('Abra o cronograma antes'); return; }
+  const b = curBase(), comCusto = taskCost.size > 0;
+  const ts = tasksReais().filter(t => !comCusto || taskCost.get(t.code));
+  const dt = t => { const d = b?.datas?.[t.code]; return d ? [fromMin(d[0]), fromMin(d[1])] : [t.start, t.end]; };
+  const sheet = { name: 'Linha de base', cols: [{ h: 'id', w: 20 }, { h: 'grupo', w: 34 }, { h: 'nome', w: 50 }, { h: 'orcamento', w: 16 }, { h: 'inicio', w: 12 }, { h: 'termino', w: 12 }],
+    rows: ts.map(t => { const [a, z] = dt(t); return [t.code, xer.wbs.get(t.wbs)?.name || '', t.name || '', Math.round((taskCost.get(t.code) || 0) * 100) / 100, isoD(a), isoD(z)]; }) };
+  await saveOut(`fv-custos-linha-de-base-${slug(xer.project)}.xlsx`, writeXlsx([sheet]), 'Planilha Excel', 'xlsx', `Linha de base para o FV Custos (${ts.length} atividades${b ? ', datas da linha de base ' + b.nome : ''}${comCusto ? '' : ', sem orçamento: importe o CAPEX para levar o custo'}) salva`);
+}
+async function expCustosAvanco() {
+  if (!xer) { status('Abra o cronograma antes'); return; }
+  const ds = dataStatus(), ts = tasksReais();
+  const csv = '﻿id;%\r\n' + ts.map(t => `${t.code};${String(Math.round((t.pctEff || 0) * 100) / 100).replace('.', ',')}`).join('\r\n');
+  await saveOut(`avanco-${slug(xer.project)}-${isoD(ds)}.csv`, new TextEncoder().encode(csv), 'Planilha CSV', 'csv', `Avanço de ${ts.length} atividades na data ${dd(ds)} para o FV Custos (Importar e lançar status › 1 · Importar avanço) salvo`);
+}
+async function impCustos(file) {
+  try {
+    const rows = readCsv(await file.text()).filter(r => r.some(c => String(c).trim()));
+    const h = (rows.shift() || []).map(c => semAc(c).trim());
+    const ci = k => h.indexOf(k);
+    if (ci('id') < 0 || (ci('cpi') < 0 && ci('ev') < 0)) throw new Error('não é o “resultado por atividade” do FV Custos (Dados e importação › Exportar resultado por atividade)');
+    const ativ = {}; let n = 0, achou = 0;
+    for (const r of rows) {
+      const g = k => { const i = ci(k); if (i < 0) return null; const v = toNum(r[i]); return isFinite(v) ? v : null; };
+      const code = String(r[ci('id')] || '').trim(); if (!code) continue;
+      ativ[code] = { bac: g('bac'), pv: g('pv'), ev: g('ev'), ac: g('ac'), pct: g('pct'), cv: g('cv'), sv: g('sv'), cpi: g('cpi'), spi: g('spi') }; n++;
+      if (taskByCode(code)) achou++;
+    }
+    const m = file.name.match(/(\d{4}-\d{2}-\d{2})/);
+    fvCustos = { arquivo: file.name, data: m ? m[1] : '', importado: new Date().toISOString(), ativ };
+    try { jset('p4d-fvc-v1', fvCustos); } catch { /* grande */ }
+    showInfo(); paint(); renderSuite();
+    status(`FV Custos: ${n} atividades importadas${xer ? `, ${achou} encontradas no cronograma` : ''}${fvCustos.data ? ' · data ' + dd(new Date(fvCustos.data + 'T00:00')) : ''}. Veja CPI/SPI nas Propriedades e em Filtros › Mapa de calor`);
+  } catch (err) { status('Não foi possível importar: ' + err.message); }
+}
+const semAc = v => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+async function openCustos() {
+  if (isDesktop) { const [f] = await pickFiles('Importar resultado do FV Custos', 'Resultado do FV Custos', ['csv'], false); if (f) impCustos(f); }
+  else { const i = document.createElement('input'); i.type = 'file'; i.accept = '.csv'; i.onchange = () => { const f = i.files[0]; if (f) impCustos(f); }; i.click(); }
+}
+async function expCapexDesembolso() {
+  if (!budget || !xer) { status('Importe o CAPEX (Custos 5D › Importar orçamento) e o cronograma antes'); return; }
+  const itens = budget.itens.filter(it => !it.grupo && it.ativ && taskByCode(it.ativ)?.start);
+  if (!itens.length) { status('Nenhum item do CAPEX está ligado a atividades com datas'); return; }
+  const ts = itens.map(it => taskByCode(it.ativ));
+  const ini = new Date(Math.min(...ts.map(t => +t.start))), fim = new Date(Math.max(...ts.map(t => +t.end)));
+  const meses = []; for (let d = new Date(ini.getFullYear(), ini.getMonth(), 1); d <= fim; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) meses.push(d);
+  const fimMes = d => minOfMs(+new Date(d.getFullYear(), d.getMonth() + 1, 1));
+  const rows = itens.map((it, i) => {
+    const t = ts[i], tot = itemTotal(it, qtyOfCode); let ant = 0;
+    const porMes = meses.map(d => { const f = fracAt(t, fimMes(d)), v = tot * (f - ant); ant = f; return Math.round(v * 100) / 100; });
+    return [it.item || '', it.codigo || '', it.desc || '', it.ativ, isoD(t.start), isoD(t.end), Math.round(tot * 100) / 100, ...porMes];
+  });
+  const tot = meses.map((_, j) => rows.reduce((a, r) => a + r[7 + j], 0));
+  const sheet = { name: 'Desembolso por item', cols: [{ h: 'Item', w: 10 }, { h: 'Código', w: 12 }, { h: 'Descrição', w: 44 }, { h: 'Atividade', w: 18 }, { h: 'Início', w: 11 }, { h: 'Término', w: 11 }, { h: 'Total (R$)', w: 15 }, ...meses.map(d => ({ h: `${pad2(d.getMonth() + 1)}/${d.getFullYear()}`, w: 13 }))],
+    rows: [...rows, ['TOTAL', '', '', '', '', '', Math.round(rows.reduce((a, r) => a + r[6], 0) * 100) / 100, ...tot.map(v => Math.round(v * 100) / 100)]] };
+  await saveOut(`fv-capex-desembolso-${slug(xer.project)}.xlsx`, writeXlsx([sheet]), 'Planilha Excel', 'xlsx', `Desembolso mensal de ${rows.length} itens do CAPEX pelo cronograma (para alinhar as datas dos pacotes no FV CAPEX) salvo`);
+}
+function renderSuite() {
+  const st = [];
+  st.push(`<b>FV Riscos</b> ${probRes ? '✓ resultado importado' + (probRes.projeto ? ' (' + esc(probRes.projeto) + ')' : '') : '— sem resultado'}`);
+  st.push(`<b>FV Custos</b> ${fvCustos ? `✓ ${Object.keys(fvCustos.ativ).length} atividades${fvCustos.data ? ' · ' + dd(new Date(fvCustos.data + 'T00:00')) : ''}` : '— sem resultado'}`);
+  st.push(`<b>FV CAPEX</b> ${budget ? `✓ ${budget.itens.filter(i => !i.grupo).length} itens${taskCost.size ? ' · ' + brlK([...taskCost.values()].reduce((a, v) => a + v, 0)) + ' ligados' : ''}` : '— sem CAPEX'}`);
+  $('suiteInfo').innerHTML = st.join('<br>');
+}
+Object.assign(CMD, { fvcBase: expCustosBase, fvcAvanco: expCustosAvanco, fvcImp: openCustos, fvcDel: () => { fvCustos = null; localStorage.removeItem('p4d-fvc-v1'); showInfo(); paint(); renderSuite(); status('Resultado do FV Custos removido'); }, capexDes: expCapexDesembolso });
+document.querySelector('.rb-tabs button[data-tab="suite"]')?.addEventListener('click', renderSuite);
+renderSuite();
 // ---------- verificação de construtibilidade (sequência física x cronograma) ----------
 const DISC_ORD = { C: 0, S: 1, E: 1, M: 2 }; // C civil, S/E estrutura, M mecânica
 let seqRes = null, seqRow = -1, seqIgn = new Set(jget('p4d-seqign-v1', []));
