@@ -5,7 +5,7 @@ const COLS = [
   ['Código', 150, 'code'], ['Nome', 290, 'name'], ['Início', 84, 'ini', 1], ['Término', 84, 'fim', 1],
   ['Dur. (d)', 58, 'dur', 1], ['Folga (d)', 64, 'tf', 1], ['Peças', 54, 'n', 1]
 ];
-const C = { bar: '#4f6bed', barDim: '#b9c2e6', crit: '#c81e1e', critDim: '#e7a3a3', wbs: '#4D4D4F', mile: '#26262a', now: '#EC008B', grid: '#eeeef1', gridMaj: '#dcdce2', sel: '#fde3f1', txt: '#6D6E71', wbsBg: '#f7f7f9', pc: '#EC008B', base: '#a9adb8', done: '#1f3aa8', doneCrit: '#8a0f0f', data: '#26262a' };
+const C = { bar: '#4f6bed', barDim: '#b9c2e6', crit: '#c81e1e', critDim: '#e7a3a3', wbs: '#4D4D4F', mile: '#26262a', now: '#EC008B', grid: '#eeeef1', gridMaj: '#dcdce2', sel: '#fde3f1', txt: '#6D6E71', wbsBg: '#f7f7f9', pc: '#EC008B', base: '#a9adb8', done: '#1f3aa8', doneCrit: '#8a0f0f', data: '#26262a', prob: '#e07b00' };
 const fmtD = d => d ? d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '';
 const num = (v, k = 1) => v === undefined || v === null || !isFinite(v) ? '' : (Math.round(v * k) / k + 0).toLocaleString('pt-BR');
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -23,6 +23,7 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate
     for (const r of rows) {
       if (r.start && r.end) { a = Math.min(a, +r.start); b = Math.max(b, +r.end); }
       if (r.bs && r.be) { a = Math.min(a, +r.bs); b = Math.max(b, +r.be); }
+      if (r.pe) b = Math.max(b, +r.pe);
     }
     if (!isFinite(a)) { a = Date.now(); b = a + 30 * DAY; }
     const pad = Math.max((b - a) * 0.03, 7 * DAY);
@@ -121,6 +122,11 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate
         g.fillRect(a, top, bw, bh);
         if (r.pct > 0) { g.fillStyle = r.crit ? C.doneCrit : C.done; g.fillRect(a, top + bh / 2 - 2, bw * Math.min(100, r.pct) / 100, 4); } // parte feita
         if (r.n) { g.fillStyle = C.pc; g.fillRect(a, top + bh - 2, bw, 2); }
+      }
+      if (r.ps && r.pe) { // faixa probabilística do término (P50 a P90, FV Riscos)
+        const pa = xOf(+r.ps), pb = xOf(+r.pe), my = y + 12;
+        g.fillStyle = C.prob; g.fillRect(Math.min(b, pa), my - 1, Math.max(1, pb - Math.min(b, pa)), 2);
+        g.fillRect(pa - 1, my - 4, 2, 8); g.fillRect(pb - 1, my - 4, 2, 8);
       }
     }
     const dd = getDataDate();

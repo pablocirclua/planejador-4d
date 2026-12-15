@@ -77,7 +77,11 @@ body.nogantt #paneGantt,body.nogantt #ws>.split.h{display:none}
 #hud{position:absolute;left:12px;top:12px;background:rgba(255,255,255,.92);border:1px solid var(--linha);border-left:4px solid var(--magenta);border-radius:6px;padding:6px 12px;pointer-events:none}
 #hud b{display:block;font-size:20px;color:var(--grafite);font-weight:600}
 #hud span{font-size:12px;color:var(--suave)}
-#hud[hidden],#legend[hidden]{display:none}
+#hud2{position:absolute;left:calc(50% + 12px);top:12px;background:rgba(255,255,255,.92);border:1px solid var(--linha);border-left:4px solid #4D4D4F;border-radius:6px;padding:6px 12px;pointer-events:none}
+#hud2 b{display:block;font-size:20px;color:var(--grafite);font-weight:600}#hud2 span{font-size:12px;color:var(--suave)}
+#hud i,#hud2 i{display:block;font-style:normal;font-size:11px;font-weight:700;color:var(--magenta);text-transform:uppercase;letter-spacing:.03em}#hud i:empty{display:none}#hud2 i{color:#4D4D4F}
+#vdiv{display:none;position:absolute;top:0;bottom:0;left:50%;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px #d6d8de;pointer-events:none}#view.split #vdiv{display:block}
+#hud[hidden],#hud2[hidden],#legend[hidden]{display:none}
 #legend{position:absolute;left:12px;bottom:10px;display:flex;flex-wrap:wrap;gap:4px 12px;background:rgba(255,255,255,.92);border:1px solid var(--linha);border-radius:6px;padding:5px 10px;font-size:12px}
 #legend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 
@@ -290,7 +294,8 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
 .ctab td{border-bottom:1px solid #f0f0f2;padding:3px 6px;vertical-align:top}
 .cwrap{max-height:300px;overflow:auto;border:1px solid var(--linha);border-radius:6px}
 .csum{background:#fbf3f8;border-left:4px solid var(--magenta);border-radius:4px;padding:7px 9px;color:var(--grafite);margin:6px 0}
-#concDlg,#replDlg{max-width:min(760px,96vw);width:760px}
+#concDlg,#replDlg,#riskDlg{max-width:min(760px,96vw);width:760px}
+#riskBody .kp{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:4px 0 12px}#riskBody .kp div{border:1px solid var(--linha);border-radius:8px;padding:6px 10px}#riskBody .kp b{display:block;font-size:15px;color:var(--grafite)}#riskBody .kp span{font-size:11px;color:var(--suave);text-transform:uppercase}#riskBody table{border-collapse:collapse;width:100%;font-size:12px}#riskBody th,#riskBody td{padding:4px 6px;border-bottom:1px solid var(--linha);text-align:left}#riskBody td.n,#riskBody th.n{text-align:right;white-space:nowrap}#riskBody .tw{max-height:300px;overflow:auto}
 .tbar label{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--grafite);white-space:nowrap}
 #dropHint{position:fixed;pointer-events:none;border:2px solid var(--magenta);background:#ec008b1a;border-radius:3px;display:none;z-index:5}
 body.dragging .tn{cursor:grabbing}
@@ -308,7 +313,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.13</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.14</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -396,9 +401,14 @@ body.dragging .tn{cursor:grabbing}
         <label><button class="rbx" data-cmd="applyStatus">Recalcular</button><button class="rbx" data-cmd="resetStatus">Usar a do arquivo</button></label>
       </div><div class="cap">Avanço</div></div>
       <div class="grp"><div class="col">
-        <label>Simular <select id="simMode" aria-label="O que simular"><option value="atual">cronograma atual</option><option value="base">linha de base</option><option value="comparar">atual comparado à linha de base</option></select></label>
-        <span style="font-size:11.5px;color:var(--suave);max-width:230px;white-space:normal">Comparando: azul-claro = adiantado, vermelho = atrasado, na data da simulação.</span>
-      </div><div class="cap">Planejado x real no 4D</div></div>
+        <label>Janela 1 <select id="simMode" aria-label="O que a janela 1 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real">realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option></select></label>
+        <label><input type="checkbox" id="splitOn"> Janela 2 <select id="simMode2" aria-label="O que a janela 2 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real" selected>realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option></select></label>
+        <span style="font-size:11.5px;color:var(--suave);max-width:260px;white-space:normal">Duas janelas lado a lado, com a mesma câmera e a mesma data. Planejado x linha de base: azul-claro = adiantado, vermelho = atrasado.</span>
+      </div><div class="cap">Vistas 4D</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="riskOpen"><svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>Importar do FV Riscos</button>
+        <button class="rb" data-cmd="riskShow"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M5 17c3-1 4-10 7-10s4 9 7 10"/><path d="M12 7v13M16 12v8" stroke-dasharray="2 2"/></svg>Resultado</button>
+      </div><div class="col" style="max-width:210px;color:var(--suave);font-size:12px;white-space:normal">Datas P50/P80/P90 de cada atividade e CAPEX com contingência, exportados pelo FV Riscos (Relatório › Exportar para o FV Planner 4D).</div><div class="cap">Cronograma probabilístico</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="histo"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><rect x="5" y="12" width="3" height="9"/><rect x="10.5" y="7" width="3" height="14"/><rect x="16" y="10" width="3" height="11"/><path d="M4 18C9 17 13 9 20 4" stroke-dasharray="2 2"/></svg>Histograma</button>
         <button class="rb" data-cmd="histoCsv"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5M9 13h8M9 17h8M12 10v10"/></svg>Exportar CSV</button>
@@ -499,6 +509,7 @@ body.dragging .tn{cursor:grabbing}
   <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
   <input id="fRepl" class="hide-input" type="file" accept=".fbx,.ifc">
   <input id="fBudget" class="hide-input" type="file" accept=".xlsx,.csv,.txt">
+  <input id="fRisk" class="hide-input" type="file" accept=".json">
 </header>
 
 <main id="ws">
@@ -506,7 +517,9 @@ body.dragging .tn{cursor:grabbing}
     <div class="ph">Vista 3D<span class="sp"></span><button data-cmd="fit" title="Enquadrar o modelo">Enquadrar</button></div>
     <div id="view">
       <div id="drop"><img id="dropLogo" alt=""><b>Arraste aqui os modelos e o cronograma</b><span>Modelos em FBX ou IFC. Cronograma em XER ou XML do Primavera P6, ou XML do MS Project.<br>Tudo é lido no seu computador; nada é enviado para a internet.</span></div>
-      <div id="hud" hidden><b id="hudDate">—</b><span id="hudPc"></span></div>
+      <div id="hud" hidden><i id="hudMode"></i><b id="hudDate">—</b><span id="hudPc"></span></div>
+      <div id="hud2" hidden><i id="hud2Mode"></i><b id="hud2Date">—</b><span id="hud2Pc"></span></div>
+      <div id="vdiv"></div>
       <div id="legend" hidden></div>
       <div id="marks"></div>
       <div id="clipPanel" hidden><b>Caixa de corte</b>
@@ -596,6 +609,11 @@ body.dragging .tn{cursor:grabbing}
   <label>Modelo que vai ser substituído <select id="replModel"></select></label>
   <p id="replMsg" role="status" style="color:var(--suave)"></p>
   <div class="acts"><button id="replPick" class="pri">Escolher a revisão…</button><button id="replClose">Fechar</button></div>
+</dialog>
+<dialog id="riskDlg" aria-labelledby="riskH">
+  <h2 id="riskH">Resultado do FV Riscos</h2>
+  <div id="riskBody"></div>
+  <div class="acts"><button id="riskDel">Remover o resultado</button><button id="riskClose" class="pri">Fechar</button></div>
 </dialog>
 <dialog id="concDlg" aria-labelledby="concH">
   <h2 id="concH">Conciliação de vínculos</h2>

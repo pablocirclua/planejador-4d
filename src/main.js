@@ -98,7 +98,9 @@ let durEdits = durStore.get(), cpmInfo = null;
 let progEdits = new Map(jget('p4d-prog-v1', [])); // código -> { pct, as: 'AAAA-MM-DD', ae }
 let statusDate = jget('p4d-status-v1', '') || ''; // data de status escolhida aqui ('' = a do arquivo)
 let baselines = jget('p4d-bases-v1', []), baseSel = jget('p4d-basesel-v1', '') || ''; // [{id, nome, criada, datas: {código: [início, fim] em minutos}}]
-let simMode = 'atual', cpmStart = 0; // 'atual' | 'base' | 'comparar'
+let simMode = 'atual', cpmStart = 0; // janela 1: 'atual' | 'base' | 'real' | 'comparar' | 'p50' | 'p80' | 'p90'
+let simMode2 = 'real', split = false, vm = 'atual', probRes = jget('p4d-risk-v1', null), probMap = null; // janela 2, duas janelas, modo que está sendo pintado agora
+const VISTAS = { atual: 'Planejado (cronograma atual)', base: 'Linha de base', real: 'Realizado (avanço até a data de status)', comparar: 'Planejado x linha de base', p50: 'Probabilístico P50', p80: 'Probabilístico P80', p90: 'Probabilístico P90' };
 const saveProg = () => { jset('p4d-prog-v1', [...progEdits]); jset('p4d-status-v1', statusDate); jset('p4d-bases-v1', baselines); jset('p4d-basesel-v1', baseSel); };
 const curBase = () => baselines.find(b => b.id === baseSel) || null;
 
@@ -447,10 +449,11 @@ function relink() {
   for (const el of linked) for (const t of el.tasksAll) { const r = tm.get(t) || { t, els: [] }; r.els.push(el); tm.set(t, r); }
   tasksLinked = [...tm.values()].sort((a, b) => a.t.start - b.t.start);
   linkCount = new Map(tasksLinked.map(r => [r.t, r.els]));
-  computeAgg(); computeBaseEls(); applyBudget();
+  computeAgg(); computeBaseEls(); computeProbEls(); applyBudget();
   if (linked.length) {
     t0 = Math.min(...linked.map(e => +e.start)); t1 = Math.max(...linked.map(e => +e.end));
     for (const e of linked) if (e.bStart) { t0 = Math.min(t0, +e.bStart); t1 = Math.max(t1, +e.bEnd); }
+    for (const e of linked) if (e.prob?.p90) { t0 = Math.min(t0, +e.prob.p50[0]); t1 = Math.max(t1, +e.prob.p90[1]); }
     cur = cur > 0 ? Math.min(Math.max(cur, t0), t1) : t0; $('slider').disabled = $('play').disabled = false; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
   }
   $('kEl').textContent = `${linked.length} de ${elements.length}`;
@@ -475,7 +478,7 @@ function legendItems() {
 }
 function updLegend() {
   $('legend').innerHTML = legendItems().map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('') +
-    (simMode === 'comparar' ? '<span><i style="background:#06b6d4"></i>Adiantado em relação à linha de base</span><span><i style="background:#dc2626"></i>Atrasado</span>' : '') +
+    (simMode === 'comparar' || (split && simMode2 === 'comparar') ? '<span><i style="background:#06b6d4"></i>Adiantado em relação à linha de base</span><span><i style="background:#dc2626"></i>Atrasado</span>' : '') +
     '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>';
 }
 // materiais dos perfis: um por cor e transparência (arredondada), e cópias com plano de corte para o crescimento
@@ -510,25 +513,56 @@ function lookAt(el, m, p, st) {
   const fora = s => s.modo === 'oculto' ? [orig, false] : s.modo === 'fantasma' ? [M.ghost, ghost] : s.modo === 'cor' ? [matOf(s.cor, 1 - (s.transp || 0) / 100), true] : [origOp(orig, 1 - (s.transp || 0) / 100), true];
   if (st === 'before') return fora(p.antes);
   if (st === 'done') return fora(p.depois);
-  const d = p.durante, s0 = simMode === 'base' && el.bStart ? el.bStart : el.start, e0 = simMode === 'base' && el.bEnd ? el.bEnd : el.end;
-  const f = e0 > s0 ? Math.min(1, Math.max(0, (cur - s0) / (e0 - s0))) : 1;
+  const d = p.durante, f = fracOf(el);
   const op = 1 - ((d.transpIni || 0) + ((d.transpFim || 0) - (d.transpIni || 0)) * f) / 100;
   let mat = d.modo === 'original' ? origOp(orig, op) : matOf(d.modo === 'disciplina' ? look[el.info.disc] || look.C : mix(d.cor, d.cor2, f), op);
   if (d.crescimento && d.crescimento !== 'nenhum') mat = growMat(el, mat, Math.round(f * 200) / 200, d.crescimento);
   return [mat, true];
 }
 const stAt = (s, e) => !s ? 'unlinked' : cur < s ? 'before' : cur <= e ? 'doing' : 'done';
-function stateOf(el) { return simMode === 'base' && curBase() ? stAt(el.bStart, el.bEnd) : stAt(el.start, el.end); }
+const dataStatus = () => { const v = statusDate || xer?.dataDate; return v ? new Date(String(v).replace(' ', 'T')) : null; };
+// período da peça no modo em pintura (vm)
+function winOf(el) {
+  if (vm === 'base' && curBase()) return el.bStart ? [el.bStart, el.bEnd] : null;
+  if (vm === 'real') return el.rStart ? [el.rStart, el.rEnd] : null;
+  if (/^p\d+$/.test(vm)) return el.prob?.[vm] || (el.start ? [el.start, el.end] : null);
+  return el.start ? [el.start, el.end] : null;
+}
+function stateOf(el) {
+  if (!el.start) return 'unlinked';
+  if (vm === 'real') { if (!el.rStart || cur < el.rStart) return 'before'; return el.rEnd && cur > el.rEnd ? 'done' : 'doing'; }
+  const w = winOf(el); return w ? stAt(w[0], w[1]) : 'before';
+}
+// fração executada da peça na data (para crescimento e transições do perfil)
+function fracOf(el) {
+  if (vm === 'real') {
+    if (!el.rStart) return 0;
+    if (el.rEnd) return el.rEnd > el.rStart ? Math.min(1, Math.max(0, (cur - el.rStart) / (el.rEnd - el.rStart))) : 1;
+    const sd = dataStatus(), k = (el.rPct || 0) / 100; // em andamento: chega ao % físico na data de status e para
+    return sd && sd > el.rStart ? Math.min(1, Math.max(0, (cur - el.rStart) / (sd - el.rStart))) * k : k;
+  }
+  const w = winOf(el); if (!w) return 0; const [s0, e0] = w;
+  return e0 > s0 ? Math.min(1, Math.max(0, (cur - s0) / (e0 - s0))) : 1;
+}
 const RANK = { before: 0, doing: 1, done: 2 };
 // comparação com a linha de base na data da simulação: adiantada, atrasada ou no prazo
 function cmpOf(el) {
-  if (simMode !== 'comparar' || !el.bStart || !el.start) return '';
+  if (vm !== 'comparar' || !el.bStart || !el.start) return '';
   const d = RANK[stAt(el.start, el.end)] - RANK[stAt(el.bStart, el.bEnd)];
   return d > 0 ? 'ahead' : d < 0 ? 'late' : '';
 }
 // datas da linha de base de cada peça (a partir das atividades ligadas)
 function computeBaseEls() {
-  const b = curBase();
+  const b = curBase(), dt = v => v instanceof Date ? v : v ? new Date(String(v).replace(' ', 'T')) : null;
+  for (const el of elements) { // realizado: datas reais das atividades ligadas
+    el.rStart = el.rEnd = null; el.rPct = 0;
+    const ts = el.tasksAll || []; if (!ts.length) continue;
+    const as = ts.map(t => dt(t.as)).filter(Boolean), ae = ts.map(t => dt(t.ae));
+    if (as.length) el.rStart = new Date(Math.min(...as));
+    if (ae.every(Boolean)) el.rEnd = new Date(Math.max(...ae));
+    el.rPct = ts.reduce((a, t) => a + (t.ae ? 100 : t.pctEff || 0), 0) / ts.length;
+    if (el.rPct > 0 && !el.rStart) el.rStart = dt(ts[0].start); // tem avanço mas o arquivo não traz início real
+  }
   for (const el of elements) {
     el.bStart = el.bEnd = null;
     if (!b || !el.tasksAll?.length) continue;
@@ -537,17 +571,14 @@ function computeBaseEls() {
     if (isFinite(s)) { el.bStart = fromMin(s); el.bEnd = fromMin(e); }
   }
 }
-function paint() {
-  dirty = true;
-  applyObjMotion(); updPartPlanes();
-  if (histoOn) drawHistoNow();
+let needApply = true, appliedMode = null;
+function applyMode(mode) {
+  vm = mode; appliedMode = mode; needApply = false;
   const ghost = $('ghost').checked;
-  let done = 0, linked = 0;
   for (const o of root.children) o.traverse(m => {
     if (!m.isMesh) return;
     const el = m.userData.el;
     const st = el && xer ? stateOf(el) : 'orig';
-    if (el && el.start) { linked++; }
     let mat = m.userData.orig, vis = true;
     const cp = el ? cmpOf(el) : '';
     if (selected.has(el)) mat = M.sel;
@@ -560,14 +591,29 @@ function paint() {
     if (m.material !== mat) m.material = mat;
     m.visible = vis;
   });
-  const lk = elements.filter(e => e.start);
-  done = lk.filter(e => cur > e.end).length;
+}
+function hudStats(mode) {
+  const keep = vm; vm = mode;
+  const lk = elements.filter(e => e.start), done = lk.filter(e => stateOf(e) === 'done').length, doing = lk.filter(e => stateOf(e) === 'doing').length;
+  vm = keep; return { lk, done, doing, pc: lk.length ? Math.round(done / lk.length * 100) : 0 };
+}
+function paint() {
+  dirty = true;
+  applyObjMotion(); updPartPlanes();
+  if (histoOn) drawHistoNow();
+  needApply = true;
+  const hs = hudStats(simMode);
+  const lk = hs.lk;
   $('legend').hidden = !xer;
-  $('kPc').textContent = lk.length ? Math.round(done / lk.length * 100) + '%' : '0%';
+  $('kPc').textContent = hs.pc + '%';
   $('date').textContent = xer && lk.length ? fmt(new Date(cur)) : '—';
   $('hud').hidden = !(xer && lk.length);
   $('hudDate').textContent = $('date').textContent;
-  $('hudPc').textContent = lk.length ? `${Math.round(done / lk.length * 100)}% construído · ${lk.filter(e => cur >= e.start && cur <= e.end).length} peças em execução` + costAt() : '';
+  $('hudPc').textContent = lk.length ? `${hs.pc}% construído · ${hs.doing} peças em execução` + (simMode === 'atual' ? costAt() : '') : '';
+  $('hudMode').textContent = split || simMode !== 'atual' ? VISTAS[simMode] : '';
+  $('hud2').hidden = !(split && xer && lk.length);
+  if (split) { const h2 = hudStats(simMode2); $('hud2Mode').textContent = VISTAS[simMode2]; $('hud2Date').textContent = $('date').textContent; $('hud2Pc').textContent = `${h2.pc}% construído · ${h2.doing} peças em execução`; }
+  $('view').classList.toggle('split', split);
   if (bottomTab === 'qto' && $('qScope').value === 'done') renderQto();
   gantt?.redraw();
 }
@@ -594,6 +640,7 @@ function ganttRows() {
     const bd = curBase()?.datas[t.code];
     out.push({ kind: 'task', key: 't:' + t.id, ref: t, depth, code: t.code, name: t.name, start: t.start, end: t.end, dur: d(t.dur), tf: d(t.tf), n,
       bs: bd ? fromMin(bd[0]) : null, be: bd ? fromMin(bd[1]) : null, pct: t.pctEff || 0,
+      ...probRow(t),
       crit: t.critical, edited: durEdits.has(t.code), mile: /Mile/.test(t.type || ''), dim: !n && !onlyModel });
   };
   if (showCrit) { // só o caminho crítico, em ordem de início
@@ -784,7 +831,9 @@ renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.
 renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
   const r = renderer.domElement.getBoundingClientRect();
-  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+  let nx = (e.clientX - r.left) / r.width;
+  if (split) { const half = nx >= 0.5 ? 1 : 0; nx = (nx - half / 2) * 2; applyMode(half ? simMode2 : simMode); needApply = true; dirty = true; }
+  ray.setFromCamera(new THREE.Vector2(nx * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
   const hits = ray.intersectObject(root, true).filter(h => h.object.visible && h.object.isMesh && !clipped(h.point) && inPart(h.object.userData.el, h.point));
   const hit = hits.find(h => h.object.material !== M.ghost) || hits[0]; // peças ainda não construídas também podem ser escolhidas
   if (measuring) { if (hit) addMeasurePoint(hit); return; }
@@ -835,7 +884,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -862,6 +911,7 @@ async function openProject(file) {
   if (Array.isArray(p.regras)) { rules = p.regras; saveRules(); }
   progEdits = new Map(p.avanco || []); statusDate = p.dataStatus || ''; baselines = p.linhasDeBase || []; baseSel = p.linhaDeBaseAtiva || ''; saveProg(); updBaseUi();
   if (p.orcamento !== undefined) { budget = p.orcamento; saveBudget(); }
+  if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
   if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
   splits = new Map(p.divisoes || []); jset('p4d-split-v1', [...splits]);
   look = { ...LOOK0, ...(p.aparencia || {}) }; profDefs = normalizeProfiles(p.perfisDef || null, look); applyLook();
@@ -943,9 +993,22 @@ function setPlaying(on) {
 }
 const setCur = t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); };
 // ---------- quadro composto (imagem e vídeo): vista 3D + data, avanço, legenda, logo e medidas ----------
+// desenha a cena: uma janela, ou duas lado a lado com a mesma câmera e modos diferentes
+function renderFrame() {
+  const sz = renderer.getSize(new THREE.Vector2()), W = sz.x, H = sz.y;
+  if (!split) {
+    if (needApply || appliedMode !== simMode) applyMode(simMode);
+    if (Math.abs(camera.aspect - W / H) > 1e-6) { camera.aspect = W / H; camera.updateProjectionMatrix(); }
+    renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); renderer.render(scene, camera); return;
+  }
+  const hw = Math.floor(W / 2); camera.aspect = hw / H; camera.updateProjectionMatrix();
+  renderer.setScissorTest(true);
+  [simMode, simMode2].forEach((m, i) => { applyMode(m); renderer.setViewport(i * hw, 0, hw, H); renderer.setScissor(i * hw, 0, hw, H); renderer.render(scene, camera); });
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); needApply = true;
+}
 function drawComposite(ctx, w, h, progress) {
   const keep = selected; selected = new Set(); // a seleção (amarela) não entra na imagem nem no vídeo
-  paint(); controls.update(); renderer.render(scene, camera);
+  paint(); controls.update(); renderFrame();
   selected = keep;
   { const gr = ctx.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#f9fafc'); gr.addColorStop(1, '#e9ecf2'); ctx.fillStyle = gr; ctx.fillRect(0, 0, w, h); }
   ctx.drawImage(renderer.domElement, 0, 0, w, h);
@@ -1058,7 +1121,7 @@ function updMarks() {
   for (const m of measures) {
     const p = m.a.clone().add(m.b).multiplyScalar(0.5).project(camera);
     m.lab.hidden = p.z > 1;
-    m.lab.style.left = (p.x + 1) / 2 * r.width + 'px'; m.lab.style.top = (1 - p.y) / 2 * r.height + 'px';
+    m.lab.style.left = (p.x + 1) / 2 * r.width / (split ? 2 : 1) + 'px'; m.lab.style.top = (1 - p.y) / 2 * r.height + 'px';
     const t = measText(m); if (m.txt !== t.main + t.sub) { m.txt = t.main + t.sub; m.lab.innerHTML = t.main + (t.sub ? ' <small>' + t.sub + '</small>' : ''); }
   }
 }
@@ -1433,7 +1496,8 @@ function updBaseUi() {
   for (const b of baselines) sel.append(new Option(`${b.nome} (${new Date(b.criada).toLocaleDateString('pt-BR')})`, b.id));
   sel.value = baseSel; $('delBase').disabled = !baseSel;
   $('statusDate').value = (statusDate || xer?.dataDate || '').slice(0, 10);
-  if (!curBase() && simMode !== 'atual') { simMode = 'atual'; $('simMode').value = 'atual'; }
+  if (!curBase() && (simMode === 'base' || simMode === 'comparar')) { simMode = 'atual'; $('simMode').value = 'atual'; }
+  if (!curBase() && (simMode2 === 'base' || simMode2 === 'comparar')) { simMode2 = 'real'; $('simMode2').value = 'real'; }
 }
 function saveBaseline() {
   if (!xer) { status('Abra o cronograma antes'); return; }
@@ -1444,10 +1508,14 @@ function saveBaseline() {
   status(`Linha de base ${nome} gravada com ${Object.keys(datas).length} atividades`);
 }
 $('baseSel').onchange = e => { baseSel = e.target.value; saveProg(); updBaseUi(); relink(); showInfo(); updLegend(); };
-$('simMode').onchange = e => {
-  if (e.target.value !== 'atual' && !curBase()) { e.target.value = 'atual'; status('Grave ou escolha uma linha de base antes'); return; }
-  simMode = e.target.value; relink(); updLegend(); paint();
-};
+function modeOk(v) {
+  if ((v === 'base' || v === 'comparar') && !curBase()) { status('Grave ou escolha uma linha de base antes (Planejamento › Gravar linha de base)'); return false; }
+  if (/^p\d+$/.test(v) && !probRes) { status('Importe antes o resultado do FV Riscos (Planejamento › Importar do FV Riscos)'); return false; }
+  return true;
+}
+$('simMode').onchange = e => { if (!modeOk(e.target.value)) { e.target.value = simMode; return; } simMode = e.target.value; relink(); updLegend(); paint(); };
+$('simMode2').onchange = e => { if (!modeOk(e.target.value)) { e.target.value = simMode2; return; } simMode2 = e.target.value; if (!split) { split = true; $('splitOn').checked = true; } paint(); };
+$('splitOn').onchange = e => { split = e.target.checked; resize(); paint(); };
 function applyStatus() {
   const v = $('statusDate').value; if (!v || !xer) return;
   statusDate = v + ' 00:00'; saveProg(); cpmInfo = null; runCpm(); relink(); showInfo(); status(`Data de status: ${fmt(new Date(v + 'T00:00'))}`);
@@ -1494,6 +1562,7 @@ const CMD = {
   clash: () => runClash(), clashTab: () => setBottom('conf'),
   qto: () => setBottom('qto'), qtoCsv: exportQto, budget: () => setBottom('orc'),
   budgetSelAll: () => { if (!budget) return; oSel = new Set(budgetList().filter(i => !i.grupo).map(i => i.id)); renderBudget(); status(`${oSel.size} itens marcados`); },
+  riskOpen: openRisk, riskShow: showRisk,
   budgetOpen: openBudget, budgetLink: () => linkItems(true), budgetUnlink: () => linkItems(false),
   costCurve: () => { if (!budget) { status('Importe o orçamento antes (aba Custos 5D)'); return; } hSel = '@custo'; jset('p4d-hsel-v1', hSel); setHisto(true); },
   histoCsv: exportHisto,
@@ -1529,7 +1598,7 @@ function loop(now) {
   }
   last = now;
   controls.update();
-  if (dirty || playing) { dirty = false; renderer.render(scene, camera); updMarks(); }
+  if (dirty || playing) { dirty = false; renderFrame(); updMarks(); }
   
   requestAnimationFrame(loop);
 }
@@ -1581,6 +1650,7 @@ async function reportPdf() {
   ];
   if (base) { const late = rel.filter(t => { const b = base.datas[t.code]; return b && t.end && +t.end - +fromMin(b[1]) > DAY / 2; }).length; kp.push(['Linha de base', `${late} atrasadas`, 'término depois do previsto na linha de base']); }
   if (taskCost.size) { const tot = [...taskCost.values()].reduce((a, b) => a + b, 0), real = costAt().match(/R\$ [^ ]+ ?\w*/)?.[0] || ''; kp.push(['Custo', real || brlK(tot), `de ${brlK(tot)} orçados`]); }
+  if (probRes?.prazo) { const z = probRes.prazo, cx = probRes.capex; kp.push(['Risco (FV Riscos)', 'P80 ' + fmt(isoDate(z.p80)), `P50 ${fmt(isoDate(z.p50))} · P90 ${fmt(isoDate(z.p90))}${cx?.p80 ? ' · CAPEX P80 ' + brlK(cx.p80) : ''}`]); }
   let ky = 76; const kx = lk.length ? M0 + 576 : M0, kw = R - kx;
   for (const [a, b, c] of kp) {
     P.rect(kx, ky, kw, 70, '#ffffff', '#e3e3e6'); P.rect(kx, ky, 4, 70, mag);
@@ -1651,6 +1721,14 @@ async function reportXlsx() {
     sheets.push({ name: 'Orçamento', cols: [{ h: 'Item', w: 10 }, { h: 'Código', w: 14 }, { h: 'Descrição', w: 50 }, { h: 'Un.', w: 6 }, { h: 'Quantidade', w: 12, t: 'n' }, { h: 'Preço unitário', w: 14, t: 'brl' }, { h: 'Total (R$)', w: 16, t: 'brl' }, { h: 'Atividade', w: 20 }, { h: 'Origem da quantidade', w: 18 }],
       rows: budget.itens.filter(it => !it.grupo).map(it => [it.item || '', it.codigo || '', it.desc || '', it.un || '', itemQtd(it, qtyOfCode), it.pu || null, itemTotal(it, qtyOfCode), it.ativ || '', it.fonte || 'planilha']) });
   }
+  if (probRes && xer) {
+    if (!probMap) buildProbMap();
+    const w = (t, k, i) => probMap.get(t.code)?.[k]?.[i] || null;
+    sheets.push({ name: 'Probabilístico', cols: [{ h: 'Código', w: 20 }, { h: 'Atividade', w: 50 }, { h: 'Início', w: 11, t: 'd' }, { h: 'Término', w: 11, t: 'd' }, { h: 'Início P50', w: 11, t: 'd' }, { h: 'Término P50', w: 11, t: 'd' }, { h: 'Início P80', w: 11, t: 'd' }, { h: 'Término P80', w: 11, t: 'd' }, { h: 'Término P90', w: 11, t: 'd' }, { h: 'Desvio P80 (d)', w: 13, t: 'n' }],
+      rows: xer.tasks.filter(t => probMap.has(t.code)).sort((a, b) => a.start - b.start).map(t => { const f8 = w(t, 'p80', 1); return [t.code, t.name, t.start, t.end, w(t, 'p50', 0), w(t, 'p50', 1), w(t, 'p80', 0), f8, w(t, 'p90', 1), f8 && t.end ? Math.round((f8 - t.end) / 864e5 * 10) / 10 : null]; }) });
+  }
+  if (probRes?.capex?.itens?.length) sheets.push({ name: 'CAPEX com contingência', cols: [{ h: 'Item', w: 10 }, { h: 'Descrição', w: 44 }, { h: 'Base (R$)', w: 16, t: 'brl' }, { h: 'Contingência P50', w: 16, t: 'brl' }, { h: 'Contingência P80', w: 16, t: 'brl' }, { h: 'Contingência P90', w: 16, t: 'brl' }, { h: 'Total P50', w: 16, t: 'brl' }, { h: 'Total P80', w: 16, t: 'brl' }, { h: 'Total P90', w: 16, t: 'brl' }],
+    rows: probRes.capex.itens.map(i => [i.item, i.descricao || '', i.base || 0, ...(i.cont || [0, 0, 0]), ...(i.total || [0, 0, 0])]) });
   const bytes = writeXlsx(sheets), d = new Date().toISOString().slice(0, 10);
   try { const path = await saveBytes(`fv-planner-4d-${d}.xlsx`, bytes, 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()} (${sheets.map(s => `${s.name} ${s.rows.length}`).join(', ')})` : 'Exportação cancelada'); }
   catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
@@ -1754,12 +1832,19 @@ function saveBudget() { try { jset('p4d-budget-v1', budget); } catch { status('O
 function applyBudget() {
   taskCost = new Map();
   if (!xer) return;
-  xer.resources ||= new Map(); xer.resources.delete('@custo');
-  for (const t of xer.tasks) if (t.rsrc) t.rsrc = t.rsrc.filter(a => a.r !== '@custo');
+  xer.resources ||= new Map(); for (const id of ['@custo', '@custoP50', '@custoP80', '@custoP90']) xer.resources.delete(id);
+  for (const t of xer.tasks) if (t.rsrc) t.rsrc = t.rsrc.filter(a => !String(a.r).startsWith('@custo'));
   if (budget) {
     for (const it of budget.itens) if (!it.grupo && it.ativ && taskByCode(it.ativ)) taskCost.set(it.ativ, (taskCost.get(it.ativ) || 0) + itemTotal(it, qtyOfCode));
     xer.resources.set('@custo', { id: '@custo', name: 'Custo do orçamento', short: 'R$', parent: '', type: 'cost', unit: 'R$' });
     for (const [code, c] of taskCost) { const t = taskByCode(code); if (c) (t.rsrc ||= []).push({ r: '@custo', plan: c, act: 0, rem: c }); }
+    const cx = probRes?.capex;
+    if (cx?.base > 0) PCTS.forEach((pc, i) => { // custo com a contingência do FV Riscos (fator do item do CAPEX, ou o global)
+      const id = '@custo' + pc.toUpperCase(), fac = new Map();
+      for (const it of budget.itens) if (!it.grupo && it.ativ && taskByCode(it.ativ)) fac.set(it.ativ, (fac.get(it.ativ) || 0) + itemTotal(it, qtyOfCode) * contFactor(it, i));
+      xer.resources.set(id, { id, name: `Custo com contingência ${pc.toUpperCase()} (FV Riscos)`, short: 'R$', parent: '', type: 'cost', unit: 'R$' });
+      for (const [code, c] of fac) { const t = taskByCode(code); if (c) (t.rsrc ||= []).push({ r: id, plan: c, act: 0, rem: c }); }
+    });
   }
   hTreeOf = null; hCache = null;
 }
@@ -1841,6 +1926,86 @@ async function openBudget() {
   else $('fBudget').click();
 }
 $('fBudget').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBudget(f); };
+// ---------- riscos: cronograma probabilístico e CAPEX contingenciado exportados pelo FV Riscos ----------
+const PCTS = ['p50', 'p80', 'p90'];
+const isoDate = v => { if (!v) return null; const d = new Date(v); return isNaN(d) ? null : d; }; // "AAAA-MM-DDTHH:MM" = hora local
+function buildProbMap() {
+  probMap = null; if (!probRes) return;
+  probMap = new Map();
+  for (const a of probRes.atividades || []) { const o = {}; for (const k of PCTS) if (a[k]) o[k] = [isoDate(a[k][0]), isoDate(a[k][1])]; probMap.set(String(a.id), o); }
+}
+function computeProbEls() {
+  if (probRes && !probMap) buildProbMap();
+  for (const el of elements) {
+    el.prob = null;
+    if (!probMap || !el.tasksAll?.length) continue;
+    const o = {};
+    for (const k of PCTS) {
+      let a = Infinity, b = -Infinity;
+      for (const t of el.tasksAll) { const w = probMap.get(t.code)?.[k]; const s = w?.[0] || t.start, e = w?.[1] || t.end; if (s) a = Math.min(a, +s); if (e) b = Math.max(b, +e); }
+      if (isFinite(a)) o[k] = [new Date(a), new Date(b)];
+    }
+    el.prob = o;
+  }
+}
+function probRow(t) { // faixa P50–P90 do término para o Gantt
+  const w = probMap?.get(t.code); if (!w?.p50 || !w.p90) return {};
+  return { ps: w.p50[1], pe: w.p90[1] };
+}
+// fator (1 + contingência / base) do item do CAPEX que contém o item do orçamento; sem item, o fator global
+function contFactor(it, i) {
+  const cx = probRes.capex, cod = String(it.item || it.codigo || '');
+  let best = null;
+  for (const c of cx.itens || []) { const k = String(c.item); if (k && k !== '(sem item)' && (cod === k || cod.startsWith(k + '.')) && (!best || k.length > String(best.item).length)) best = c; }
+  if (best && best.base > 0) return best.total[i] / best.base;
+  return cx[PCTS[i]] / cx.base;
+}
+async function importRisk(file) {
+  try {
+    const d = JSON.parse(await file.text());
+    if (d?.formato !== 'fv-riscos-resultado') throw new Error('não é o arquivo exportado pelo FV Riscos (Relatório › Exportar para o FV Planner 4D)');
+    if (!Array.isArray(d.atividades)) throw new Error('o arquivo não traz as datas das atividades');
+    probRes = d; probMap = null;
+    try { jset('p4d-risk-v1', d); } catch { status('Resultado grande demais para guardar no navegador; salve o projeto (.p4d)'); }
+    relink(); updRiskUi();
+    const n = xer ? xer.tasks.filter(t => probMap?.has(t.code)).length : 0;
+    status(xer ? `Resultado do FV Riscos (${d.codigo || d.projeto || file.name}): ${n} de ${xer.tasks.length} atividades encontradas · término P80 ${fmt(isoDate(d.prazo?.p80))}` + (n < xer.tasks.length / 2 ? ' · atenção: o resultado parece ser de outro cronograma' : '') : `Resultado do FV Riscos lido. Abra o cronograma para ver o 4D probabilístico`);
+    showRisk();
+  } catch (err) { status(`Erro ao ler ${file.name}: ${err.message}`); }
+}
+async function openRisk() {
+  if (isDesktop) { const [f] = await pickFiles('Importar resultado do FV Riscos', 'Resultado do FV Riscos', ['json'], false); if (f) importRisk(f); }
+  else $('fRisk').click();
+}
+$('fRisk').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importRisk(f); };
+function updRiskUi() {
+  for (const id of ['simMode', 'simMode2']) for (const o of $(id).options) if (/^p\d+$/.test(o.value)) o.disabled = !probRes;
+}
+function showRisk() {
+  const b = $('riskBody'), d = probRes;
+  if (!d) { b.innerHTML = '<p class="vazio">Nenhum resultado importado. No FV Riscos, rode a simulação e use Relatório › Exportar para o FV Planner 4D; depois clique em Importar do FV Riscos.</p>'; $('riskDel').hidden = true; $('riskDlg').showModal(); return; }
+  $('riskDel').hidden = false;
+  const fd = v => fmt(isoDate(v)), pz = d.prazo || {}, cx = d.capex;
+  const n = xer ? xer.tasks.filter(t => probMap?.has(t.code)).length : 0;
+  let h = `<p style="margin:0 0 8px;color:var(--suave)">${esc(d.projeto || d.codigo || '')} · simulação de ${esc(d.simulacao?.quando || d.gerado || '')} com ${esc(d.simulacao?.iteracoes ?? '')} iterações · cronograma ${esc(d.cronograma?.arquivo || '')}${xer ? ` · ${n} de ${xer.tasks.length} atividades encontradas` : ''}</p>`;
+  h += `<div class="kp"><div><span>Término determinístico</span><b>${fd(pz.deterministico)}</b></div><div><span>P50</span><b>${fd(pz.p50)}</b></div><div><span>P80</span><b>${fd(pz.p80)}</b></div><div><span>P90</span><b>${fd(pz.p90)}</b></div></div>`;
+  if (cx) {
+    h += `<div class="kp"><div><span>CAPEX base</span><b>${brlK(cx.base || 0)}</b></div><div><span>P50</span><b>${brlK(cx.p50 || 0)}</b></div><div><span>P80</span><b>${brlK(cx.p80 || 0)}</b></div><div><span>P90</span><b>${brlK(cx.p90 || 0)}</b></div></div>`;
+    h += '<div class="tw"><table><thead><tr><th>Item</th><th>Descrição</th><th class="n">Base</th><th class="n">Conting. P50</th><th class="n">Conting. P80</th><th class="n">Total P80</th></tr></thead><tbody>';
+    for (const it of cx.itens || []) h += `<tr><td>${esc(it.item)}</td><td>${esc(it.descricao)}</td><td class="n">${brl(it.base || 0)}</td><td class="n">${brl(it.cont?.[0] || 0)}</td><td class="n">${brl(it.cont?.[1] || 0)}</td><td class="n">${brl(it.total?.[1] || 0)}</td></tr>`;
+    h += '</tbody></table></div>';
+  }
+  h += `<p style="margin:10px 0 0;font-size:12px;color:var(--suave)">Na aba Planejamento › Vistas 4D, escolha “probabilístico P50/P80/P90” em uma das janelas. No Gantt, a linha laranja à direita da barra vai do término P50 ao P90.${budget ? ' No histograma, os recursos “Custo com contingência P50/P80/P90” dão a curva S com a contingência.' : ' Com um orçamento importado (aba Custos 5D), o histograma ganha a curva S com a contingência.'}</p>`;
+  b.innerHTML = h; if (!$('riskDlg').open) $('riskDlg').showModal();
+}
+$('riskClose').onclick = () => $('riskDlg').close();
+$('riskDel').onclick = () => {
+  probRes = null; probMap = null; try { localStorage.removeItem('p4d-risk-v1'); } catch { /* */ }
+  if (/^p\d+$/.test(simMode)) { simMode = 'atual'; $('simMode').value = 'atual'; }
+  if (/^p\d+$/.test(simMode2)) { simMode2 = 'real'; $('simMode2').value = 'real'; }
+  updRiskUi(); relink(); $('riskDlg').close(); status('Resultado do FV Riscos removido');
+};
+updRiskUi();
 function linkItems(on) {
   if (!budget || !oSel.size) { status('Escolha itens na aba Orçamento'); return; }
   if (on && !selTask) { status('Escolha uma atividade no Gantt antes'); return; }
