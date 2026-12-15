@@ -29,6 +29,7 @@ import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import { createBatcher } from './batch.js';
+import { patchXer, encode1252 } from './xerw.js';
 import { parseDxf, dxfPieces, coreExtent, fillGeometry, lineGeometry, polyArea } from './plan2d.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import logoUrl from './assets/logo-fv.png';
@@ -1283,7 +1284,7 @@ async function handle(list) {
     try {
       const buf = await f.arrayBuffer();
       if (/\.xml$/i.test(f.name)) { const txt = new TextDecoder('utf-8').decode(buf); xer = isPmxml(txt) ? readPmxml(txt) : readMspdi(buf); }
-      else xer = readXer(buf);
+      else { xer = readXer(buf); xer._raw = buf; }
     }
     catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
     expanded = new Set(); selTask = null; cpmInfo = null; loaded.schedule = { name: f.name, path: f.path || null };
@@ -2175,7 +2176,7 @@ const CMD = {
     if (!one.size) { status('Selecione uma parte de peça dividida'); return; }
     const back = [...one.values()].map(joinEl); relink(); select(back); renderTree?.(); status(`${back.length} peça(s) inteira(s) de novo`);
   },
-  repPdf: () => reportPdf(), repXlsx: () => reportXlsx(), expXml: () => exportMspdi(),
+  repPdf: () => reportPdf(), repXlsx: () => reportXlsx(), expXml: () => exportMspdi(), expXer: () => exportXer(),
   pathAdd: () => { const g = objGroupOf([...selected][0]); if (!g) { status('Selecione um objeto glTF/GLB/OBJ'); return; } placing = null; pathing = g; view.classList.add('measuring'); status('Clique os pontos por onde o objeto passa durante a atividade (Esc termina)'); },
   pathClear: () => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.path = []; g.userData.giro = 0; $('giroObj').value = 0; savePlace(g, false); paint(); status(`Caminho de ${g.name} apagado`); },
   pathShow: () => { pathsOn = !pathsOn; drawPaths(); status(pathsOn ? 'Caminhos visíveis' : 'Caminhos ocultos'); },
@@ -2315,6 +2316,20 @@ async function reportPdf() {
   const bytes = P.output();
   try { const path = await saveBytes(`relatorio-4d-${now.toISOString().slice(0, 10)}.pdf`, bytes, 'Relatório PDF', ['pdf']); status(path ? `Relatório salvo: ${path.split(/[\\/]/).pop()} (${n} página${n > 1 ? 's' : ''})` : 'Relatório cancelado'); }
   catch (err) { status('Erro ao salvar o relatório: ' + err.message); }
+}
+async function exportXer() {
+  if (!xer) { status('Abra o cronograma antes de exportar'); return; }
+  if (!xer._raw) { status('A exportação XER parte do XER original: abra o cronograma em XER (para XML use Exportar para MS Project/P6)'); return; }
+  let txt, utf8 = true;
+  try { txt = new TextDecoder('utf-8', { fatal: true }).decode(xer._raw); } catch { txt = new TextDecoder('windows-1252').decode(xer._raw); utf8 = false; }
+  const pad = n => String(n).padStart(2, '0'), dt = m => { const d = fromMin(m); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const tasks = xer.tasks.map(t => Object.assign(Object.create(t), { pe: progEdits.get(t.code) || null }));
+  const removed = (xer._o?.tasks || []).filter(t => !xer.tasks.includes(t)).map(t => t.id);
+  let out;
+  try { out = patchXer(txt, { tasks, removed, dt, statusDate: statusDate ? String(statusDate).slice(0, 16) : '' }); } catch (err) { status('Erro ao exportar: ' + err.message); return; }
+  const nome = (loaded.schedule?.name || 'cronograma.xer').replace(/\.[^.]+$/, '');
+  try { const path = await saveBytes(`${nome.replace(/[\\/:*?"<>|]/g, '_')}-fv4d.xer`, utf8 ? new TextEncoder().encode(out) : encode1252(out), 'Primavera P6 XER', ['xer']); status(path ? `XER exportado: ${path.split(/[\\/]/).pop()} (no P6: Arquivo › Importar › XER, atualizar o projeto existente; depois F9)` : 'Exportação cancelada'); }
+  catch (err) { status('Erro ao exportar: ' + err.message); }
 }
 async function exportMspdi() {
   if (!xer) { status('Abra o cronograma antes de exportar'); return; }
