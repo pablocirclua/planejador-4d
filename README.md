@@ -27,6 +27,8 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - v0.9: quantitativos tirados da geometria (volume de sólidos fechados, área de superfície, maior dimensão, contagem) por peça, atividade, disciplina, tipo, tag ou arquivo, com CSV (`src/qto.js`).
 - Orçamento importado de planilha XLSX ou CSV, sem biblioteca externa (`src/sheet.js`); reconhece Item, Código, Descrição, Unidade, Quantidade, Preço unitário, Total e Atividade (`src/budget.js`). Item ligado a uma atividade pode tirar a quantidade do modelo. Custo por atividade vira o recurso "Custo do orçamento" no histograma (curva S financeira) e o quadro da simulação mostra o custo realizado até a data. Guardado no projeto (`orcamento`).
 
+- v0.10: perfis de aparência editáveis (`src/profiles.js`): antes / durante / depois, cor, transparência, mudança de cor e de transparência ao longo da atividade e crescimento da peça numa direção (plano de corte local). Perfis guardados no projeto (`perfisDef`). Importa a curva ABC e a planilha de CAPEX (escolhe a aba com melhor cabeçalho; total em R$ manda). O orçamento detalhado fica no FV CAPEX / FV Custos: aqui só custo por atividade, curva S e custo na simulação.
+
 ## Rodar
 
 ```

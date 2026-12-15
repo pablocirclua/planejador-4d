@@ -240,7 +240,30 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
 .mlab{position:absolute;transform:translate(-50%,-50%);background:var(--magenta);color:#fff;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:600;white-space:nowrap;box-shadow:0 1px 3px #0003}
 .mlab small{font-weight:400;opacity:.9}
 #view.measuring canvas{cursor:crosshair}
-#lookDlg{max-width:min(560px,94vw)}
+#lookDlg{max-width:min(860px,96vw);width:860px}
+.pfwrap{display:grid;grid-template-columns:230px 1fr;gap:16px;margin-top:10px}
+.pfside h4{margin:12px 0 0;font-size:12.5px;color:var(--grafite);border-bottom:1px solid var(--linha);padding-bottom:2px}
+.pflist{border:1px solid var(--linha);border-radius:6px;max-height:260px;overflow:auto}
+.pfi{display:flex;align-items:center;gap:8px;padding:5px 8px;cursor:pointer;font-size:12.5px;border-bottom:1px solid #f0f0f2}
+.pfi:last-child{border-bottom:0}
+.pfi.sel{background:var(--sel);color:var(--magenta);font-weight:600}
+.pfi i{width:14px;height:14px;border-radius:3px;flex:none;border:1px solid #0002}
+.pfi small{margin-left:auto;color:var(--suave);font-weight:400}
+.pfbtns{display:flex;gap:6px;margin-top:6px}
+.pfbtns button{flex:1;border:1px solid var(--linha2);background:#fff;border-radius:4px;padding:2px 6px;font-size:12px;color:var(--grafite)}
+.pfbtns button:hover:not(:disabled){border-color:var(--magenta);color:var(--magenta)}
+.pfbtns button:disabled{opacity:.4}
+.pfform{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px 14px;align-content:start}
+.pfform .full{grid-column:1/-1}
+.pfform fieldset{border:1px solid var(--linha);border-radius:6px;padding:2px 10px 8px;margin:0;display:grid;gap:0;align-content:start}
+.pfform legend{font-weight:600;color:var(--grafite);padding:0 4px}
+.pfform label{margin:5px 0 0;gap:2px}
+.pfform input:not([type=color]):not([type=range]):not([type=checkbox]),.pfform select{border:1px solid var(--linha2);border-radius:5px;padding:3px 6px;width:100%;background:#fff}
+.pfform input[type=color]{width:100%;height:26px;border:1px solid var(--linha2);border-radius:5px;padding:1px;background:#fff}
+.pfform input[type=range]{width:100%;accent-color:var(--magenta)}
+.pfform .ck{display:flex;align-items:center;gap:6px;color:var(--grafite)}
+.pfprev{grid-column:1/-1;display:flex;gap:4px;align-items:center;margin-top:6px;font-size:12px;color:var(--suave)}
+.pfprev span{flex:1;height:18px;border-radius:3px;border:1px solid #0001}
 #rulesDlg{max-width:min(860px,96vw);width:860px}
 .rlist{border:1px solid var(--linha);border-radius:6px;max-height:190px;overflow:auto;margin:6px 0}
 .rrow{display:flex;align-items:center;gap:8px;padding:4px 8px;border-bottom:1px solid #f0f0f2;font-size:12.5px}
@@ -283,7 +306,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.9</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.10</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -507,7 +530,7 @@ body.dragging .tn{cursor:grabbing}
     <div id="owrap">
       <div class="xbar"><button class="pri" data-cmd="budgetOpen">Importar planilha</button>
         <input id="oq" type="search" placeholder="Buscar item (código ou descrição)" aria-label="Buscar item do orçamento">
-        <button data-cmd="budgetLink" id="oLink" disabled>Ligar à atividade selecionada</button><button data-cmd="budgetUnlink" id="oUnlink" disabled>Desligar</button>
+        <button data-cmd="budgetSelAll" title="Marca todos os itens que aparecem na lista (use a busca antes)">Marcar os listados</button><button data-cmd="budgetLink" id="oLink" disabled>Ligar à atividade selecionada</button><button data-cmd="budgetUnlink" id="oUnlink" disabled>Desligar</button>
         <label><input type="checkbox" id="oFree"> Só itens sem atividade</label><span class="sum" id="osum"></span></div>
       <div class="xtab" id="otab"></div>
     </div>
@@ -570,24 +593,22 @@ body.dragging .tn{cursor:grabbing}
 </dialog>
 <dialog id="lookDlg" aria-labelledby="lookH">
   <h2 id="lookH">Perfis de aparência</h2>
-  <p style="margin:0;color:var(--grafite)">Cada atividade tem um tipo, escolhido em Propriedades. O tipo define como as peças aparecem antes, durante e depois da atividade.</p>
-  <div class="lk">
-    <h4>Construção (padrão): antes fantasma, durante na cor da disciplina</h4>
-    <span>Civil em execução</span><input type="color" data-look="C">
-    <span>Estrutura metálica em execução</span><input type="color" data-look="S">
-    <span>Mecânica em execução</span><input type="color" data-look="M">
-    <span>Peças concluídas</span><span class="rowc"><select id="lookDone"><option value="orig">cor original do modelo</option><option value="cor">uma cor só</option></select><input type="color" data-look="done"></span>
-    <h4>Demolição: antes na cor original, durante na cor abaixo, depois some</h4>
-    <span>Em demolição</span><input type="color" data-look="demo">
-    <h4>Temporária (andaime, escoramento): só aparece durante a atividade</h4>
-    <span>Em uso</span><input type="color" data-look="temp">
+  <p style="margin:0;color:var(--grafite)">Cada perfil diz como as peças aparecem antes, durante e depois da atividade. Escolha o perfil de cada atividade em Propriedades ou aqui, com a atividade (ou o grupo da EAP) selecionada no Gantt.</p>
+  <div class="pfwrap">
+    <div class="pfside">
+      <div class="pflist" id="pfList" role="listbox" aria-label="Perfis"></div>
+      <div class="pfbtns"><button id="pfNew">Novo</button><button id="pfDup">Duplicar</button><button id="pfDel">Excluir</button></div>
+      <h4>Cores das disciplinas</h4>
+      <div class="lk"><span>Civil</span><input type="color" data-look="C"><span>Estrutura metálica</span><input type="color" data-look="S"><span>Mecânica</span><input type="color" data-look="M"></div>
+    </div>
+    <form class="pfform" id="pfForm" onsubmit="return false"></form>
   </div>
-  <div class="acts"><button id="lookOk" class="pri">Fechar</button><button id="lookReset">Voltar às cores padrão</button></div>
+  <div class="acts"><button id="lookOk" class="pri">Fechar</button><button id="pfApply">Aplicar à seleção do Gantt</button><button id="lookReset">Restaurar os perfis padrão</button></div>
 </dialog>
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
-  <p><b>FV Planner 4D</b> versão 0.9: planejamento e simulação 4D de obras.</p>
+  <p><b>FV Planner 4D</b> versão 0.10: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
   <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>

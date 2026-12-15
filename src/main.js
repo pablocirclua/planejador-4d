@@ -14,6 +14,7 @@ import { createGantt } from './gantt.js';
 import { elementQty, sumQty, QTY } from './qto.js';
 import { readCsv, readXlsx } from './sheet.js';
 import { parseBudget, itemQtd, itemTotal, brl } from './budget.js';
+import { normalizeProfiles, defaultProfiles, TIPOS, MODOS_FORA, MODOS_DURANTE, CRESC, legendColor, mix } from './profiles.js';
 import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv } from './histo.js';
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import logoUrl from './assets/logo-fv.png';
@@ -23,6 +24,7 @@ import conchaUrl from './assets/concha.png';
 const $ = id => document.getElementById(id);
 const view = $('view');
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.localClippingEnabled = true; // crescimento das peças nos perfis de aparência
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 view.prepend(renderer.domElement);
 const scene = new THREE.Scene();
@@ -50,10 +52,11 @@ const LOOK0 = { C: '#e2600a', S: '#1240e0', M: '#0f9d58', doneMode: 'orig', done
 const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
 const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 let look = { ...LOOK0, ...jget('p4d-look-v1', {}) };
-let profiles = new Map(jget('p4d-prof-v1', [])); // código da atividade -> 'demo' | 'temp' (sem registro = construção)
+let profiles = new Map(jget('p4d-prof-v1', [])); // código da atividade -> id do perfil (sem registro = construção)
+let profDefs = normalizeProfiles(jget('p4d-profdefs-v1', null), look);
 let rules = jget('p4d-rules-v1', null) || [{ ...BUILTIN }];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const PROF = { build: 'Construção', demo: 'Demolição', temp: 'Temporária' };
+const profDef = id => profDefs.find(p => p.id === id) || profDefs[0];
 const M = {
   doing: Object.fromEntries(Object.entries(DISC).map(([k, [, c]]) => [k, new THREE.MeshLambertMaterial({ color: c })])),
   done: new THREE.MeshLambertMaterial({ color: LOOK0.done }),
@@ -282,17 +285,63 @@ function relink() {
 
 function applyLook() {
   for (const k of Object.keys(DISC)) M.doing[k].color.set(look[k]);
-  M.done.color.set(look.done); M.demo.color.set(look.demo); M.temp.color.set(look.temp);
-  jset('p4d-look-v1', look); updLegend();
+  jset('p4d-look-v1', look); jset('p4d-profdefs-v1', profDefs); updLegend();
 }
 const profOf = el => (el.task ? profiles.get(el.task.code) : el.tasksAll?.length ? profiles.get(el.tasksAll[0].code) : null) || 'build';
+// itens da legenda: disciplinas (se algum perfil usa a cor da disciplina) e a cor "durante" de cada perfil em uso
+function legendItems() {
+  const used = new Set(['build', ...profiles.values()]), out = [];
+  const defs = profDefs.filter(p => used.has(p.id));
+  if (defs.some(p => p.durante.modo === 'disciplina')) for (const [k, [n]] of Object.entries(DISC)) out.push([n + ' em execução', look[k]]);
+  for (const p of defs) { const c = legendColor(p, look); if (c) out.push([p.nome + (p.durante.cor2 ? ' (início)' : ''), c]); if (c && p.durante.cor2) out.push([p.nome + ' (fim)', p.durante.cor2]); }
+  const b = profDef('build');
+  if (b.depois.modo === 'cor') out.push(['Concluído', b.depois.cor]);
+  return out;
+}
 function updLegend() {
-  const used = new Set(profiles.values());
-  $('legend').innerHTML = Object.entries(DISC).map(([k, [n]]) => `<span><i style="background:${look[k]}"></i>${n} em execução</span>`).join('') +
-    (used.has('demo') ? `<span><i style="background:${look.demo}"></i>Em demolição</span>` : '') + (used.has('temp') ? `<span><i style="background:${look.temp}"></i>Temporária em uso</span>` : '') +
+  $('legend').innerHTML = legendItems().map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('') +
     (simMode === 'comparar' ? '<span><i style="background:#06b6d4"></i>Adiantado em relação à linha de base</span><span><i style="background:#dc2626"></i>Atrasado</span>' : '') +
-    (look.doneMode === 'cor' ? `<span><i style="background:${look.done}"></i>Concluído</span>` : '') +
     '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>';
+}
+// materiais dos perfis: um por cor e transparência (arredondada), e cópias com plano de corte para o crescimento
+const lookMats = new Map();
+function matOf(hex, op) {
+  op = Math.round(op * 20) / 20; const k = hex + '|' + op; let m = lookMats.get(k);
+  if (!m) { m = new THREE.MeshLambertMaterial({ color: hex, transparent: op < 1, opacity: op, depthWrite: op >= 0.95 }); lookMats.set(k, m); }
+  return m;
+}
+function origOp(orig, op) {
+  op = Math.round(op * 20) / 20; if (op >= 1) return orig;
+  const k = orig.uuid + '|' + op; let m = lookMats.get(k);
+  if (!m) { m = orig.clone(); m.transparent = true; m.opacity = op; m.depthWrite = false; lookMats.set(k, m); }
+  return m;
+}
+const _gb = new THREE.Box3(), _bb = new THREE.Box3();
+function growMat(el, base, f, dir) {
+  if (!el._plane) { el._plane = new THREE.Plane(); el._gm = new Map(); }
+  if (el._gf !== f || el._gdir !== dir) {
+    _gb.makeEmpty();
+    for (const m of el.meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); _bb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); _gb.union(_bb); }
+    const ax = dir[0], sg = dir[1] === '+' ? 1 : -1, lo = _gb.min[ax], hi = _gb.max[ax], L = sg > 0 ? lo + (hi - lo) * f : hi - (hi - lo) * f;
+    el._plane.normal.set(ax === 'x' ? -sg : 0, ax === 'y' ? -sg : 0, ax === 'z' ? -sg : 0); el._plane.constant = sg * L;
+    el._gf = f; el._gdir = dir;
+  }
+  let m = el._gm.get(base.uuid);
+  if (!m) { m = base.clone(); m.clippingPlanes = [el._plane]; m.side = THREE.DoubleSide; el._gm.set(base.uuid, m); }
+  return m;
+}
+// aparência da peça pelo perfil da atividade, na situação atual
+function lookAt(el, m, p, st) {
+  const ghost = $('ghost').checked, orig = m.userData.orig;
+  const fora = s => s.modo === 'oculto' ? [orig, false] : s.modo === 'fantasma' ? [M.ghost, ghost] : s.modo === 'cor' ? [matOf(s.cor, 1 - (s.transp || 0) / 100), true] : [origOp(orig, 1 - (s.transp || 0) / 100), true];
+  if (st === 'before') return fora(p.antes);
+  if (st === 'done') return fora(p.depois);
+  const d = p.durante, s0 = simMode === 'base' && el.bStart ? el.bStart : el.start, e0 = simMode === 'base' && el.bEnd ? el.bEnd : el.end;
+  const f = e0 > s0 ? Math.min(1, Math.max(0, (cur - s0) / (e0 - s0))) : 1;
+  const op = 1 - ((d.transpIni || 0) + ((d.transpFim || 0) - (d.transpIni || 0)) * f) / 100;
+  let mat = d.modo === 'original' ? origOp(orig, op) : matOf(d.modo === 'disciplina' ? look[el.info.disc] || look.C : mix(d.cor, d.cor2, f), op);
+  if (d.crescimento && d.crescimento !== 'nenhum') mat = growMat(el, mat, Math.round(f * 200) / 200, d.crescimento);
+  return [mat, true];
 }
 const stAt = (s, e) => !s ? 'unlinked' : cur < s ? 'before' : cur <= e ? 'doing' : 'done';
 function stateOf(el) { return simMode === 'base' && curBase() ? stAt(el.bStart, el.bEnd) : stAt(el.start, el.end); }
@@ -325,17 +374,12 @@ function paint() {
     const st = el && xer ? stateOf(el) : 'orig';
     if (el && el.start) { linked++; }
     let mat = m.userData.orig, vis = true;
-    const pf = el && el.start ? profOf(el) : 'build';
     const cp = el ? cmpOf(el) : '';
     if (selected.has(el)) mat = M.sel;
     else if (cp === 'ahead') mat = M.ahead;
     else if (cp === 'late') mat = M.late;
-    else if (pf === 'demo') { if (st === 'doing') mat = M.demo; else if (st === 'done') vis = false; }
-    else if (pf === 'temp') { if (st === 'doing') mat = M.temp; else vis = false; }
-    else if (st === 'before') { mat = M.ghost; vis = ghost; }
-    else if (st === 'doing') mat = M.doing[el.info.disc] || M.doing.C;
-    else if (st === 'done' && look.doneMode === 'cor') mat = M.done;
     else if (st === 'unlinked' || (!el && xer)) mat = M.unlinked;
+    else if (el && el.start && st !== 'orig') [mat, vis] = lookAt(el, m, profDef(profOf(el)), st);
     if (hidden.has(el) || (isolated && !isolated.has(el))) vis = false;
     if (m.material !== mat) m.material = mat;
     m.visible = vis;
@@ -433,7 +477,7 @@ function showInfo() {
   const profSel = (label, tasks, v) => {
     const row = el('div', 'durrow'), lab = el('label', '', label), s = el('select', 'prof');
     if (!v) s.append(new Option('(vários)', ''));
-    for (const [k, n] of Object.entries(PROF)) s.append(new Option(n, k));
+    for (const p of profDefs) s.append(new Option(p.nome, p.id));
     s.value = v; s.onchange = () => s.value && setProfile(tasks, s.value);
     lab.append(s); row.append(lab); return row;
   };
@@ -608,7 +652,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -635,7 +679,7 @@ async function openProject(file) {
   if (Array.isArray(p.regras)) { rules = p.regras; saveRules(); }
   progEdits = new Map(p.avanco || []); statusDate = p.dataStatus || ''; baselines = p.linhasDeBase || []; baseSel = p.linhaDeBaseAtiva || ''; saveProg(); updBaseUi();
   if (p.orcamento !== undefined) { budget = p.orcamento; saveBudget(); }
-  look = { ...LOOK0, ...(p.aparencia || {}) }; applyLook();
+  look = { ...LOOK0, ...(p.aparencia || {}) }; profDefs = normalizeProfiles(p.perfisDef || null, look); applyLook();
   if (file.path) projPath = file.path;
   const want = [p.cronograma, ...(p.modelos || [])].filter(Boolean);
   const missing = [];
@@ -735,8 +779,7 @@ function drawComposite(ctx, w, h, progress) {
     ctx.font = F(18); ctx.fillStyle = '#5a6072';
     ctx.fillText(`${Math.round(done / lk.length * 100)}% construído · ${title}`.slice(0, 48), 44 * u, 104 * u);
     let x = 24 * u; ctx.font = F(16);
-    const used = new Set(profiles.values());
-    const items = [...Object.entries(DISC).map(([k, [nm]]) => [nm, look[k]]), ...(used.has('demo') ? [['Demolição', look.demo]] : []), ...(used.has('temp') ? [['Temporária', look.temp]] : [])];
+    const items = legendItems().map(([n, c]) => [n.replace(' em execução', ''), c]);
     for (const [nm, c] of items) { ctx.fillStyle = c; ctx.fillRect(x, h - 40 * u, 14 * u, 14 * u); ctx.fillStyle = '#0b0b0f'; ctx.fillText(nm, x + 20 * u, h - 28 * u); x += ctx.measureText(nm).width + 48 * u; }
   }
   if (progress !== undefined) { ctx.fillStyle = '#d6dcf0'; ctx.fillRect(0, h - 8 * u, w, 8 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(0, h - 8 * u, w * progress, 8 * u); }
@@ -942,13 +985,65 @@ function setProfile(tasks, v) {
   for (const t of tasks) v === 'build' ? profiles.delete(t.code) : profiles.set(t.code, v);
   jset('p4d-prof-v1', [...profiles]); updLegend(); paint(); showInfo();
 }
+let pfSel = 'build';
 function openLook() {
   document.querySelectorAll('[data-look]').forEach(i => { i.value = look[i.dataset.look]; });
-  $('lookDone').value = look.doneMode; $('lookDlg').showModal();
+  renderPfList(); renderPfForm(); $('lookDlg').showModal();
 }
-document.querySelectorAll('[data-look]').forEach(i => i.oninput = () => { look[i.dataset.look] = i.value; applyLook(); paint(); });
-$('lookDone').onchange = e => { look.doneMode = e.target.value; applyLook(); paint(); };
-$('lookReset').onclick = () => { look = { ...LOOK0 }; openLook(); applyLook(); paint(); };
+function pfChanged() { applyLook(); paint(); renderPfList(); }
+function renderPfList() {
+  const cnt = new Map(); for (const v of profiles.values()) cnt.set(v, (cnt.get(v) || 0) + 1);
+  const nAll = xer ? xer.tasks.length : 0, nBuild = nAll - [...cnt].filter(([k]) => k !== 'build').reduce((a, [, v]) => a + v, 0);
+  $('pfList').innerHTML = profDefs.map(p => { const c = legendColor(p, look) || look.C; const n = p.id === 'build' ? nBuild : cnt.get(p.id) || 0;
+    return `<div class="pfi${p.id === pfSel ? ' sel' : ''}" data-id="${p.id}" role="option" aria-selected="${p.id === pfSel}"><i style="background:${c}"></i>${esc(p.nome)}<small>${xer ? n + ' ativ.' : ''}</small></div>`; }).join('');
+  $('pfDel').disabled = !!profDef(pfSel).fixo;
+  $('pfApply').disabled = !(selTask || selWbs);
+  $('pfApply').textContent = selTask ? `Aplicar a ${selTask.code}` : selWbs ? `Aplicar ao grupo ${selWbs.short || selWbs.name}` : 'Aplicar à seleção do Gantt';
+}
+$('pfList').onclick = e => { const d = e.target.closest('.pfi'); if (!d) return; pfSel = d.dataset.id; renderPfList(); renderPfForm(); };
+function renderPfForm() {
+  const p = profDef(pfSel), f = $('pfForm');
+  const opt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${n}</option>`).join('');
+  const fora = (k, t) => `<fieldset><legend>${t}</legend><label>Mostrar <select data-k="${k}.modo">${opt(MODOS_FORA, p[k].modo)}</select></label>
+    <label>Cor <input type="color" data-k="${k}.cor" value="${p[k].cor}" ${p[k].modo === 'cor' ? '' : 'disabled'}></label>
+    <label>Transparência <b>${p[k].transp || 0}%</b><input type="range" min="0" max="95" step="5" data-k="${k}.transp" value="${p[k].transp || 0}" ${['cor', 'original'].includes(p[k].modo) ? '' : 'disabled'}></label></fieldset>`;
+  const d = p.durante;
+  f.innerHTML = `<label class="full">Nome <input data-k="nome" value="${esc(p.nome)}"></label>
+    <label class="full">Tipo <select data-k="tipo">${opt(TIPOS, p.tipo)}</select></label>
+    ${fora('antes', 'Antes da atividade')}
+    <fieldset><legend>Durante a atividade</legend><label>Cor <select data-k="durante.modo">${opt(MODOS_DURANTE, d.modo)}</select></label>
+      <label>Cor no início <input type="color" data-k="durante.cor" value="${d.cor}" ${d.modo === 'cor' ? '' : 'disabled'}></label>
+      <label class="ck"><input type="checkbox" data-k="durante.mudar" ${d.cor2 ? 'checked' : ''} ${d.modo === 'cor' ? '' : 'disabled'}> Mudar de cor até o fim</label>
+      <label>Cor no fim <input type="color" data-k="durante.cor2" value="${d.cor2 || d.cor}" ${d.modo === 'cor' && d.cor2 ? '' : 'disabled'}></label>
+      <label>Transparência no início <b>${d.transpIni || 0}%</b><input type="range" min="0" max="95" step="5" data-k="durante.transpIni" value="${d.transpIni || 0}"></label>
+      <label>Transparência no fim <b>${d.transpFim || 0}%</b><input type="range" min="0" max="95" step="5" data-k="durante.transpFim" value="${d.transpFim || 0}"></label>
+      <label>Crescimento <select data-k="durante.crescimento">${opt(CRESC, d.crescimento)}</select></label></fieldset>
+    ${fora('depois', 'Depois da atividade')}
+    <div class="pfprev" title="Como a peça fica do início ao fim">${[0, .25, .5, .75, 1].map(x => `<span style="background:${d.modo === 'cor' ? mix(d.cor, d.cor2, x) : d.modo === 'disciplina' ? look.C : '#b8bcc6'};opacity:${1 - ((d.transpIni || 0) + ((d.transpFim || 0) - (d.transpIni || 0)) * x) / 100}"></span>`).join('')}<small>início → fim da atividade</small></div>`;
+}
+$('pfForm').addEventListener('input', e => {
+  const k = e.target.dataset.k; if (!k) return;
+  const p = profDef(pfSel), [a, b] = k.split('.'), v = e.target.type === 'range' ? +e.target.value : e.target.value;
+  if (k === 'durante.mudar') p.durante.cor2 = e.target.checked ? (p.durante.cor2 || '#ffffff') : '';
+  else if (b) p[a][b] = v; else p[a] = v;
+  pfChanged();
+  if (e.target.type === 'range') { const lb = e.target.parentElement.querySelector('b'); if (lb) lb.textContent = v + '%'; }
+  if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox') renderPfForm();
+});
+$('pfNew').onclick = () => { const p = { ...structuredClone(defaultProfiles(look)[0]), id: 'p' + Date.now().toString(36), nome: 'Novo perfil', fixo: false }; profDefs.push(p); pfSel = p.id; pfChanged(); renderPfForm(); };
+$('pfDup').onclick = () => { const p = { ...structuredClone(profDef(pfSel)), id: 'p' + Date.now().toString(36), fixo: false }; p.nome += ' (cópia)'; profDefs.push(p); pfSel = p.id; pfChanged(); renderPfForm(); };
+$('pfDel').onclick = () => {
+  const p = profDef(pfSel); if (p.fixo) return;
+  profDefs = profDefs.filter(x => x !== p);
+  for (const [k, v] of profiles) if (v === p.id) profiles.delete(k); // atividades voltam para Construção
+  jset('p4d-prof-v1', [...profiles]); pfSel = 'build'; pfChanged(); renderPfForm(); showInfo();
+};
+$('pfApply').onclick = () => {
+  const ts = selTask ? [selTask] : []; if (selWbs) { const w = x => { ts.push(...x.tasks); x.kids.forEach(w); }; w(selWbs); }
+  if (ts.length) { setProfile(ts, pfSel); renderPfList(); status(`Perfil ${profDef(pfSel).nome} aplicado a ${ts.length} atividade(s)`); }
+};
+document.querySelectorAll('[data-look]').forEach(i => i.oninput = () => { look[i.dataset.look] = i.value; pfChanged(); });
+$('lookReset').onclick = () => { look = { ...LOOK0 }; profDefs = normalizeProfiles(profDefs.filter(p => !p.fixo).map(p => ({ ...p })), look); const d = defaultProfiles(look); profDefs.splice(0, 3, ...d); openLook(); pfChanged(); };
 $('lookOk').onclick = () => $('lookDlg').close();
 
 // ---------- regras de vínculo ----------
@@ -1195,6 +1290,7 @@ const CMD = {
   tglProps: b => { document.body.classList.toggle('noprops'); b.classList.toggle('on', !document.body.classList.contains('noprops')); },
   histo: () => setHisto(true),
   qto: () => setBottom('qto'), qtoCsv: exportQto, budget: () => setBottom('orc'),
+  budgetSelAll: () => { if (!budget) return; oSel = new Set(budgetList().filter(i => !i.grupo).map(i => i.id)); renderBudget(); status(`${oSel.size} itens marcados`); },
   budgetOpen: openBudget, budgetLink: () => linkItems(true), budgetUnlink: () => linkItems(false),
   costCurve: () => { if (!budget) { status('Importe o orçamento antes (aba Custos 5D)'); return; } hSel = '@custo'; jset('p4d-hsel-v1', hSel); setHisto(true); },
   histoCsv: exportHisto,
@@ -1408,7 +1504,7 @@ async function importBudget(file) {
     }
     budget = nb; oSel = new Set(); saveBudget(); applyBudget();
     const n = nb.itens.filter(i => !i.grupo).length, lig = nb.itens.filter(i => !i.grupo && i.ativ && taskByCode(i.ativ)).length;
-    status(`Orçamento ${file.name}: ${n} itens, ${lig} ligados a atividades`);
+    status(`Orçamento ${file.name}${nb.aba ? ' (aba ' + nb.aba.trim() + ')' : ''}: ${n} itens, ${lig} ligados a atividades`);
     setBottom('orc'); showInfo(); paint();
   } catch (err) { status(`Erro ao ler ${file.name}: ${err.message}`); }
 }
@@ -1425,14 +1521,18 @@ function linkItems(on) {
   status(on ? `${oSel.size} item(ns) ligado(s) a ${selTask.code}` : `${oSel.size} item(ns) desligado(s)`);
 }
 const FONTES = [['planilha', 'da planilha'], ['vol', 'volume do modelo'], ['area', 'área do modelo'], ['len', 'comprimento do modelo'], ['n', 'contagem de peças']];
+function budgetList() {
+  const q = $('oq').value.trim().toLowerCase(), free = $('oFree').checked;
+  return budget.itens.filter(it => (!q || (it.codigo + ' ' + it.desc + ' ' + it.item + ' ' + it.ativ).toLowerCase().includes(q)) && (!free || (!it.grupo && !(it.ativ && taskByCode(it.ativ)))));
+}
 function renderBudget() {
   const box = $('otab');
   $('oLink').disabled = !(oSel.size && selTask); $('oUnlink').disabled = !oSel.size;
   if (!budget) { box.innerHTML = '<p class="vazio">Importe a planilha do orçamento (Excel .xlsx ou CSV), por exemplo a do SINAPI ou a sua composição própria. Colunas reconhecidas: Item, Código, Descrição, Unidade, Quantidade, Preço unitário, Total e, se houver, Atividade (código da atividade no cronograma). Sem a coluna Atividade, ligue os itens aqui: escolha a atividade no Gantt, marque os itens e clique em “Ligar à atividade selecionada”.</p>'; $('osum').textContent = ''; return; }
-  const q = $('oq').value.trim().toLowerCase(), free = $('oFree').checked, n2 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const n2 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
   let tot = 0, lig = 0, sem = 0;
   for (const it of budget.itens) if (!it.grupo) { const v = itemTotal(it, qtyOfCode); tot += v; if (it.ativ && taskByCode(it.ativ)) lig += v; else sem++; }
-  const list = budget.itens.filter(it => (!q || (it.codigo + ' ' + it.desc + ' ' + it.item + ' ' + it.ativ).toLowerCase().includes(q)) && (!free || (!it.grupo && !(it.ativ && taskByCode(it.ativ)))));
+  const list = budgetList();
   const MAX = 3000;
   let h = '<table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un</th><th class="n">Quantidade</th><th>Origem da quantidade</th><th class="n">Preço unit.</th><th class="n">Total</th><th>Atividade</th></tr></thead><tbody>';
   for (const it of list.slice(0, MAX)) {

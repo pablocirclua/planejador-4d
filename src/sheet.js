@@ -44,15 +44,16 @@ export async function readXlsx(buf) {
   const ss = [];
   const sst = await get('xl/sharedStrings.xml');
   if (sst) for (const si of xmlDoc(sst).getElementsByTagName('si')) ss.push([...si.getElementsByTagName('t')].map(t => t.textContent).join(''));
-  // primeira aba pela ordem do workbook
-  let path = 'xl/worksheets/sheet1.xml';
-  const wb = await get('xl/workbook.xml'), rels = await get('xl/_rels/workbook.xml.rels');
-  if (wb && rels) {
-    const sh = xmlDoc(wb).getElementsByTagName('sheet')[0], rid = sh?.getAttribute('r:id');
-    const rel = [...xmlDoc(rels).getElementsByTagName('Relationship')].find(r => r.getAttribute('Id') === rid);
-    if (rel) { const t = rel.getAttribute('Target'); path = t.startsWith('/') ? t.slice(1) : 'xl/' + t; }
-  }
-  const sheet = await get(path); if (!sheet) throw new Error('planilha vazia');
+  // abas na ordem do workbook (nome e caminho); ocultas ficam de fora
+  const wb = await get('xl/workbook.xml'), rels = await get('xl/_rels/workbook.xml.rels'), out = [];
+  const relMap = new Map(rels ? [...xmlDoc(rels).getElementsByTagName('Relationship')].map(r => [r.getAttribute('Id'), r.getAttribute('Target')]) : []);
+  const sheets = wb ? [...xmlDoc(wb).getElementsByTagName('sheet')].filter(sh => sh.getAttribute('state') !== 'hidden' && sh.getAttribute('state') !== 'veryHidden') : [];
+  const list = sheets.length ? sheets.map(sh => { const t = relMap.get(sh.getAttribute('r:id')) || ''; return { name: sh.getAttribute('name'), path: t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '') }; }) : [{ name: 'Planilha1', path: 'xl/worksheets/sheet1.xml' }];
+  for (const sh of list) { const x = await get(sh.path); if (x) out.push({ name: sh.name, rows: sheetRows(x, ss) }); }
+  if (!out.length) throw new Error('planilha vazia');
+  return out;
+}
+function sheetRows(sheet, ss) {
   const rows = [];
   for (const r of xmlDoc(sheet).getElementsByTagName('row')) {
     const ri = (+r.getAttribute('r') || rows.length + 1) - 1, row = rows[ri] = [];
