@@ -531,6 +531,7 @@ function fit() {
 
 function relink() {
   tree = null; hVer++;
+  if (extData.length || elements.some(e => e._extKeys)) applyExt();
   for (const o of root.children) o.updateMatrixWorld(true);
   if (!xer) { for (const el of elements) el.link = null; paint(); return renderGantt(); }
   const link = buildRuleLinker(rules, xer, buildLinker(xer));
@@ -901,7 +902,7 @@ function actTest() {
 }
 let pieceFieldsCache = null, pieceFieldsOf = null;
 function pieceFields() {
-  if (pieceFieldsOf !== elements.length) { pieceFieldsOf = elements.length; pieceFieldsCache = pieceFieldList(propNames(elements).slice(0, 300), { stateOf: e => fctx().stateOf(e) }); }
+  if (pieceFieldsOf !== elements.length + ':' + extVer) { pieceFieldsOf = elements.length + ':' + extVer; pieceFieldsCache = pieceFieldList(propNames(elements).slice(0, 300), { stateOf: e => fctx().stateOf(e) }); }
   return pieceFieldsCache;
 }
 // peças escondidas / esmaecidas pelos filtros (refeito a cada pintura, pois a situação na data muda)
@@ -1063,7 +1064,7 @@ function cpGenerate() { // uma cor para cada valor do campo (os mais comuns prim
   fctxCache = null; const cnt = new Map();
   for (const e of elements) { const v = cpVal(f.get(e, fctx())); cnt.set(v, (cnt.get(v) || 0) + 1); }
   const old = new Map(cprof.cores);
-  cprof.cores = [...cnt].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([v], i) => [v, old.get(v) || CP_PAL[i % CP_PAL.length]]);
+  let ci = 0; cprof.cores = [...cnt].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([v]) => [v, old.get(v) || (v === '(vazio)' ? '#c3c7d0' : CP_PAL[ci++ % CP_PAL.length])]);
 }
 function cpApply() { saveCprof(); computeColorMap(); updLegend(); paint(); $('cpBtn')?.classList.toggle('on', cprof.on); }
 function openCprof() {
@@ -1199,6 +1200,9 @@ function showInfo() {
       ['Atividade', e.start ? e.tasksAll.map(t => t.code + ' ' + t.name).join(' | ') : (xer ? 'nenhuma' : 'abra o cronograma')], ['Vínculo', e.link?.rule], ['Período', e.start ? fmt(e.start) + ' a ' + fmt(e.end) : '']]));
     const q = elementQty(e, mpuOf(e.meshes[0])), n2 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
     info.append(dlOf([['Volume', n2(q.vol) + ' m³'], ['Área de superfície', n2(q.area) + ' m²'], ['Maior dimensão', n2(q.len) + ' m']]));
+    if (e._extKeys?.length) { info.append(el('h3', '', 'Dados externos')); info.append(dlOf(e._extKeys.map(k => [k, String(e.props[k] ?? '')]))); }
+    const pk = Object.keys(e.props || {}).filter(k => !k.startsWith('_') && !e._extKeys?.includes(k));
+    if (pk.length) { const d = el('details'); d.append(el('summary', '', `Todas as propriedades do modelo (${pk.length})`), dlOf(pk.slice(0, 300).map(k => [k, String(e.props[k] ?? '')]))); info.append(d); }
   } else if (els.length > 1) {
     const tags = [...new Set(els.map(e => e.info.tag).filter(Boolean))];
     info.append(el('h3', '', 'Peças selecionadas'), el('b', 'tt', els.length + ' peças'));
@@ -1300,7 +1304,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1334,6 +1338,7 @@ async function openProject(file) {
   if (p.filtrosAtivos) actFilt = { ativ: '', ativ3d: false, peca: '', acao: 'mostrar', ...p.filtrosAtivos };
   if (p.filtros || p.filtrosAtivos) { saveFilters(); fillFilterSelects(); }
   if (p.corPorPropriedade) { cprof = { ...cprof, ...p.corPorPropriedade }; saveCprof(); }
+  if (Array.isArray(p.dadosExternos)) { extData = p.dadosExternos; saveExt(); }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
@@ -2132,7 +2137,7 @@ addEventListener('keydown', e => { if (e.key === 'F1' && e.ctrlKey) { e.preventD
 setRibbonCollapsed(localStorage.getItem('p4d-rbcol-v1') === '1');
 const CMD = {
   openPrj: () => $('fPrj').click(), savePrj: () => saveProject(), openModels: () => $('fFbx').click(), openSched: () => $('fXer').click(),
-  delObj: delPrim, walk: () => walk ? endWalk() : startWalk(), revTab: () => setBottom('rev'), vpSave: () => { if (!elements.length) { status('Abra um modelo antes'); return; } const v = newVp(); saveVps(); vpSel = v.id; setBottom('vp'); status(`${v.nome} salvo`); }, redline: () => redl ? endRedline() : startRedline(), vpTab: () => setBottom('vp'), cprof: () => openCprof(), cprofTgl: () => { cprof.on = !cprof.on; cpApply(); }, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
+  delObj: delPrim, extData: () => openExt(), walk: () => walk ? endWalk() : startWalk(), revTab: () => setBottom('rev'), vpSave: () => { if (!elements.length) { status('Abra um modelo antes'); return; } const v = newVp(); saveVps(); vpSel = v.id; setBottom('vp'); status(`${v.nome} salvo`); }, redline: () => redl ? endRedline() : startRedline(), vpTab: () => setBottom('vp'), cprof: () => openCprof(), cprofTgl: () => { cprof.on = !cprof.on; cpApply(); }, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
   fLimpar: () => { setFilters({ ativ: '', peca: '' }); if (query) { query = ''; $('q').value = ''; renderGantt(); } }, video: () => openVideo(), animTab: () => setBottom('anim'), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
   fit: () => { if (elements.length) fit(); }, clearSel: () => clearSel(),
   crit: () => { showCrit = !showCrit; document.querySelectorAll('[data-toggle=crit]').forEach(b => b.classList.toggle('on', showCrit)); renderGantt(); },
@@ -3271,6 +3276,70 @@ view.addEventListener('pointermove', e => { if (!walk || !wDrag) return; walk.ya
 view.addEventListener('pointerup', () => { wDrag = null; });
 $('walkExit').onclick = endWalk;
 $('wAv').onchange = () => { dirty = true; };
+// ---------- dados externos do Excel ligados às peças (como o Data Tools do Navisworks) ----------
+let extData = jget('p4d-ext-v1', []), extVer = 0, extTmp = null; // [{ id, nome, arquivo, campo, cols, linhas: { chave: [valores] }, chaveCol }]
+const saveExt = () => { try { jset('p4d-ext-v1', extData); } catch { status('Dados externos grandes demais para guardar no navegador: salve o projeto (.p4d)'); } };
+const extNorm = v => String(v ?? '').trim().toLowerCase();
+const extKeyOf = (e, campo) => campo === '@tag' ? e.info?.tag : campo === '@guid' ? e.info?.guid : campo === '@name' ? e.info?.name : e.props?.[campo.replace(/^p:/, '')];
+function applyExt() { // põe (ou tira) as colunas das planilhas nas propriedades das peças
+  for (const e of elements) {
+    if (e._extKeys) { for (const k of e._extKeys) delete e.props[k]; e._extKeys = null; }
+    for (const src of extData) {
+      const row = src.linhas[extNorm(extKeyOf(e, src.campo))]; if (!row) continue;
+      e.props ||= {}; e._extKeys ||= [];
+      src.cols.forEach((c, j) => { if (j === src.chaveCol || !c) return; const k = `${src.nome} - ${c}`; e.props[k] = row[j]; e._extKeys.push(k); });
+    }
+  }
+  extVer++;
+}
+function extCount(src) { let n = 0; for (const e of elements) if (src.linhas[extNorm(extKeyOf(e, src.campo))]) n++; return n; }
+function openExt() { extTmp = null; $('extForm').hidden = true; renderExt(); if (!$('extDlg').open) $('extDlg').showModal(); }
+function renderExt() {
+  $('extList').innerHTML = extData.length ? extData.map((s, i) => `<div class="cpv"><span title="${esc(s.arquivo)}"><b>${esc(s.nome)}</b> · ${esc(s.arquivo)} · ${Object.keys(s.linhas).length} linhas · chave ${esc(s.cols[s.chaveCol] || '')} = ${esc(s.campo === '@tag' ? 'Tag' : s.campo === '@guid' ? 'GUID' : s.campo === '@name' ? 'Nome' : s.campo.replace(/^p:/, ''))}</span><small>${extCount(s)} peças</small><button type="button" data-xd="${i}" title="Desligar">×</button></div>`).join('') : '<p class="vazio">Nenhuma planilha ligada.</p>';
+}
+$('extList').addEventListener('click', e => { const i = e.target.dataset.xd; if (i == null) return; extData.splice(+i, 1); saveExt(); applyExt(); renderExt(); showInfo(); paint(); });
+$('extPick').onclick = async () => { if (isDesktop) { const [f] = await pickFiles('Ligar planilha', 'Planilha', ['xlsx', 'csv'], false); if (f) readExt(f); } else $('fExt').click(); };
+$('fExt').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) readExt(f); };
+async function readExt(file) {
+  try {
+    const buf = await file.arrayBuffer();
+    let sheets;
+    if (/\.xlsx$/i.test(file.name)) sheets = await readXlsx(buf);
+    else { let txt; try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { txt = new TextDecoder('windows-1252').decode(buf); } sheets = [{ name: 'CSV', rows: readCsv(txt) }]; }
+    extTmp = { arquivo: file.name, sheets };
+    $('extAba').innerHTML = sheets.map((s, i) => `<option value="${i}">${esc(s.name)}</option>`).join('');
+    $('extNome').value = file.name.replace(/\.[^.]+$/, '');
+    const fl = [['@tag', 'Tag'], ['@guid', 'GUID'], ['@name', 'Nome da peça'], ...propNames(elements).filter(([k]) => !k.startsWith('@')).slice(0, 200).map(([k]) => ['p:' + k, k])];
+    $('extCampo').innerHTML = fl.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+    extSheet(); $('extForm').hidden = false;
+  } catch (err) { status(`Erro ao ler ${file.name}: ${err.message}`); }
+}
+function extSheet() { // acha a linha do título (a primeira com 2 ou mais células) e sugere a coluna chave
+  const rows = extTmp.sheets[+$('extAba').value].rows, hi = Math.max(0, rows.findIndex(r => r.filter(c => String(c).trim()).length >= 2));
+  $('extHead').value = hi + 1; extHeadCols();
+}
+function extHeadCols() {
+  const rows = extTmp.sheets[+$('extAba').value].rows, head = rows[(+$('extHead').value || 1) - 1] || [];
+  $('extKey').innerHTML = head.map((c, i) => `<option value="${i}">${esc(String(c).trim() || 'coluna ' + (i + 1))}</option>`).join('');
+  const k = head.findIndex(c => /tag|guid|c[oó]d|chave|id\b/i.test(String(c))); if (k >= 0) $('extKey').value = k;
+  if (/guid/i.test(String(head[k] ?? ''))) $('extCampo').value = '@guid'; else if (/tag/i.test(String(head[k] ?? ''))) $('extCampo').value = '@tag';
+  extPreview();
+}
+function extBuild() {
+  const rows = extTmp.sheets[+$('extAba').value].rows, hi = (+$('extHead').value || 1) - 1, kc = +$('extKey').value;
+  const cols = (rows[hi] || []).map((c, i) => String(c).trim() || `coluna ${i + 1}`), linhas = {};
+  for (const r of rows.slice(hi + 1)) { const k = extNorm(r[kc]); if (k && !linhas[k]) linhas[k] = cols.map((_, j) => r[j] ?? ''); }
+  return { id: 'x' + Date.now().toString(36), nome: $('extNome').value.trim() || extTmp.arquivo, arquivo: extTmp.arquivo, campo: $('extCampo').value, chaveCol: kc, cols, linhas };
+}
+function extPreview() {
+  if (!extTmp) return; const src = extBuild(), keys = Object.keys(src.linhas), hit = new Set();
+  let n = 0; for (const e of elements) { const k = extNorm(extKeyOf(e, src.campo)); if (src.linhas[k]) { n++; hit.add(k); } }
+  $('extPrev').textContent = `${keys.length} linhas na planilha · ${hit.size} acharam peça · ${n} peças recebem ${src.cols.length - 1} propriedade(s)`;
+}
+$('extAba').onchange = extSheet; $('extHead').oninput = extHeadCols; $('extKey').onchange = extPreview; $('extCampo').onchange = extPreview;
+$('extOk').onclick = () => { if (!extTmp) return; const s = extBuild(); extData.push(s); extTmp = null; saveExt(); applyExt(); $('extForm').hidden = true; renderExt(); showInfo(); paint(); status(`Planilha ${s.arquivo} ligada: ${extCount(s)} peças receberam os dados`); };
+$('extCancel').onclick = () => { extTmp = null; $('extForm').hidden = true; };
+$('extClose').onclick = () => $('extDlg').close();
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();
