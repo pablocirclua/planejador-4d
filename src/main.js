@@ -1132,6 +1132,7 @@ function showInfo() {
     info.append(dlOf([['Código', t.code], ['Início', fmt(t.start)], ['Término', fmt(t.end)], ['Duração', dias(t.dur) + (durEdits.has(t.code) ? ' (editada; original ' + dias(t.dur0) + ')' : '')],
       ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)]]));
     info.append(profSel('Tipo de atividade', [t], profiles.get(t.code) || 'build'));
+    logicPanel(t, info, el, btn);
     { // avanço físico
       const pe = progEdits.get(t.code) || {};
       const isoDay = s => s ? String(s).slice(0, 10) : '';
@@ -1188,6 +1189,7 @@ function showInfo() {
     const a = agg.get(selWbs) || {};
     info.append(el('h3', '', 'Grupo da EAP'), el('b', 'tt', selWbs.name));
     info.append(dlOf([['Código', selWbs.short], ['Início', isFinite(a.st) ? fmt(new Date(a.st)) : ''], ['Término', isFinite(a.en) ? fmt(new Date(a.en)) : ''], ['Atividades', String(a.tk || 0)], ['Peças ligadas', String(a.n || 0)]]));
+    wbsLogicPanel(selWbs, info, el, btn);
     const ts = []; const walk = w => { ts.push(...w.tasks); w.kids.forEach(walk); }; walk(selWbs);
     const kinds = new Set(ts.map(t => profiles.get(t.code) || 'build'));
     info.append(profSel('Tipo de todas as atividades do grupo', ts, kinds.size === 1 ? [...kinds][0] : ''));
@@ -1285,6 +1287,7 @@ async function handle(list) {
     }
     catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
     expanded = new Set(); selTask = null; cpmInfo = null; loaded.schedule = { name: f.name, path: f.path || null };
+    applyLogic();
     try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
     updBaseUi();
   }
@@ -1311,7 +1314,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1347,6 +1350,7 @@ async function openProject(file) {
   if (p.corPorPropriedade) { cprof = { ...cprof, ...p.corPorPropriedade }; saveCprof(); }
   if (Array.isArray(p.dadosExternos)) { extData = p.dadosExternos; saveExt(); }
   if (Array.isArray(p.desenhos2d)) { plans2d = new Map(p.desenhos2d); save2d(); }
+  if (p.logica) { logic = { ...LOGIC0(), ...p.logica }; newTaskObjs.clear(); saveLogic(); if (xer) { applyLogic(); } }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
@@ -2351,7 +2355,7 @@ async function reportXlsx() {
   try { const path = await saveBytes(`fv-planner-4d-${d}.xlsx`, bytes, 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()} (${sheets.map(s => `${s.name} ${s.rows.length}`).join(', ')})` : 'Exportação cancelada'); }
   catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
 }
-if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; } };
+if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, pickTask: code => { selTask = xer.tasks.find(t => t.code === code); selWbs = null; renderGantt(); showInfo(); return !!selTask; }, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; } };
 $('giroObj').addEventListener('change', e => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.giro = +e.target.value || 0; savePlace(g, false); paint(); status(`${g.name}: gira ${g.userData.giro}° durante a atividade`); });
 // ---------- histograma de recursos ----------
 const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
@@ -3536,6 +3540,141 @@ $('p2dClose').onclick = () => $('p2dDlg').close();
 $('f2d').onchange = e => { handle(e.target.files); e.target.value = ''; };
 if (isDesktop) $('f2d').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir desenho 2D', 'Desenho 2D', ['dxf', 'pdf', 'png', 'jpg', 'jpeg'], true)); };
 Object.assign(CMD, { open2d: () => $('f2d').click(), view2d: view2dTop, area2d: () => start2d('area'), scale2d: () => start2d('escala'), areas2d: () => { render2dList(); $('p2dDlg').showModal(); } });
+// ---------- edição da lógica do cronograma (como no Synchro): atividades novas, excluídas, nomes, calendários e vínculos ----------
+// As edições ficam por cima do arquivo (XER/XML): reabrir o cronograma reaplica tudo. Ficam no navegador e no projeto (.p4d "logica").
+const LOGIC0 = () => ({ projeto: '', novas: [], removidas: [], nomes: {}, cals: {}, predAdd: [], predDel: [] });
+let logic = { ...LOGIC0(), ...jget('p4d-logic-v1', {}) };
+const saveLogic = () => jset('p4d-logic-v1', logic);
+const newTaskObjs = new Map(); // código -> objeto da atividade nova (o mesmo objeto entre recálculos)
+const logicEmpty = () => !logic.novas.length && !logic.removidas.length && !Object.keys(logic.nomes).length && !Object.keys(logic.cals).length && !logic.predAdd.length && !logic.predDel.length;
+function applyLogic() {
+  if (!xer) return;
+  if (!xer._o) xer._o = { tasks: xer.tasks.slice(), preds: new Map(xer.tasks.map(t => [t.id, t.preds.slice()])), names: new Map(xer.tasks.map(t => [t.id, t.name])), cals: new Map(xer.tasks.map(t => [t.id, t.clndr])), wbsTasks: new Map([...xer.wbs.values()].map(w => [w.id, w.tasks.slice()])) };
+  const O = xer._o, proj = xer.project || '';
+  if (logic.projeto && logic.projeto !== proj) { if (!logicEmpty()) status(`As edições de lógica guardadas são do projeto ${logic.projeto}: não foram aplicadas`); return; }
+  const rem = new Set(logic.removidas);
+  const tasks = O.tasks.filter(t => !rem.has(t.code));
+  for (const n of logic.novas) {
+    if (rem.has(n.code)) continue;
+    let t = newTaskObjs.get(n.code);
+    if (!t) { t = { id: 'new:' + n.code, code: n.code, start: null, end: null, pct: 0, as: null, ae: null, status: 'TK_NotStart', preds: [], isNew: true }; newTaskObjs.set(n.code, t); }
+    Object.assign(t, { name: n.name, wbs: n.wbs, type: n.type || 'TT_Task', clndr: n.clndr || xer.defaultCal, dur0: n.type === 'TT_Mile' || n.type === 'TT_FinMile' ? 0 : n.dur, durTotal: n.dur });
+    tasks.push(t);
+  }
+  const byCode = new Map(tasks.map(t => [t.code, t])), byId = new Map(tasks.map(t => [t.id, t]));
+  const del = new Set(logic.predDel.map(d => d.de + '>' + d.para));
+  for (const t of tasks) {
+    if (!t.isNew) { t.name = logic.nomes[t.code] ?? O.names.get(t.id); t.clndr = logic.cals[t.code] ?? O.cals.get(t.id); }
+    else if (logic.nomes[t.code]) t.name = logic.nomes[t.code];
+    if (t.isNew && logic.cals[t.code]) t.clndr = logic.cals[t.code];
+    t.preds = (O.preds.get(t.id) || []).filter(p => { const pt = byId.get(p.id); return pt && !del.has(pt.code + '>' + t.code); });
+  }
+  for (const a of logic.predAdd) {
+    const s = byCode.get(a.para), p = byCode.get(a.de); if (!s || !p) continue;
+    s.preds = s.preds.filter(q => q.id !== p.id); s.preds.push({ id: p.id, type: a.tipo, lag: a.lag || 0, added: true });
+  }
+  xer.tasks = tasks;
+  for (const w of xer.wbs.values()) w.tasks = (O.wbsTasks.get(w.id) || []).filter(t => !rem.has(t.code)).concat(tasks.filter(t => t.isNew && t.wbs === w.id));
+}
+function logicChanged(msg) {
+  logic.projeto = xer?.project || ''; saveLogic(); applyLogic();
+  try { runCpm(); } catch (err) { console.error(err); }
+  relink(); renderGantt(); showInfo();
+  if (msg) status(msg + (cpmInfo?.loops ? ` · atenção: ${cpmInfo.loops} atividade(s) num ciclo de vínculos` : ''));
+}
+const succsOf = t => xer.tasks.filter(s => s.preds.some(p => p.id === t.id));
+function addPred(de, para, tipo = 'FS', lag = 0) {
+  logic.predDel = logic.predDel.filter(d => !(d.de === de && d.para === para));
+  logic.predAdd = logic.predAdd.filter(a => !(a.de === de && a.para === para));
+  logic.predAdd.push({ de, para, tipo, lag });
+}
+function delPred(de, para) {
+  const wasAdded = logic.predAdd.some(a => a.de === de && a.para === para);
+  logic.predAdd = logic.predAdd.filter(a => !(a.de === de && a.para === para));
+  const t = xer._o?.tasks.find(x => x.code === para), p = xer._o?.tasks.find(x => x.code === de);
+  if (t && p && (xer._o.preds.get(t.id) || []).some(q => q.id === p.id)) logic.predDel.push({ de, para });
+  return wasAdded;
+}
+function nextCode(base) { // código novo a partir do código vizinho: PN01-A1000 -> PN01-A1010, senão "<base>-N1"
+  const have = new Set(xer.tasks.map(t => t.code).concat(logic.novas.map(n => n.code)));
+  const m = /^(.*?)(\d+)$/.exec(base || '');
+  if (m) { const w = m[2].length; for (let n = +m[2] + 10, i = 0; i < 1000; n += 10, i++) { const c = m[1] + String(n).padStart(w, '0'); if (!have.has(c)) return c; } }
+  for (let i = 1; ; i++) { const c = (base || 'NOVA') + '-N' + i; if (!have.has(c)) return c; }
+}
+function newTask(wbsId, after) {
+  const code = nextCode(after?.code || (xer.wbs.get(wbsId)?.short ? xer.wbs.get(wbsId).short + '-A1000' : 'A1000'));
+  logic.novas.push({ code, name: 'Nova atividade', wbs: wbsId, dur: 5 * 480, clndr: after?.clndr || xer.defaultCal, type: 'TT_Task' });
+  if (after) addPred(after.code, code, 'FS', 0);
+  expanded.add(wbsId);
+  logicChanged(`Atividade ${code} criada${after ? ' depois de ' + after.code : ''}`);
+  const t = xer.tasks.find(x => x.code === code); selTask = t; selWbs = null; selected = new Set(); renderGantt(); showInfo();
+  gantt?.scrollToKey('t:' + t.id);
+}
+function delTask(t) {
+  if (t.isNew) logic.novas = logic.novas.filter(n => n.code !== t.code); else logic.removidas.push(t.code);
+  logic.predAdd = logic.predAdd.filter(a => a.de !== t.code && a.para !== t.code);
+  durEdits.delete(t.code); durStore.set(durEdits);
+  selTask = null; logicChanged(`Atividade ${t.code} excluída`);
+}
+function logicPanel(t, info, el, btn) {
+  const dias = m => (m / 480).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  info.append(el('h3', '', 'Lógica'));
+  const row = el('div', 'durrow');
+  const ln = el('label', '', 'Nome'), inN = el('input'); inN.value = t.name; inN.id = 'lgName'; inN.style.width = '100%'; ln.style.flex = '1 1 100%'; ln.append(inN); row.append(ln);
+  inN.onchange = () => { const v = inN.value.trim(); if (!v || v === t.name) return; if (t.isNew) { const n = logic.novas.find(x => x.code === t.code); if (n) n.name = v; } else logic.nomes[t.code] = v; logicChanged(`Nome de ${t.code} alterado`); };
+  const ld = el('label', '', 'Duração (d)'), inD = el('input'); inD.type = 'number'; inD.min = '0'; inD.step = 'any'; inD.value = dias(t.dur || 0).replace(',', '.'); inD.id = 'lgDur'; inD.style.width = '80px'; ld.append(inD); row.append(ld);
+  inD.onchange = () => { const v = parseFloat(inD.value); if (!(v >= 0)) return; setDur(t, Math.round(v * 480) === t.dur0 ? null : Math.round(v * 480)); };
+  const lc = el('label', '', 'Calendário'), sc = el('select'); sc.id = 'lgCal';
+  for (const [id, c] of xer.calendars || []) sc.append(new Option(c.clndr_name || c.name || id, id));
+  sc.value = t.clndr || xer.defaultCal || ''; lc.append(sc); row.append(lc);
+  sc.onchange = () => { logic.cals[t.code] = sc.value; logicChanged(`Calendário de ${t.code} alterado`); };
+  const lt = el('label', '', 'Tipo'), st = el('select'); st.id = 'lgType';
+  [['TT_Task', 'Atividade'], ['TT_Mile', 'Marco de início'], ['TT_FinMile', 'Marco de término']].forEach(([v, n]) => st.append(new Option(n, v)));
+  st.value = /Mile/.test(t.type || '') ? t.type : 'TT_Task'; st.disabled = !t.isNew; st.title = t.isNew ? '' : 'O tipo das atividades do arquivo muda no P6';
+  st.onchange = () => { const n = logic.novas.find(x => x.code === t.code); if (n) { n.type = st.value; logicChanged(`Tipo de ${t.code} alterado`); } };
+  lt.append(st); row.append(lt);
+  info.append(row);
+  const byId = new Map(xer.tasks.map(x => [x.id, x]));
+  const list = (titulo, rows, isPred) => {
+    info.append(el('h3', '', titulo));
+    const tb = el('table', 'rs lgt'); tb.innerHTML = '<tr><th>Atividade</th><th>Tipo</th><th class="n">Defasagem (d)</th><th></th></tr>';
+    for (const { other, p } of rows) {
+      const tr = tb.insertRow(); const c0 = tr.insertCell(); c0.textContent = other.code + ' ' + other.name; c0.title = other.name; c0.style.cursor = 'pointer';
+      c0.onclick = () => { selTask = other; selected = new Set(linkCount.get(other) || []); renderGantt(); gantt?.scrollToKey('t:' + other.id); paint(); showInfo(); };
+      const ts = el('select'); ['FS', 'SS', 'FF', 'SF'].forEach(k => ts.append(new Option(k === 'FS' ? 'TI (FS)' : k === 'SS' ? 'II (SS)' : k === 'FF' ? 'TT (FF)' : 'IT (SF)', k))); ts.value = p.type || 'FS';
+      const lg = el('input'); lg.type = 'number'; lg.step = 'any'; lg.value = String((p.lag || 0) / 480); lg.style.width = '64px';
+      const de = isPred ? other.code : t.code, para = isPred ? t.code : other.code;
+      const upd = () => { addPred(de, para, ts.value, Math.round((parseFloat(lg.value) || 0) * 480)); logicChanged(`Vínculo ${de} → ${para} alterado`); };
+      ts.onchange = upd; lg.onchange = upd;
+      tr.insertCell().append(ts); const c2 = tr.insertCell(); c2.className = 'n'; c2.append(lg);
+      const x = el('button', '', '×'); x.title = 'Excluir vínculo'; x.onclick = () => { delPred(de, para); logicChanged(`Vínculo ${de} → ${para} excluído`); };
+      tr.insertCell().append(x);
+    }
+    if (!rows.length) { const tr = tb.insertRow(), c = tr.insertCell(); c.colSpan = 4; c.textContent = 'nenhuma'; c.className = 'fprev'; }
+    info.append(tb);
+    const add = el('div', 'durrow'), lab = el('label', '', isPred ? 'Adicionar predecessora (código)' : 'Adicionar sucessora (código)'), inp = el('input');
+    inp.setAttribute('list', 'lgCodes'); inp.id = isPred ? 'lgAddPred' : 'lgAddSucc'; lab.append(inp); add.append(lab);
+    add.append(btn('Adicionar', () => {
+      const o = xer.tasks.find(x => x.code.toLowerCase() === inp.value.trim().toLowerCase());
+      if (!o) { status(`Atividade ${inp.value} não encontrada`); return; } if (o === t) { status('A atividade não pode depender dela mesma'); return; }
+      isPred ? addPred(o.code, t.code) : addPred(t.code, o.code); logicChanged(isPred ? `${o.code} agora é predecessora de ${t.code}` : `${o.code} agora é sucessora de ${t.code}`);
+    }));
+    info.append(add);
+  };
+  list('Predecessoras', t.preds.map(p => ({ other: byId.get(p.id), p })).filter(r => r.other), true);
+  list('Sucessoras', succsOf(t).map(s => ({ other: s, p: s.preds.find(p => p.id === t.id) })), false);
+  let dl = $('lgCodes'); if (!dl) { dl = document.createElement('datalist'); dl.id = 'lgCodes'; document.body.append(dl); }
+  if (dl._n !== xer.tasks.length || dl._x !== xer) { dl.innerHTML = ''; const frag = document.createDocumentFragment(); for (const x of xer.tasks.slice(0, 40000)) { const o = document.createElement('option'); o.value = x.code; o.label = x.name; frag.append(o); } dl.append(frag); dl._n = xer.tasks.length; dl._x = xer; }
+  const acts = el('div', 'durrow');
+  acts.append(btn('Nova atividade depois desta', () => newTask(t.wbs, t)));
+  acts.append(btn('Excluir atividade', () => { const b = acts.querySelector('.danger'); if (b.dataset.ok) delTask(t); else { b.dataset.ok = 1; b.textContent = 'Clique de novo para excluir'; } }));
+  acts.lastChild.className = 'danger';
+  info.append(acts);
+  if (!logicEmpty()) { const r = el('div', 'durrow'); r.append(btn('Desfazer todas as edições de lógica', () => { logic = LOGIC0(); newTaskObjs.clear(); logicChanged('Lógica do arquivo restaurada'); })); info.append(r); }
+}
+function wbsLogicPanel(w, info, el, btn) {
+  const r = el('div', 'durrow'); r.append(btn('Nova atividade nesta EAP', () => newTask(w.id, null))); info.append(r);
+}
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();
