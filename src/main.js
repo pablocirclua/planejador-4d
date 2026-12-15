@@ -1389,7 +1389,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], fvCustos, medicaoPecas: [...medicao], pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1429,6 +1429,7 @@ async function openProject(file) {
   if (p.cenarios?.lista) { scen = p.cenarios; saveScen(); fillScen(); }
   if (p.nivelamento) { lev = { on: false, limites: {}, ...p.nivelamento }; jset('p4d-lev-v1', lev); }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
+  if (Array.isArray(p.bookHistorico)) { bookHist = p.bookHistorico; jset('p4d-book-v1', bookHist); }
   if (Array.isArray(p.medicaoPecas)) { medicao = new Map(p.medicaoPecas); saveMed(); }
   if (p.fvCustos !== undefined) { fvCustos = p.fvCustos; try { jset('p4d-fvc-v1', fvCustos); } catch {} }
   if (Array.isArray(p.sequenciaIgnorar)) { seqIgn = new Set(p.sequenciaIgnorar); jset('p4d-seqign-v1', [...seqIgn]); seqRes = null; }
@@ -4059,6 +4060,117 @@ function renderSuite() {
 Object.assign(CMD, { fvcBase: expCustosBase, fvcAvanco: expCustosAvanco, fvcImp: openCustos, fvcDel: () => { fvCustos = null; localStorage.removeItem('p4d-fvc-v1'); showInfo(); paint(); renderSuite(); status('Resultado do FV Custos removido'); }, capexDes: expCapexDesembolso });
 document.querySelector('.rb-tabs button[data-tab="suite"]')?.addEventListener('click', renderSuite);
 renderSuite();
+
+// ---------- book de avanço mensal (PDF executivo) ----------
+let bookHist = jget('p4d-book-v1', []); // [{ data, termino, fisPlan, fisReal, custoReal, atrasadas, criticas, seq }]
+async function bookPdf() {
+  if (!xer) { status('Abra o cronograma antes de gerar o book'); return; }
+  status('Gerando o book de avanço…'); await tick();
+  const ds = dataStatus() || new Date(), at = +ds, base = curBase(), title = xer.project || loaded.schedule?.name || 'Projeto';
+  const P = new Pdf(842, 595), M0 = 28, R = 842 - 28, mag = '#EC008B', gr = '#4D4D4F', su = '#6D6E71', logo = logoJpeg();
+  const mesTxt = ds.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const header = sub => {
+    if (logo) P.image(logo.jpg, logo.w, logo.h, M0, 16, 38 * logo.w / logo.h, 38);
+    const x = M0 + (logo ? 38 * logo.w / logo.h + 14 : 0);
+    P.text(x, 32, 'Book de avanço · ' + mesTxt + (sub ? ' · ' + sub : ''), { size: 15, bold: true, color: gr });
+    P.text(x, 48, `${title} · data de status ${dd(ds)}${base ? ' · linha de base ' + base.nome : ''}`, { size: 9, color: su, maxW: R - x });
+    P.rect(M0, 60, R - M0, 2.5, mag);
+  };
+  // pesos: custo da atividade, senão duração
+  const ts = xer.tasks.filter(t => t.start && t.end && !/Mile/i.test(t.type || ''));
+  const w = t => taskCost.get(t.code) || Math.max(1, (t.durTotal ?? t.dur0 ?? t._dur ?? 480));
+  const W = ts.reduce((a, t) => a + w(t), 0) || 1;
+  const lin = (m, a, b) => m <= a ? 0 : m >= b ? 1 : (m - a) / Math.max(1, b - a);
+  const planAt = m => base ? ts.reduce((a, t) => { const d = base.datas[t.code]; return a + w(t) * (d ? lin(m, +fromMin(d[0]), +fromMin(d[1])) : lin(m, +t.start, +t.end)); }, 0) / W : null;
+  const realNow = ts.reduce((a, t) => a + w(t) * Math.min(100, t.pctEff || 0) / 100, 0) / W;
+  const prevAt = m => ts.reduce((a, t) => { const p = Math.min(100, t.pctEff || 0) / 100; if (p >= 1) return a + w(t); const s0 = Math.max(+t.start, at); return a + w(t) * (p + (1 - p) * lin(m, s0, +t.end)); }, 0) / W;
+  const fim = xer.tasks.reduce((m, t) => t.end && (!m || t.end > m) ? t.end : m, null);
+  const late = base ? ts.filter(t => { const b = base.datas[t.code]; return b && +t.end - +fromMin(b[1]) > DAY / 2; }) : [];
+  const custoReal = taskCost.size ? [...taskCost].reduce((a, [c, v]) => { const t = taskByCode(c); return a + (t ? v * Math.min(100, t.pctEff || 0) / 100 : 0); }, 0) : null;
+  const seqAb = seqRes ? seqRes.grupos.filter(g => !seqIgn.has(g.k)).length : null;
+  const atual = { data: isoD(ds), termino: fim ? isoD(fim) : '', fisPlan: planAt(at), fisReal: realNow, custoReal, atrasadas: base ? late.length : null, criticas: xer.tasks.filter(t => t.critical).length, seq: seqAb };
+  const ant = [...bookHist].filter(h => h.data < atual.data).sort((a, b) => a.data < b.data ? 1 : -1)[0] || null;
+  // imagens: planejado (linha de base) x realizado na data de status, e o próximo mês
+  const keep = { simMode, split, cur, sel: selected };
+  const shot = async (modo, t) => { simMode = modo; split = false; relink(); cur = t; updLegend(); paint(); await tick(); return snapJpeg(1200, 900); };
+  let imgs = [], prox = null;
+  if (elements.some(e => e.start)) {
+    try {
+      imgs.push([base ? 'Planejado na linha de base' : 'Planejado (cronograma atual)', await shot(base ? 'base' : 'atual', at)]);
+      imgs.push(['Realizado (avanço até a data de status)', await shot('real', at)]);
+      const lkS = elements.filter(e => e.start).map(e => +e.start), ini3d = lkS.length ? Math.min(...lkS) : at;
+      prox = at + 30 * DAY < ini3d ? { t: ini3d + 30 * DAY, inicio: true } : { t: at + 30 * DAY, inicio: false };
+      imgs.push([(prox.inicio ? 'Primeiro mês de montagem: ' : 'Próximo mês: planejado para ') + dd(new Date(prox.t)), await shot('atual', prox.t)]);
+    } finally { simMode = keep.simMode; split = keep.split; cur = keep.cur; selected = keep.sel; relink(); updLegend(); paint(); }
+  }
+  // página 1: indicadores e comparação com o mês anterior
+  header();
+  const pctT = v => v == null ? '—' : (Math.round(v * 1000) / 10).toLocaleString('pt-BR') + '%';
+  const delta = (v, a, fmtD) => a == null || v == null ? '' : fmtD(v, a);
+  const kp = [
+    ['Avanço físico', pctT(atual.fisReal), `${base ? 'planejado ' + pctT(atual.fisPlan) + ' · desvio ' + pctT(atual.fisReal - atual.fisPlan) : 'sem linha de base'}${ant ? ' · no mês: +' + pctT(atual.fisReal - ant.fisReal) : ''}`],
+    ['Término previsto', fmt(fim), ant?.termino && fim ? (() => { const d = Math.round((+fim - +new Date(ant.termino + 'T00:00')) / DAY); return d ? `${d > 0 ? '+' : ''}${d} dias em relação ao mês anterior` : 'igual ao mês anterior'; })() : `${atual.criticas} atividades no caminho crítico`],
+  ];
+  if (base) kp.push(['Atividades atrasadas', String(late.length), delta(late.length, ant?.atrasadas, (v, a) => `${v - a >= 0 ? '+' : ''}${v - a} no mês`) || 'término depois da linha de base']);
+  if (custoReal != null) kp.push(['Custo realizado', brlK(custoReal), `de ${brlK([...taskCost.values()].reduce((a, v) => a + v, 0))} orçados${ant?.custoReal != null ? ' · no mês ' + brlK(custoReal - ant.custoReal) : ''}`]);
+  if (fvCustos) { const v = Object.values(fvCustos.ativ), sm = k => v.reduce((a, r) => a + (r[k] || 0), 0), ev = sm('ev'), ac = sm('ac'), pv = sm('pv'); kp.push(['FV Custos', `CPI ${n2(ac ? ev / ac : null)} · SPI ${n2(pv ? ev / pv : null)}`, `EV ${brlK(ev)} · AC ${brlK(ac)}${fvCustos.data ? ' · ' + dd(new Date(fvCustos.data + 'T00:00')) : ''}`]); }
+  if (probRes?.prazo) kp.push(['Risco (FV Riscos)', 'P80 ' + fmt(isoDate(probRes.prazo.p80)), `P50 ${fmt(isoDate(probRes.prazo.p50))} · P90 ${fmt(isoDate(probRes.prazo.p90))}`]);
+  if (seqAb != null) kp.push(['Sequência construtiva', `${seqAb} problema(s)`, 'peças que começam antes do apoio terminar']);
+  const kw = (R - M0 - 3 * 12) / 4;
+  kp.slice(0, 8).forEach(([a, b, c], i) => {
+    const x = M0 + (i % 4) * (kw + 12), y = 76 + Math.floor(i / 4) * 82;
+    P.rect(x, y, kw, 72, '#ffffff', '#e3e3e6'); P.rect(x, y, 4, 72, mag);
+    P.text(x + 14, y + 18, a.toUpperCase(), { size: 8, bold: true, color: su });
+    P.text(x + 14, y + 42, b, { size: 15, bold: true, color: '#111111', maxW: kw - 22 });
+    P.text(x + 14, y + 60, c, { size: 8, color: su, maxW: kw - 22 });
+  });
+  // curva S física
+  const cy = 76 + Math.ceil(Math.min(8, kp.length) / 4) * 82 + 10, ch = 572 - cy - 24, cx0 = M0 + 34, cx1 = R - 120;
+  const tA = Math.min(...ts.map(t => +t.start), base ? Math.min(...Object.values(base.datas).map(d => +fromMin(d[0]))) : Infinity), tB = Math.max(+fim, base ? Math.max(...Object.values(base.datas).map(d => +fromMin(d[1]))) : 0);
+  const X = m => cx0 + (m - tA) / Math.max(1, tB - tA) * (cx1 - cx0), Y = v => cy + ch - v * ch;
+  P.text(M0, cy - 2, 'Curva S de avanço físico' + (taskCost.size ? ' (peso = custo)' : ' (peso = duração)'), { size: 11, bold: true, color: gr });
+  for (let k = 0; k <= 4; k++) { P.line(cx0, Y(k / 4), cx1, Y(k / 4), '#ececef'); P.text(cx0 - 4, Y(k / 4) + 3, k * 25 + '%', { size: 7, color: su, align: 'right' }); }
+  for (let y = new Date(tA).getFullYear() + 1; y <= new Date(tB).getFullYear(); y++) { const m = +new Date(y, 0, 1); P.line(X(m), cy + 8, X(m), cy + ch, '#ececef'); P.text(X(m), cy + ch + 10, String(y), { size: 7, color: su, align: 'center' }); }
+  const serie = (f, a, b, cor, lw) => { let p0 = null; const n = 80; for (let i = 0; i <= n; i++) { const m = a + (b - a) * i / n, v = f(m); if (v == null) continue; const p = [X(m), Y(v)]; if (p0) P.line(p0[0], p0[1], p[0], p[1], cor, lw); p0 = p; } };
+  if (base) serie(planAt, tA, tB, '#2563eb', 1.4);
+  serie(prevAt, at, +fim, '#EC008B', 1.4);
+  const reais = [...bookHist.filter(h => h.data < atual.data), atual].sort((a, b) => a.data < b.data ? -1 : 1);
+  let rp = null; for (const h of reais) { const p = [X(+new Date(h.data + 'T00:00')), Y(h.fisReal)]; if (rp) P.line(rp[0], rp[1], p[0], p[1], '#16a34a', 1.8); P.rect(p[0] - 2, p[1] - 2, 4, 4, '#16a34a'); rp = p; }
+  P.line(X(at), cy + 8, X(at), cy + ch, '#c81e1e', 0.8); P.text(X(at) + 3, cy + 16, 'data de status', { size: 7, color: '#c81e1e' });
+  const leg = [[base ? 'Planejado (linha de base)' : null, '#2563eb'], ['Previsto (cronograma atual)', '#EC008B'], ['Realizado (books)', '#16a34a']].filter(l => l[0]);
+  leg.forEach(([t, c], i) => { P.rect(cx1 + 14, cy + 20 + i * 16, 10, 3, c); P.text(cx1 + 28, cy + 24 + i * 16, t, { size: 7.5, color: gr, maxW: 90 }); });
+  // página 2: imagens 4D
+  if (imgs.length) {
+    P.page(); header('4D');
+    const iw = (R - M0 - 2 * 10) / 3, ih = iw * 0.75;
+    imgs.forEach(([t, sn], i) => { const x = M0 + i * (iw + 10); P.text(x, 84, t, { size: 9.5, bold: true, color: gr, maxW: iw }); P.image(sn.jpg, sn.w, sn.h, x, 92, iw, ih); P.rect(x, 92, iw, ih, null, '#e3e3e6'); });
+    let y = 92 + ih + 24;
+    P.text(M0, y, 'Leitura das imagens', { size: 11, bold: true, color: gr }); y += 16;
+    const lk = elements.filter(e => e.start), feitasPlan = lk.filter(e => +e.end < at).length;
+    const medidas = [...medicao.values()].filter(m => m.pct >= 99.95).length;
+    for (const l of [`Planejado até ${dd(ds)}: ${feitasPlan} de ${lk.length} peças ligadas deveriam estar prontas.`, `Realizado: as cores mostram o avanço informado no cronograma${medicao.size ? `; ${medidas} peça(s) marcadas como construídas no modelo` : ''}.`, prox?.inicio ? `A montagem do modelo só começa em ${dd(new Date(prox.t - 30 * DAY))}; a 3ª imagem mostra o primeiro mês de montagem (${lk.filter(e => +e.start < prox.t).length} peças começam até ${dd(new Date(prox.t))}).` : `Próximo mês: ${lk.filter(e => +e.start >= at && +e.start < at + 30 * DAY).length} peças começam até ${dd(new Date(at + 30 * DAY))}.`, ...(elements.length > lk.length ? [`${elements.length - lk.length} peça(s) sem atividade aparecem na cor original do modelo.`] : [])]) { P.text(M0, y, '• ' + l, { size: 9, color: '#222222', maxW: R - M0 }); y += 14; }
+  }
+  // página 3: listas
+  P.page(); header('Pontos de atenção'); let y = 80;
+  const lista = (nome, itens) => {
+    if (!itens.length) return;
+    if (y > 520) { P.page(); header('Pontos de atenção'); y = 80; }
+    P.text(M0, y, nome, { size: 11, bold: true, color: gr }); y += 6;
+    itens.forEach((l, i) => { if (y > 560) { P.page(); header('Pontos de atenção (cont.)'); y = 80; } if (i % 2) P.rect(M0, y + 3, R - M0, 13, '#f6f6f7'); P.text(M0 + 4, y + 13, l, { size: 8, color: '#222222', maxW: R - M0 - 8 }); y += 13; });
+    y += 18;
+  };
+  if (base) lista(`Maiores atrasos em relação à linha de base (${late.length})`, late.map(t => [t, +t.end - +fromMin(base.datas[t.code][1])]).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([t, d]) => `${t.code} · ${t.name} · termina ${dd(t.end)} · +${Math.round(d / DAY)} dias`));
+  lista('Caminho crítico (próximas atividades)', xer.tasks.filter(t => t.critical && t.start).sort((a, b) => a.start - b.start).slice(0, 10).map(t => `${t.code} · ${t.name} · ${dd(t.start)} a ${dd(t.end)}`));
+  lista('Começam nos próximos 30 dias', ts.filter(t => +t.start > at && +t.start <= at + 30 * DAY).sort((a, b) => a.start - b.start).slice(0, 12).map(t => `${t.code} · ${t.name} · ${dd(t.start)}${linkCount.get(t)?.length ? ' · ' + linkCount.get(t).length + ' peças' : ''}`));
+  if (seqRes) lista('Sequência construtiva em aberto', seqRes.grupos.filter(g => !seqIgn.has(g.k)).slice(0, 8).map(g => `${g.cima} começa ${Math.round(g.dias)} dias antes de ${g.apoio} terminar (${g.pecasCima.size} peças sobre ${g.pecasApoio.size})`));
+  if (fvCustos) lista('Piores CPI (FV Custos)', Object.entries(fvCustos.ativ).filter(([, r]) => r.cpi != null && (r.ac || 0) > 0).sort((a, b) => a[1].cpi - b[1].cpi).slice(0, 8).map(([c, r]) => `${c} · ${taskByCode(c)?.name || ''} · CPI ${n2(r.cpi)} · SPI ${n2(r.spi)} · AC ${brlK(r.ac || 0)}`));
+  // rodapé e histórico
+  const n = P.pages.length, gen = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  P.pages.forEach((pg, i) => { P.cur = pg; P.line(M0, 572, R, 572, '#e3e3e6'); P.text(M0, 584, `FV Planner 4D · Future Vision Project Control · gerado em ${gen}`, { size: 7.5, color: su }); P.text(R, 584, `página ${i + 1} de ${n}`, { size: 7.5, color: su, align: 'right' }); });
+  bookHist = [...bookHist.filter(h => h.data !== atual.data), atual].sort((a, b) => a.data < b.data ? -1 : 1); jset('p4d-book-v1', bookHist);
+  await saveOut(`book-de-avanco-${slug(title)}-${atual.data}.pdf`, P.output(), 'PDF', 'pdf', `Book de avanço (${n} páginas; ${bookHist.length} mês(es) no histórico, guardado no projeto .p4d)`);
+}
+CMD.book = bookPdf;
 // ---------- verificação de construtibilidade (sequência física x cronograma) ----------
 const DISC_ORD = { C: 0, S: 1, E: 1, M: 2 }; // C civil, S/E estrutura, M mecânica
 let seqRes = null, seqRow = -1, seqIgn = new Set(jget('p4d-seqign-v1', []));

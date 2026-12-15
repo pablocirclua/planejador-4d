@@ -58,6 +58,7 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - v0.33 (diferencial 2): mapas de calor no modelo (Filtros › Mapa de calor; cprof.modo 'calor'): folga total, atraso x linha de base, risco (P80 do FV Riscos − planejado), custo da atividade (quintis), % concluído, dias até começar. Legenda com contagem por faixa; peças sem atividade em cinza.
 - v0.34 (diferencial 3): aba Suíte FV. FV Riscos (importar resultado, enviar XER). FV Custos: enviar linha de base (xlsx id/grupo/nome/orcamento/inicio/termino, aceito pelo FV Custos v1.3), enviar avanço (CSV id;% na data de status, aceito), importar resultado por atividade (id;grupo;nome;bac;pv;ev;ac;pct;cv;sv;cpi;spi) → CPI/SPI nas Propriedades e mapas de calor CPI/SPI (.p4d fvCustos). FV CAPEX: importar, enviar desembolso mensal por item pelas datas do cronograma.
 - v0.35 (diferencial 4): avanço físico medido no modelo (Planejamento › Avanço pelo modelo; botão direito): peças marcadas com % e data de status (.p4d medicaoPecas), % da atividade = média ponderada pelo volume, Aplicar ao cronograma grava progEdits (datas reais) e recalcula; resumo; mapa de calor Avanço medido por peça.
+- v0.36: book de avanço mensal em PDF (Arquivo › Book mensal): indicadores com variação contra o mês anterior, curva S física, três imagens 4D e listas de atenção; histórico guardado no .p4d.
 
 ## Rodar
 
