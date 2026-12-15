@@ -97,7 +97,7 @@ let hidden = new Set(), isolated = null; // peças ocultas / isoladas pelo usuá
 let placements = new Map(jget('p4d-place-v1', [])), placing = null, pathing = null; // arquivo glTF/OBJ -> {p: posição, r: giro em graus}
 let budget = jget('p4d-budget-v1', null), taskCost = new Map(), oSel = new Set(), bottomTab = 'gantt', qtyCache = new Map();
 let histoOn = false, hVer = 0, hSel = jget('p4d-hsel-v1', null), hTree = null, hTreeOf = null, hCache = null, hKey = '', hHover = -1, hFind = () => -1;
-let selTask = null, onlyModel = true, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
+let selTask = null, onlyModel = false, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
 // identidade da peça, que sobrevive à reexportação e à troca do nome do arquivo:
 // GUID quando houver; senão tag + nome + caminho na árvore do modelo
 const keyOf = el => el.info.guid ? 'g:' + el.info.guid : 'n:' + el.info.tag + '|' + el.info.name + '|' + (el.path || '');
@@ -111,6 +111,7 @@ const durStore = { get() { try { return new Map(JSON.parse(localStorage.getItem(
 let durEdits = durStore.get(), cpmInfo = null;
 // avanço físico e linhas de base (fase 2)
 let progEdits = new Map(jget('p4d-prog-v1', [])); // código -> { pct, as: 'AAAA-MM-DD', ae }
+let unlinkedLook = jget('p4d-unl-v1', 'orig'); // peças sem atividade: 'orig' | 'cinza' | 'oculto'
 let lev = { on: false, limites: {}, ...jget('p4d-lev-v1', {}) }, levInfo = null; // nivelamento de recursos: limite por dia útil de cada recurso
 let statusDate = jget('p4d-status-v1', '') || ''; // data de status escolhida aqui ('' = a do arquivo)
 let baselines = jget('p4d-bases-v1', []), baseSel = jget('p4d-basesel-v1', '') || ''; // [{id, nome, criada, datas: {código: [início, fim] em minutos}}]
@@ -209,7 +210,8 @@ async function loadFbx(file) {
   });
   root.add(group);
   files.push(file.name);
-  fit();
+  group.userData.rot0 = group.rotation.clone(); { const pl = placements.get(file.name); if (pl) applyPlace(group, pl); }
+  fit(); afterModelLoad(group);
   applySplits(file.name);
   relink();
 }
@@ -348,8 +350,11 @@ function setTMode(m, force) {
   document.querySelectorAll('[data-tmode]').forEach(b => b.classList.toggle('on', b.dataset.tmode === tMode));
   syncTc();
 }
+const modelGroupOf = el => { if (!el?.meshes?.[0]) return null; let o = el.meshes[0]; while (o && o.parent !== root) o = o.parent; return o || null; };
+let modelMove = false; // mover/girar o modelo inteiro (FBX/IFC em outra coordenada)
 function syncTc() {
-  const g = selected.size === 1 ? objGroupOf([...selected][0]) : null;
+  const el1 = selected.size === 1 ? [...selected][0] : null;
+  const g = el1 ? objGroupOf(el1) || (modelMove ? modelGroupOf(el1) : null) : null;
   if (g && tMode) { if (tc.object !== g) tc.attach(g); tc.setMode(tMode); tc.setSpace(tMode === 'scale' ? 'local' : 'world'); }
   else if (tc.object) tc.detach();
   dirty = true;
@@ -511,7 +516,8 @@ async function loadIfc(file) {
   group.userData.mpu = 1; // web-ifc entrega a geometria em metros
   root.add(group);
   files.push(file.name);
-  fit();
+  group.userData.rot0 = group.rotation.clone(); { const pl = placements.get(file.name); if (pl) applyPlace(group, pl); }
+  fit(); afterModelLoad(group);
   applySplits(file.name);
   relink();
 }
@@ -732,7 +738,7 @@ function applyMode(mode) {
     else if (cp === 'ahead') mat = M.ahead;
     else if (cp === 'late') mat = M.late;
     else if (st === 'unlinked' && (el?.prim || el?._len2 !== undefined)) mat = m.userData.orig; // objeto criado ou desenho 2D ainda sem atividade: fica com a cor dele
-    else if (st === 'unlinked' || (!el && xer)) mat = M.unlinked;
+    else if (st === 'unlinked' || (!el && xer)) { if (unlinkedLook === 'orig') mat = m.userData.orig; else if (unlinkedLook === 'oculto') vis = false; else mat = M.unlinked; }
     else if (el && el.start && st !== 'orig') [mat, vis] = lookAt(el, m, profDef(profOf(el)), st);
     if (hidden.has(el) || (isolated && !isolated.has(el)) || fHide.has(el)) vis = false;
     else if (fGhost.has(el) && !selected.has(el)) { mat = M.ghost; vis = $('ghost').checked; }
@@ -793,6 +799,7 @@ function computeAgg() {
   };
   for (const w of xer.wbs.values()) if (!xer.wbs.has(w.parent)) walk(w);
   if (!expanded.size) for (const [w, a] of agg) if (a.n) expanded.add(w.id);
+  if (!expanded.size) for (const w of xer.wbs.values()) if (!xer.wbs.has(w.parent) || !xer.wbs.has(xer.wbs.get(w.parent)?.parent)) expanded.add(w.id); // sem vínculos: abre os dois primeiros níveis
 }
 
 // linhas do Gantt (árvore da EAP achatada, só os ramos abertos)
@@ -1244,6 +1251,8 @@ function showInfo() {
   document.querySelectorAll('[data-needsel]').forEach(b => { b.disabled = !els.length; });
   const og = els.length ? objGroupOf(els[0]) : null;
   document.querySelectorAll('[data-needobj]').forEach(b => { b.disabled = !og; });
+  document.querySelectorAll('[data-needmodel]').forEach(b => { b.disabled = els.length !== 1 || !modelGroupOf(els[0]); });
+  $('mMove')?.classList.toggle('on', modelMove);
   if (og) $('giroObj').value = og.userData.giro || 0;
   document.querySelectorAll('[data-needprim]').forEach(b => { b.disabled = !els.some(e => e?.prim); });
   syncTc(); showObjPanel();
@@ -1306,7 +1315,7 @@ async function handle(list) {
     try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj)$/i.test(f.name) ? loadMesh(f) : /\.(dxf|pdf|png|jpe?g)$/i.test(f.name) ? load2d(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
   }
   buildPrims(); relink();
-  status(mppMsg || `${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}`);
+  status(mppMsg || `${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}` + (farNote ? ' · ' + farNote : '')); farNote = '';
 }
 $('fFbx').onchange = e => handle(e.target.files);
 if (isDesktop) { // no desktop usa a janela nativa, que dá o caminho do arquivo (para reabrir o projeto depois)
@@ -1570,7 +1579,7 @@ addEventListener('keydown', e => {
   if (tc.object || [...selected].some(x => objGroupOf(x))) {
     const k = e.key.toLowerCase(), m = { w: 'translate', e: 'rotate', r: 'scale' }[k];
     if (m && !e.ctrlKey && !e.metaKey) { setTMode(m, true); return; }
-    if (e.key === 'Escape' && tMode) { setTMode(null, true); return; }
+    if (e.key === 'Escape' && tMode) { modelMove = false; $('mMove')?.classList.remove('on'); setTMode(null, true); return; }
     if (e.key === 'Delete' && [...selected].some(x => x?.prim)) { delPrim(); return; }
   }
   if (e.key === 'Escape') { if (pathing) { pathing = null; view.classList.remove('measuring'); status('Caminho terminado'); } else if (placing) { placing = null; view.classList.remove('measuring'); status('Posicionamento cancelado'); } else if (measuring) setMeasuring(false); else clearSel(); }
@@ -3799,6 +3808,54 @@ $('levOk').onclick = () => applyLev($('levOn').checked || true);
 $('levOff').onclick = () => applyLev(false);
 $('levClose').onclick = () => $('levDlg').close();
 Object.assign(CMD, { level: openLev });
+// ---------- modelo inteiro: enquadrar, mover, alinhar (modelos em outra coordenada) ----------
+function boxOfGroup(g) { g.updateMatrixWorld(true); const ms = []; g.traverse(o => { if (o.isMesh) ms.push(o); }); return coreOf(ms) || new THREE.Box3().setFromObject(g); }
+function fitBoxView(box) {
+  if (!box || box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3()), s = Math.max(box.getSize(new THREE.Vector3()).length(), 1e-3);
+  const dir = camera.position.clone().sub(controls.target).normalize(); if (!isFinite(dir.x) || dir.lengthSq() < 0.5) dir.set(0.6, 0.45, 0.6).normalize();
+  camera.far = Math.max(camera.far, s * 200, camera.position.distanceTo(c) * 4); camera.near = Math.min(camera.near, s / 2000); camera.updateProjectionMatrix();
+  controls.target.copy(c); camera.position.copy(c).addScaledVector(dir, s * 1.3); controls.update(); dirty = true;
+}
+function sceneDiag() { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(root); return b.isEmpty() ? 0 : b.getSize(new THREE.Vector3()).length(); }
+function afterModelLoad(g) { // modelo longe dos outros: mostra ele e explica como trazer para junto
+  const d = sceneDiag(); if (d) { camera.far = Math.max(camera.far, d * 4); camera.updateProjectionMatrix(); }
+  const others = root.children.filter(x => x !== g && !x.userData.obj && x.userData.mpu && x.children.length);
+  if (!others.length) return;
+  const bg = boxOfGroup(g), ms = []; for (const o of others) o.traverse(m => { if (m.isMesh) ms.push(m); });
+  const bo = coreOf(ms); if (!bo) return;
+  const gap = bg.distanceToPoint(bo.getCenter(new THREE.Vector3())), sz = Math.max(bo.getSize(new THREE.Vector3()).length(), bg.getSize(new THREE.Vector3()).length());
+  if (gap > sz * 1.5) {
+    fitBoxView(bg);
+    farNote = `${g.name} está longe dos outros modelos (${Math.round(gap * (g.userData.mpu || 1)).toLocaleString('pt-BR')} m): clique numa peça dele e use Objetos › Alinhar aos outros ou Mover modelo`;
+  }
+}
+let farNote = '';
+function alignModel() {
+  const el = [...selected][0], g = modelGroupOf(el); if (!g) { status('Selecione uma peça do modelo a alinhar'); return; }
+  const others = root.children.filter(x => x !== g && x.userData.mpu && !x.userData.prim && !x.userData.flat2d && x.children.length);
+  const ms = []; for (const o of others) o.traverse(m => { if (m.isMesh) ms.push(m); });
+  const bo = coreOf(ms); if (!bo) { status('Não há outro modelo para alinhar'); return; }
+  const bg = boxOfGroup(g), co = root.worldToLocal(bo.getCenter(new THREE.Vector3())), cg = root.worldToLocal(bg.getCenter(new THREE.Vector3()));
+  const dy = root.worldToLocal(bo.min.clone()).y - root.worldToLocal(bg.min.clone()).y;
+  g.position.add(new THREE.Vector3(co.x - cg.x, dy, co.z - cg.z)); g.updateMatrixWorld(true);
+  savePlace(g); for (const x of elements) if (x.file === g.name) x.qty = null; hVer++;
+  fit(); paint(); status(`${g.name} alinhado ao centro dos outros modelos (no nível do chão deles). Ajuste fino: Mover modelo`);
+}
+function moveModel() {
+  const el = [...selected][0], g = modelGroupOf(el); if (!g) { status('Selecione uma peça do modelo a mover'); return; }
+  modelMove = !modelMove; if (!modelMove) { setTMode(null, true); return; }
+  setTMode('translate', true); $('mMove').classList.add('on');
+  status(`Mover ${g.name}: arraste as setas; E gira, W volta a mover, Esc termina. A posição fica salva no projeto`);
+}
+function resetModelPos() {
+  const g = modelGroupOf([...selected][0]); if (!g) return;
+  g.position.set(0, 0, 0); if (g.userData.rot0) g.rotation.copy(g.userData.rot0); placements.delete(g.name); jset('p4d-place-v1', [...placements]);
+  fit(); paint(); status(`${g.name} voltou à coordenada original do arquivo`);
+}
+$('unlLook').value = unlinkedLook;
+$('unlLook').onchange = e => { unlinkedLook = e.target.value; jset('p4d-unl-v1', unlinkedLook); updLegend?.(); paint(); };
+Object.assign(CMD, { alignModel, moveModel, resetModelPos, fitModel: () => { const g = modelGroupOf([...selected][0]); if (g) fitBoxView(boxOfGroup(g)); } });
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();

@@ -437,7 +437,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.28</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.29</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -581,6 +581,12 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="delObj" data-needprim title="Excluir objeto criado (Delete)"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg>Excluir</button>
       </div><div class="col" style="max-width:180px;color:var(--suave);font-size:12px;white-space:normal">Selecione o objeto e arraste as setas na tela. Teclas W, E e R trocam o modo; Esc solta o objeto.</div><div class="cap">Transformar</div></div>
       <div class="grp"><div class="its">
+        <button class="rb" data-cmd="moveModel" id="mMove" data-needmodel title="Move ou gira o modelo inteiro da peça selecionada (FBX, IFC). Útil para modelos exportados em outra coordenada"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 8v8M8 12h8"/></svg>Mover modelo</button>
+        <button class="rb" data-cmd="alignModel" data-needmodel title="Leva o modelo da peça selecionada para o centro dos outros modelos, no mesmo nível do chão"><svg viewBox="0 0 24 24"><rect x="3" y="12" width="8" height="8"/><rect x="13" y="4" width="8" height="8" stroke-dasharray="2 2"/><path d="M11 16l6-6M14 10h3v3"/></svg>Alinhar aos outros</button>
+        <button class="rb" data-cmd="fitModel" data-needmodel><svg viewBox="0 0 24 24"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><path d="M12 7l5 3v5l-5 3-5-3v-5z"/></svg>Enquadrar modelo</button>
+        <button class="rb" data-cmd="resetModelPos" data-needmodel><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 108-8H7"/><path d="M9 1L6 4l3 3"/></svg>Posição original</button>
+      </div><div class="cap">Posição do modelo</div></div>
+      <div class="grp"><div class="its">
         <button class="rb" data-cmd="place" data-needobj><svg viewBox="0 0 24 24"><path d="M12 22s7-6.5 7-12a7 7 0 10-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>Posicionar</button>
         <button class="rb" data-cmd="rotObj" data-needobj><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-3-6.2"/><path d="M20 3v5h-5"/></svg>Girar 90°</button>
       </div><div class="col" style="max-width:200px;color:var(--suave);font-size:12px;white-space:normal">Guindastes, andaimes e equipamentos em glTF, GLB ou OBJ (Arquivo › Modelos 3D). Selecione o objeto e clique em Posicionar.</div><div class="cap">Objetos do canteiro</div></div>
@@ -637,6 +643,7 @@ body.dragging .tn{cursor:grabbing}
       <div class="grp"><div class="col">
         <label>Velocidade <select id="speed" aria-label="Velocidade"><option value="7">1 semana/s</option><option value="30" selected>1 mês/s</option><option value="120">4 meses/s</option></select></label>
         <label><input id="ghost" type="checkbox" checked> Mostrar o que falta como fantasma</label>
+        <label>Peças sem atividade <select id="unlLook" aria-label="Aparência das peças sem atividade"><option value="orig">cor original</option><option value="cinza">cinza transparente</option><option value="oculto">ocultas</option></select></label>
         <label title="Desenha milhares de peças em poucas chamadas da placa de vídeo. Desligue só se a vista 3D aparecer com defeito."><input id="batchOn" type="checkbox" checked> Desenho rápido (modelos grandes)</label>
       </div><div class="cap">Opções</div></div>
       <div class="grp"><div class="its">
@@ -685,7 +692,7 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="goToday"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><circle cx="12" cy="12" r="3"/></svg>Ir para a data</button>
       </div><div class="cap">Escala do Gantt</div></div>
       <div class="grp"><div class="col">
-        <label><input id="onlyModel" type="checkbox" checked> Só atividades com peças</label>
+        <label><input id="onlyModel" type="checkbox"> Só atividades com peças</label>
       </div><div class="cap">Filtro</div></div>
     </div>
     <div class="rb-pane" data-pane="ajuda">
