@@ -33,6 +33,8 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 
 - v0.11: objetos de canteiro em glTF/GLB e OBJ (cada nó de primeiro nível vira uma peça; escala do primeiro modelo aberto), Posicionar por clique e Girar 90° (Vista 3D), posições salvas no projeto (`posicoes`). Conflitos espaço-tempo (`src/clash.js`, aba Conflitos): temporários × peças presentes e frentes de trabalho simultâneas no mesmo espaço, pelas caixas das peças, com folga em metros. No 1300: 1 conflito real (C-65 concreto × M-10 estrutura, jul–set/2027), 51 ms.
 
+- v0.12: caminho animado dos objetos de canteiro (Vista 3D › Pontos do caminho; o objeto anda pelos pontos e gira o ângulo pedido durante a atividade ligada a ele; `posicoes[].caminho/giro`). Partes construtivas (Vínculo 4D › Dividir em partes): divide a peça em N partes iguais na altura, comprimento ou largura, por planos de corte; cada parte tem chave própria (`GUID#k`) e liga a outra atividade; quantitativos divididos por N; divisões salvas no projeto (`divisoes`) e reaplicadas ao abrir o modelo; Juntar partes desfaz.
+
 ## Rodar
 
 ```

@@ -76,7 +76,7 @@ let xer = null, elements = [], tasksLinked = [], t0 = 0, t1 = 0, cur = 0, playin
 let loaded = { schedule: null, models: [] }; // arquivos abertos (nome e, no desktop, caminho)
 let selWbs = null, showCrit = false;
 let hidden = new Set(), isolated = null; // peças ocultas / isoladas pelo usuário (só visualização)
-let placements = new Map(jget('p4d-place-v1', [])), placing = null; // arquivo glTF/OBJ -> {p: posição, r: giro em graus}
+let placements = new Map(jget('p4d-place-v1', [])), placing = null, pathing = null; // arquivo glTF/OBJ -> {p: posição, r: giro em graus}
 let budget = jget('p4d-budget-v1', null), taskCost = new Map(), oSel = new Set(), bottomTab = 'gantt', qtyCache = new Map();
 let histoOn = false, hVer = 0, hSel = jget('p4d-hsel-v1', null), hTree = null, hTreeOf = null, hCache = null, hKey = '', hHover = -1, hFind = () => -1;
 let selTask = null, onlyModel = true, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
@@ -181,6 +181,7 @@ async function loadFbx(file) {
   root.add(group);
   files.push(file.name);
   fit();
+  applySplits(file.name);
   relink();
 }
 
@@ -208,7 +209,7 @@ async function loadMesh(file) {
   root.add(group);
   files.push(file.name);
   const pl = placements.get(file.name);
-  if (pl) { group.position.fromArray(pl.p); group.rotation.y = (pl.r || 0) * Math.PI / 180; }
+  if (pl) { group.position.fromArray(pl.p); group.rotation.y = (pl.r || 0) * Math.PI / 180; group.userData.path = (pl.caminho || []).map(a => new THREE.Vector3().fromArray(a)); group.userData.giro = pl.giro || 0; }
   else if (coreBox) { // ao lado da obra, no nível do chão
     group.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(group), c = b.getCenter(new THREE.Vector3());
     root.updateMatrixWorld(true); const lo = root.worldToLocal(b.min.clone()), cl = root.worldToLocal(c.clone());
@@ -216,17 +217,139 @@ async function loadMesh(file) {
     savePlace(group);
   }
   if (!coreBox) fit(); else dirty = true;
+  baseOf(group); drawPaths();
   relink();
 }
-function savePlace(group) { placements.set(group.name, { p: group.position.toArray(), r: Math.round(group.rotation.y * 180 / Math.PI) }); jset('p4d-place-v1', [...placements]); }
+// pose de origem (base) e caminho animado: o objeto anda pelos pontos durante a atividade ligada a ele
+function baseOf(g) { if (!g.userData.base) g.userData.base = { p: g.position.clone(), r: g.rotation.y }; return g.userData.base; }
+function toBase(g) { const b = baseOf(g); g.position.copy(b.p); g.rotation.y = b.r; g.updateMatrixWorld(true); }
+function savePlace(group, fromPose = true) { // fromPose: a pose atual vira a nova origem
+  if (fromPose || !group.userData.base) group.userData.base = { p: group.position.clone(), r: group.rotation.y };
+  const b = group.userData.base; group.userData.cOff = null;
+  placements.set(group.name, { p: b.p.toArray(), r: Math.round(b.r * 180 / Math.PI), caminho: (group.userData.path || []).map(v => v.toArray()), giro: group.userData.giro || 0 });
+  jset('p4d-place-v1', [...placements]); drawPaths();
+}
 const objGroupOf = el => { if (!el) return null; let o = el.meshes[0]; while (o && o.parent !== root) o = o.parent; return o?.userData.obj ? o : null; };
-function placeAt(group, pWorld) {
-  group.updateMatrixWorld(true);
+const objGroups = () => root.children.filter(g => g.userData.obj);
+// dividir peças em partes construtivas (laje em 3 concretagens, pilar em 2 lances): cada parte tem chave própria e liga a outra atividade
+let splits = new Map(jget('p4d-split-v1', [])); // chave da peça -> {n, eixo}
+const _bb2 = new THREE.Box3();
+function worldBox(el, out = new THREE.Box3()) {
+  out.makeEmpty();
+  for (const m of el.meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); _bb2.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); out.union(_bb2); }
+  if (el.part && !out.isEmpty()) { const { ax, lo, hi } = el.part, o = root.position[ax]; out.min[ax] = Math.max(out.min[ax], lo + o); out.max[ax] = Math.min(out.max[ax], hi + o); }
+  return out;
+}
+const inPart = (el, p) => !el?.part || (v => v >= el.part.lo - 1e-6 && v <= el.part.hi + 1e-6)(p[el.part.ax] - root.position[el.part.ax]);
+function updPartPlanes() {
+  for (const el of elements) if (el.part) {
+    const { ax, lo, hi } = el.part, o = root.position[ax], n = new THREE.Vector3(); n[ax] = 1;
+    el._pp[0].set(n, -(lo + o)); el._pp[1].set(n.clone().negate(), hi + o);
+  }
+}
+function partMat(el, mat) {
+  let m = el._pm.get(mat.uuid);
+  if (!m) { m = mat.clone(); m.clippingPlanes = [...el._pp, ...(mat.clippingPlanes || [])]; m.side = THREE.DoubleSide; el._pm.set(mat.uuid, m); }
+  return m;
+}
+function splitEl(el, n, ax, save = true) {
+  if (el.part || n < 2 || objGroupOf(el)) return null;
+  root.updateMatrixWorld(true);
+  const wb = worldBox(el); if (wb.isEmpty()) return null;
+  const lo = wb.min[ax] - root.position[ax], hi = wb.max[ax] - root.position[ax];
+  const q = elementQty(el, elMpu(el)), k0 = keyOf(el), parts = [];
+  for (let k = 0; k < n; k++) {
+    const part = {
+      info: { ...el.info, name: `${el.info.name} · parte ${k + 1}/${n}`, desc: el.info.desc ? `${el.info.desc} · parte ${k + 1}/${n}` : el.info.desc, guid: el.info.guid ? `${el.info.guid}#${k + 1}` : el.info.guid },
+      meshes: [], file: el.file, props: { ...el.props, Parte: `${k + 1} de ${n}` }, path: (el.path || '') + `#${k + 1}`,
+      part: { k, n, ax, lo: lo + (hi - lo) * k / n, hi: lo + (hi - lo) * (k + 1) / n, of: el }, _pp: [new THREE.Plane(), new THREE.Plane()], _pm: new Map(),
+      qty: { vol: q.vol / n, area: q.area / n, len: ax === 'y' ? q.len : q.len / n, h: ax === 'y' ? q.h / n : q.h, n: 1 },
+    };
+    for (const m of el.meshes) {
+      let c = m;
+      if (k > 0) { const ud = m.userData; m.userData = {}; c = m.clone(); m.userData = ud; c.userData = { orig: ud.orig }; m.parent.add(c); }
+      c.userData.el = part; part.meshes.push(c);
+    }
+    parts.push(part);
+  }
+  elements.splice(elements.indexOf(el), 1, ...parts);
+  // o vínculo manual da peça inteira passa para as partes
+  if (manual.has(k0)) for (const p of parts) if (!manual.has(keyOf(p))) { manual.set(keyOf(p), manual.get(k0)); manualInfo.set(keyOf(p), [p.info.tag, p.info.name, p.file]); }
+  if (selected.has(el)) { selected.delete(el); parts.forEach(p => selected.add(p)); }
+  if (hidden.has(el)) { hidden.delete(el); parts.forEach(p => hidden.add(p)); }
+  if (save) { splits.set(k0, { n, eixo: ax }); jset('p4d-split-v1', [...splits]); store.set(manual); jset('p4d-manual-info-v1', [...manualInfo]); }
+  updPartPlanes();
+  return parts;
+}
+function joinEl(el) {
+  const P = el.part?.of; if (!P) return null;
+  const parts = elements.filter(e => e.part?.of === P);
+  for (const p of parts) {
+    if (p.part.k === 0) p.meshes.forEach(m => { m.userData.el = P; m.material = m.userData.orig; });
+    else p.meshes.forEach(m => m.parent?.remove(m));
+    selected.delete(p); hidden.delete(p);
+    const k = keyOf(p); manual.delete(k); manualInfo.delete(k);
+  }
+  const i = elements.indexOf(parts[0]); elements = elements.filter(e => e.part?.of !== P); elements.splice(i, 0, P);
+  splits.delete(keyOf(P)); jset('p4d-split-v1', [...splits]); store.set(manual); jset('p4d-manual-info-v1', [...manualInfo]);
+  return P;
+}
+function applySplits(file) {
+  for (const el of elements.filter(e => e.file === file && !e.part)) { const sp = splits.get(keyOf(el)); if (sp) splitEl(el, sp.n, sp.eixo, false); }
+}
+// posição do grupo que põe o centro da base da caixa no ponto clicado (na pose de origem)
+function posFor(group, pWorld) {
+  toBase(group);
   const b = new THREE.Box3().setFromObject(group), bottom = new THREE.Vector3((b.min.x + b.max.x) / 2, b.min.y, (b.min.z + b.max.z) / 2);
   root.updateMatrixWorld(true);
-  group.position.add(root.worldToLocal(pWorld.clone()).sub(root.worldToLocal(bottom)));
+  return group.position.clone().add(root.worldToLocal(pWorld.clone()).sub(root.worldToLocal(bottom)));
+}
+function placeAt(group, pWorld) {
+  const np = posFor(group, pWorld), d = np.clone().sub(group.position);
+  group.position.copy(np); (group.userData.path || []).forEach(v => v.add(d)); // o caminho acompanha o objeto
   savePlace(group); dirty = true; paint();
 }
+function addPathPoint(group, pWorld) { const np = posFor(group, pWorld); (group.userData.path ||= []).push(np); savePlace(group, false); dirty = true; paint(); }
+function objWindow(g) { let s = Infinity, e = -Infinity; for (const el of elements) if (el.file === g.name && el.start) { s = Math.min(s, el.start); e = Math.max(e, el.end); } return s < e ? [s, e] : null; }
+function applyObjMotion() {
+  for (const g of objGroups()) {
+    const b = baseOf(g), path = g.userData.path || [], giro = (g.userData.giro || 0) * Math.PI / 180;
+    if (!g.userData.cOff) { toBase(g); root.updateMatrixWorld(true); g.userData.cOff = root.worldToLocal(new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3())).sub(b.p); }
+    const w = (path.length || giro) && xer ? objWindow(g) : null;
+    const f = w ? Math.min(1, Math.max(0, (cur - w[0]) / (w[1] - w[0]))) : 0;
+    // posição ao longo da polilinha, proporcional à distância
+    const pts = [b.p, ...path], seg = []; let tot = 0;
+    for (let i = 1; i < pts.length; i++) { const d = pts[i].distanceTo(pts[i - 1]); seg.push(d); tot += d; }
+    const pos = b.p.clone();
+    if (tot > 0) { let t = f * tot, i = 0; while (i < seg.length - 1 && t > seg[i]) t -= seg[i++]; pos.lerpVectors(pts[i], pts[i + 1], seg[i] ? Math.min(1, t / seg[i]) : 1); }
+    // giro em torno do centro da caixa
+    const a = giro * f, c = g.userData.cOff, rc = c.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
+    pos.add(c).sub(rc);
+    g.position.copy(pos); g.rotation.y = b.r + a;
+  }
+}
+// caminhos desenhados como linha tracejada magenta (pela base do objeto)
+const pathG = new THREE.Group(); pathG.name = '_caminhos'; root.add(pathG);
+let pathsOn = true;
+function drawPaths() {
+  pathG.clear();
+  if (!pathsOn) return;
+  for (const g of objGroups()) {
+    const path = g.userData.path || []; if (!path.length) continue;
+    const b = baseOf(g), cur0 = g.position.clone(), r0 = g.rotation.y;
+    toBase(g); root.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(g), bot = root.worldToLocal(new THREE.Vector3((bb.min.x + bb.max.x) / 2, bb.min.y, (bb.min.z + bb.max.z) / 2)).sub(b.p);
+    g.position.copy(cur0); g.rotation.y = r0;
+    const pts = [b.p, ...path].map(v => v.clone().add(bot).add(new THREE.Vector3(0, 0.05 / (g.userData.mpu || 1), 0)));
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: 0xEC008B, dashSize: 1 / (g.userData.mpu || 1), gapSize: 0.5 / (g.userData.mpu || 1), depthTest: false }));
+    line.computeLineDistances(); line.renderOrder = 10; pathG.add(line);
+    line.raycast = () => {};
+    const dots = new THREE.Points(new THREE.BufferGeometry().setFromPoints(pts), new THREE.PointsMaterial({ color: 0xEC008B, size: 9, sizeAttenuation: false, depthTest: false }));
+    dots.renderOrder = 10; dots.raycast = () => {}; pathG.add(dots);
+  }
+  dirty = true;
+}
+
 
 async function loadIfc(file) {
   status(`Lendo ${file.name}…`); await tick();
@@ -241,6 +364,7 @@ async function loadIfc(file) {
   root.add(group);
   files.push(file.name);
   fit();
+  applySplits(file.name);
   relink();
 }
 
@@ -290,7 +414,7 @@ function relink() {
     const elev = tasks.length > 1 && tasks.every(t => /eleva[çc][ãa]o\s*\d+/i.test(t.name));
     if (elev) {
       const sorted = [...tasks].sort((a, b) => +a.name.match(/eleva[çc][ãa]o\s*(\d+)/i)[1] - +b.name.match(/eleva[çc][ãa]o\s*(\d+)/i)[1]);
-      for (const el of g) { box.makeEmpty(); el.meshes.forEach(m => box.expandByObject(m)); el.y = (box.min.y + box.max.y) / 2; }
+      for (const el of g) { worldBox(el, box); el.y = (box.min.y + box.max.y) / 2; }
       const ys = g.map(e => e.y), y0 = Math.min(...ys), y1 = Math.max(...ys), n = sorted.length;
       for (const el of g) {
         el.task = sorted[Math.min(n - 1, Math.floor((el.y - y0) / (y1 - y0 + 1e-9) * n))];
@@ -368,8 +492,7 @@ const _gb = new THREE.Box3(), _bb = new THREE.Box3();
 function growMat(el, base, f, dir) {
   if (!el._plane) { el._plane = new THREE.Plane(); el._gm = new Map(); }
   if (el._gf !== f || el._gdir !== dir) {
-    _gb.makeEmpty();
-    for (const m of el.meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); _bb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); _gb.union(_bb); }
+    worldBox(el, _gb);
     const ax = dir[0], sg = dir[1] === '+' ? 1 : -1, lo = _gb.min[ax], hi = _gb.max[ax], L = sg > 0 ? lo + (hi - lo) * f : hi - (hi - lo) * f;
     el._plane.normal.set(ax === 'x' ? -sg : 0, ax === 'y' ? -sg : 0, ax === 'z' ? -sg : 0); el._plane.constant = sg * L;
     el._gf = f; el._gdir = dir;
@@ -413,6 +536,7 @@ function computeBaseEls() {
 }
 function paint() {
   dirty = true;
+  applyObjMotion(); updPartPlanes();
   if (histoOn) drawHistoNow();
   const ghost = $('ghost').checked;
   let done = 0, linked = 0;
@@ -429,6 +553,7 @@ function paint() {
     else if (st === 'unlinked' || (!el && xer)) mat = M.unlinked;
     else if (el && el.start && st !== 'orig') [mat, vis] = lookAt(el, m, profDef(profOf(el)), st);
     if (hidden.has(el) || (isolated && !isolated.has(el))) vis = false;
+    if (el?._pp) mat = partMat(el, mat);
     if (m.material !== mat) m.material = mat;
     m.visible = vis;
   });
@@ -631,7 +756,9 @@ function showInfo() {
   $('rbTag').disabled = !(els.length === 1 && els[0].info.tag);
   $('rbSelTask').disabled = !(selTask && linkCount.get(selTask)?.length);
   document.querySelectorAll('[data-needsel]').forEach(b => { b.disabled = !els.length; });
-  document.querySelectorAll('[data-needobj]').forEach(b => { b.disabled = !(els.length && objGroupOf(els[0])); });
+  const og = els.length ? objGroupOf(els[0]) : null;
+  document.querySelectorAll('[data-needobj]').forEach(b => { b.disabled = !og; });
+  if (og) $('giroObj').value = og.userData.giro || 0;
   $('oLink').disabled = !(oSel.size && selTask);
   renderTree();
 }
@@ -655,9 +782,10 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
   const r = renderer.domElement.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
-  const hits = ray.intersectObject(root, true).filter(h => h.object.visible && h.object.isMesh && !clipped(h.point));
+  const hits = ray.intersectObject(root, true).filter(h => h.object.visible && h.object.isMesh && !clipped(h.point) && inPart(h.object.userData.el, h.point));
   const hit = hits.find(h => h.object.material !== M.ghost) || hits[0]; // peças ainda não construídas também podem ser escolhidas
   if (measuring) { if (hit) addMeasurePoint(hit); return; }
+  if (pathing) { const g = pathing; if (hit && objGroupOf(hit.object.userData.el) !== g) { addPathPoint(g, hit.point); status(`${g.name}: ${g.userData.path.length} ponto(s) no caminho. Clique o próximo ou Esc para terminar`); } else status('Clique num ponto da obra (fora do próprio objeto)'); return; }
   if (placing) { const g = placing; if (hit && objGroupOf(hit.object.userData.el) !== g) { placeAt(g, hit.point); placing = null; view.classList.remove('measuring'); status(`${g.name} posicionado`); } else status('Clique num ponto da obra (fora do próprio objeto)'); return; }
   const el = hit && hit.object.userData.el;
   if (e.shiftKey || e.ctrlKey || e.metaKey) { if (el) { selected.has(el) ? selected.delete(el) : selected.add(el); select([...selected]); } return; }
@@ -702,7 +830,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -730,6 +858,7 @@ async function openProject(file) {
   progEdits = new Map(p.avanco || []); statusDate = p.dataStatus || ''; baselines = p.linhasDeBase || []; baseSel = p.linhaDeBaseAtiva || ''; saveProg(); updBaseUi();
   if (p.orcamento !== undefined) { budget = p.orcamento; saveBudget(); }
   if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
+  splits = new Map(p.divisoes || []); jset('p4d-split-v1', [...splits]);
   look = { ...LOOK0, ...(p.aparencia || {}) }; profDefs = normalizeProfiles(p.perfisDef || null, look); applyLook();
   if (file.path) projPath = file.path;
   const want = [p.cronograma, ...(p.modelos || [])].filter(Boolean);
@@ -793,7 +922,7 @@ $('onlyModel').onchange = e => { onlyModel = e.target.checked; renderGantt(); pa
 $('q').oninput = e => { query = e.target.value.trim(); renderGantt(); paint(); };
 addEventListener('keydown', e => {
   if (e.target.matches('input,select,textarea')) return;
-  if (e.key === 'Escape') { if (placing) { placing = null; view.classList.remove('measuring'); status('Posicionamento cancelado'); } else if (measuring) setMeasuring(false); else clearSel(); }
+  if (e.key === 'Escape') { if (pathing) { pathing = null; view.classList.remove('measuring'); status('Caminho terminado'); } else if (placing) { placing = null; view.classList.remove('measuring'); status('Posicionamento cancelado'); } else if (measuring) setMeasuring(false); else clearSel(); }
   else if (e.key === 'h' || e.key === 'H') hideSel();
   else if (e.key === 'i' || e.key === 'I') isolateSel();
   else if (e.key === 'f' || e.key === 'F') selected.size ? fitSel() : elements.length && fit();
@@ -1340,8 +1469,22 @@ const CMD = {
   selTask: () => { if (selTask) { selected = new Set(linkCount.get(selTask) || []); paint(); showInfo(); } },
   tglProps: b => { document.body.classList.toggle('noprops'); b.classList.toggle('on', !document.body.classList.contains('noprops')); },
   histo: () => setHisto(true),
+  split: () => {
+    const n = Math.max(2, Math.min(50, Math.round(+$('splitN').value || 2))), ax = $('splitAx').value;
+    const els = [...selected].filter(e => !e.part && !objGroupOf(e)); if (!els.length) { status('Selecione peças inteiras do modelo para dividir'); return; }
+    let c = 0; for (const el of els) if (splitEl(el, n, ax)) c++;
+    relink(); select([...selected]); renderTree?.(); status(`${c} peça(s) dividida(s) em ${n} partes. Ligue cada parte à sua atividade (arraste para o Gantt)`);
+  },
+  join: () => {
+    const one = new Map(); for (const e of selected) if (e.part && !one.has(e.part.of)) one.set(e.part.of, e);
+    if (!one.size) { status('Selecione uma parte de peça dividida'); return; }
+    const back = [...one.values()].map(joinEl); relink(); select(back); renderTree?.(); status(`${back.length} peça(s) inteira(s) de novo`);
+  },
+  pathAdd: () => { const g = objGroupOf([...selected][0]); if (!g) { status('Selecione um objeto glTF/GLB/OBJ'); return; } placing = null; pathing = g; view.classList.add('measuring'); status('Clique os pontos por onde o objeto passa durante a atividade (Esc termina)'); },
+  pathClear: () => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.path = []; g.userData.giro = 0; $('giroObj').value = 0; savePlace(g, false); paint(); status(`Caminho de ${g.name} apagado`); },
+  pathShow: () => { pathsOn = !pathsOn; drawPaths(); status(pathsOn ? 'Caminhos visíveis' : 'Caminhos ocultos'); },
   place: () => { const g = objGroupOf([...selected][0]); if (!g) { status('Selecione um objeto glTF/GLB/OBJ'); return; } placing = g; view.classList.add('measuring'); status('Clique no ponto da obra onde o objeto deve ficar (Esc cancela)'); },
-  rotObj: () => { const g = objGroupOf([...selected][0]); if (!g) return; g.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(g), c0 = root.worldToLocal(b.getCenter(new THREE.Vector3())); g.rotation.y += Math.PI / 2; g.updateMatrixWorld(true); const c1 = root.worldToLocal(new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3())); g.position.add(c0.sub(c1)); savePlace(g); dirty = true; paint(); },
+  rotObj: () => { const g = objGroupOf([...selected][0]); if (!g) return; toBase(g); const p0 = g.position.clone(); const b = new THREE.Box3().setFromObject(g), c0 = root.worldToLocal(b.getCenter(new THREE.Vector3())); g.rotation.y += Math.PI / 2; g.updateMatrixWorld(true); const c1 = root.worldToLocal(new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3())); g.position.add(c0.sub(c1)); const d = g.position.clone().sub(p0); (g.userData.path || []).forEach(v => v.add(d)); savePlace(g); dirty = true; paint(); },
   clash: () => runClash(), clashTab: () => setBottom('conf'),
   qto: () => setBottom('qto'), qtoCsv: exportQto, budget: () => setBottom('orc'),
   budgetSelAll: () => { if (!budget) return; oSel = new Set(budgetList().filter(i => !i.grupo).map(i => i.id)); renderBudget(); status(`${oSel.size} itens marcados`); },
@@ -1381,7 +1524,9 @@ function loop(now) {
   last = now;
   controls.update();
   if (dirty || playing) { dirty = false; renderer.render(scene, camera); updMarks(); }
-  requestAnimationFrame(loop);
+  if (/[?&]teste\b/.test(location.search)) window.__p4d = { root, objWindow, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; } };
+$('giroObj').addEventListener('change', e => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.giro = +e.target.value || 0; savePlace(g, false); paint(); status(`${g.name}: gira ${g.userData.giro}° durante a atividade`); });
+requestAnimationFrame(loop);
 }
 // ---------- histograma de recursos ----------
 const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
@@ -1624,8 +1769,7 @@ function runClash() {
   const items = [];
   for (const el of elements) {
     if (hidden.has(el)) continue;
-    b.makeEmpty();
-    for (const m of el.meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); bb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); b.union(bb); }
+    worldBox(el, b);
     if (b.isEmpty()) continue;
     const g = gap / elMpu(el); b.expandByScalar(g);
     const code = el.task?.code || el.tasksAll?.[0]?.code || '', pf = el.start ? profDef(profOf(el)) : null;

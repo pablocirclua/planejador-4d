@@ -308,7 +308,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.11</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.12</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -368,6 +368,13 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="selTask" id="rbSelTask" disabled><svg viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="5"/><rect x="8" y="14" width="13" height="5"/><path d="M6 10v6.5h2"/></svg>Peças da atividade</button>
       </div><div class="cap">Selecionar</div></div>
       <div class="grp"><div class="its">
+        <button class="rb" data-cmd="split" data-needsel title="Divide cada peça selecionada em partes iguais; cada parte liga a uma atividade (ex.: concretagem por etapas)"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M4 9h16M4 15h16" stroke-dasharray="2 2"/></svg>Dividir em partes</button>
+        <button class="rb" data-cmd="join" data-needsel title="Volta as partes da peça a uma peça só"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 12h6M12 9v6"/></svg>Juntar partes</button>
+      </div><div class="col">
+        <label>Partes <input id="splitN" type="number" min="2" max="50" value="3" style="width:52px" aria-label="Número de partes"></label>
+        <label>Direção <select id="splitAx" aria-label="Direção da divisão"><option value="y">em altura (lances)</option><option value="x">no comprimento (X)</option><option value="z">na largura (Y)</option></select></label>
+      </div><div class="cap">Partes construtivas</div></div>
+      <div class="grp"><div class="its">
         <button class="rb" data-cmd="rules"><svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h7M4 18h10"/><circle cx="17" cy="6" r="2"/><circle cx="14" cy="12" r="2"/><circle cx="17" cy="18" r="2"/><path d="M19 6h2M16 12h5M19 18h2"/></svg>Regras de vínculo</button>
         <button class="rb" data-cmd="concil"><svg viewBox="0 0 24 24"><path d="M4 7h11M4 12h7M4 17h9"/><path d="M15 15l2 2 4-5"/></svg>Conciliar vínculos</button>
         <button class="rb" data-cmd="selUnlinked"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M9 9l6 6M15 9l-6 6"/></svg>Peças sem vínculo</button>
@@ -411,6 +418,11 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="place" data-needobj><svg viewBox="0 0 24 24"><path d="M12 22s7-6.5 7-12a7 7 0 10-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>Posicionar</button>
         <button class="rb" data-cmd="rotObj" data-needobj><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-3-6.2"/><path d="M20 3v5h-5"/></svg>Girar 90°</button>
       </div><div class="col" style="max-width:200px;color:var(--suave);font-size:12px;white-space:normal">Guindastes, andaimes e equipamentos em glTF, GLB ou OBJ (Arquivo › Modelos 3D). Selecione o objeto e clique em Posicionar.</div><div class="cap">Objetos do canteiro</div></div>
+      <div class="grp"><div class="col">
+        <label><button class="rbx" data-cmd="pathAdd" data-needobj title="Clique os pontos por onde o objeto anda durante a atividade ligada a ele">Pontos do caminho</button><button class="rbx" data-cmd="pathClear" data-needobj>Limpar</button></label>
+        <label title="Quanto o objeto gira (em torno do centro) do início ao fim da atividade">Giro durante a atividade <input id="giroObj" type="number" step="15" value="0" style="width:58px" data-needobj aria-label="Giro em graus"> °</label>
+        <label><button class="rbx" data-cmd="pathShow">Mostrar/ocultar caminhos</button></label>
+      </div><div class="cap">Caminho animado</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="isolate" data-needsel><svg viewBox="0 0 24 24"><path d="M12 3l7 4v8l-7 4-7-4V7z"/><path d="M2 4l3 2M22 4l-3 2M2 20l3-2M22 20l-3-2" stroke-dasharray="1 2"/></svg>Isolar</button>
         <button class="rb" data-cmd="hide" data-needsel><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg>Ocultar</button>
@@ -624,7 +636,7 @@ body.dragging .tn{cursor:grabbing}
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
-  <p><b>FV Planner 4D</b> versão 0.11: planejamento e simulação 4D de obras.</p>
+  <p><b>FV Planner 4D</b> versão 0.12: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
   <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>
