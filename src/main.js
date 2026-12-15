@@ -5,6 +5,7 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { findClashes } from './clash.js';
+import { clashGeometry } from './clashd.js';
 import { readFbxMeta } from './fbxmeta.js';
 import { loadIfc as readIfc } from './ifc.js';
 import { readXer } from './xer.js';
@@ -75,7 +76,10 @@ const M = {
   late: new THREE.MeshLambertMaterial({ color: 0xdc2626 }),
   ghost: new THREE.MeshBasicMaterial({ color: 0x8a93ad, transparent: true, opacity: 0.08, depthWrite: false }),
   unlinked: new THREE.MeshLambertMaterial({ color: 0xa3a9b8, transparent: true, opacity: 0.35, depthWrite: false }),
-  sel: new THREE.MeshLambertMaterial({ color: 0xffc400, emissive: 0x553300 })
+  sel: new THREE.MeshLambertMaterial({ color: 0xffc400, emissive: 0x553300 }),
+  clashA: new THREE.MeshLambertMaterial({ color: 0xe11d2a, emissive: 0x400000 }),
+  clashB: new THREE.MeshLambertMaterial({ color: 0x16a34a, emissive: 0x003010 }),
+  cpGrey: new THREE.MeshLambertMaterial({ color: 0xc3c7d0 })
 };
 
 let xer = null, elements = [], tasksLinked = [], t0 = 0, t1 = 0, cur = 0, playing = false, selected = new Set(), files = [];
@@ -599,6 +603,8 @@ function legendItems() {
   return out;
 }
 function updLegend() {
+  if (clashView) { $('legend').innerHTML = '<span><i style="background:#e11d2a"></i>Peça A</span><span><i style="background:#16a34a"></i>Peça B</span><span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Demais peças</span>'; return; }
+  if (cprof.on && cLegend.length) { $('legend').innerHTML = `<b class="lgt">${esc(cprof.modo === 'filtros' ? 'Cor por filtro' : 'Cor por ' + (pieceFields().find(f => f.id === cprof.campo)?.label || 'propriedade'))}</b>` + cLegend.slice(0, 24).map(([n, c, k]) => `<span><i style="background:${c}"></i>${esc(n)} <small>${k}</small></span>`).join('') + (cLegend.length > 24 ? `<span>+${cLegend.length - 24}</span>` : ''); return; }
   $('legend').innerHTML = legendItems().map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('') +
     (simMode === 'comparar' || (split && simMode2 === 'comparar') ? '<span><i style="background:#06b6d4"></i>Adiantado em relação à linha de base</span><span><i style="background:#dc2626"></i>Atrasado</span>' : '') +
     '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>';
@@ -711,6 +717,18 @@ function applyMode(mode) {
     else if (el && el.start && st !== 'orig') [mat, vis] = lookAt(el, m, profDef(profOf(el)), st);
     if (hidden.has(el) || (isolated && !isolated.has(el)) || fHide.has(el)) vis = false;
     else if (fGhost.has(el) && !selected.has(el)) { mat = M.ghost; vis = $('ghost').checked; }
+    if (cprof.on && el && !selected.has(el) && (vis || !cprof.sim4d) && !hidden.has(el) && !fHide.has(el) && !(isolated && !isolated.has(el))) { // cor por propriedade
+      const c = cMap.get(el);
+      if (!cprof.sim4d || (mat !== M.ghost && mat !== M.unlinked)) {
+        if (c) { mat = matOf(c, 1); vis = true; }
+        else if (cprof.outros === 'cinza') { mat = M.cpGrey; vis = true; }
+        else if (cprof.outros === 'transp') { mat = M.ghost; vis = ghost; }
+      }
+    }
+    if (clashView) { // interferência aberta: A vermelho, B verde, o resto esmaecido
+      const inA = clashView.a.has(el), inB = clashView.b.has(el);
+      if (inA || inB) { mat = inA ? M.clashA : M.clashB; vis = true; } else if (vis) mat = M.ghost;
+    }
     if (el?._pp) mat = partMat(el, mat);
     if (m.material !== mat) m.material = mat;
     m.visible = vis;
@@ -723,7 +741,8 @@ function hudStats(mode) {
 }
 function paint() {
   dirty = true;
-  if (actFilt.peca || (actFilt.ativ3d && actFilt.ativ)) computeFilterMask(); else if (fHide.size || fGhost.size) { fHide = new Set(); fGhost = new Set(); }
+  if (actFilt.peca || (actFilt.ativ3d && actFilt.ativ)) computeFilterMask();
+  if (cprof.on) computeColorMap(); else if (fHide.size || fGhost.size) { fHide = new Set(); fGhost = new Set(); }
   applyObjMotion(); updPartPlanes();
   if (histoOn) drawHistoNow();
   needApply = true;
@@ -1014,6 +1033,67 @@ $('flApply').onclick = () => { const f = filterById(fEdit); if (!f) return; setF
 $('flClose').onclick = () => $('filtDlg').close();
 fillFilterSelects();
 
+// ---------- cor por propriedade (como o Appearance Profiler do Navisworks) ----------
+const CP_PAL = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#bfef45', '#469990', '#9a6324', '#800000', '#808000', '#000075', '#ffe119', '#aaffc3', '#dcbeff', '#fabed4', '#a9a9a9'];
+let cprof = { on: false, modo: 'prop', campo: '@disc', cores: [], regras: [], outros: 'manter', sim4d: false, ...jget('p4d-cprof-v1', {}) };
+let cMap = new Map(), cLegend = [];
+const saveCprof = () => jset('p4d-cprof-v1', cprof);
+const cpVal = v => v === undefined || v === null || v === '' ? '(vazio)' : String(v);
+function computeColorMap() {
+  cMap = new Map(); cLegend = [];
+  if (!cprof.on || !elements.length) return;
+  fctxCache = null;
+  if (cprof.modo === 'filtros') {
+    const tests = cprof.regras.map(r => { const f = filterById(r.filtro); return f ? [compileFilter(f, pieceFields(), fctx()), r.cor, f.nome] : null; }).filter(Boolean);
+    const n = tests.map(() => 0);
+    for (const e of elements) for (let i = 0; i < tests.length; i++) if (tests[i][0](e)) { cMap.set(e, tests[i][1]); n[i]++; break; } // a primeira regra que atende vale
+    cLegend = tests.map(([, c, nome], i) => [nome, c, n[i]]);
+  } else {
+    const f = pieceFields().find(x => x.id === cprof.campo); if (!f) return;
+    const cor = new Map(cprof.cores), cnt = new Map();
+    for (const e of elements) { const v = cpVal(f.get(e, fctx())), c = cor.get(v); cnt.set(v, (cnt.get(v) || 0) + 1); if (c) cMap.set(e, c); }
+    cLegend = cprof.cores.filter(([v]) => cnt.has(v)).map(([v, c]) => [v, c, cnt.get(v)]);
+  }
+}
+function cpGenerate() { // uma cor para cada valor do campo (os mais comuns primeiro)
+  const f = pieceFields().find(x => x.id === cprof.campo); if (!f) return;
+  fctxCache = null; const cnt = new Map();
+  for (const e of elements) { const v = cpVal(f.get(e, fctx())); cnt.set(v, (cnt.get(v) || 0) + 1); }
+  const old = new Map(cprof.cores);
+  cprof.cores = [...cnt].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([v], i) => [v, old.get(v) || CP_PAL[i % CP_PAL.length]]);
+}
+function cpApply() { saveCprof(); computeColorMap(); updLegend(); paint(); $('cpBtn')?.classList.toggle('on', cprof.on); }
+function openCprof() {
+  const fl = pieceFields();
+  $('cpCampo').innerHTML = fl.map(f => `<option value="${esc(f.id)}">${esc(f.label)}</option>`).join(''); $('cpCampo').value = cprof.campo;
+  $('cpOn').checked = cprof.on; $('cpOutros').value = cprof.outros; $('cpSim').checked = cprof.sim4d;
+  document.querySelectorAll('[name=cpModo]').forEach(r => r.checked = r.value === cprof.modo);
+  renderCprof(); if (!$('cpDlg').open) $('cpDlg').showModal();
+}
+function renderCprof() {
+  $('cpProp').hidden = cprof.modo !== 'prop'; $('cpFilt').hidden = cprof.modo !== 'filtros';
+  computeColorMap(); const n = new Map(cLegend.map(([v, , k]) => [v, k]));
+  if (cprof.modo === 'prop') {
+    $('cpVals').innerHTML = cprof.cores.length ? cprof.cores.map(([v, c], i) => `<div class="cpv"><input type="color" data-cv="${i}" value="${c}"><span title="${esc(v)}">${esc(v)}</span><small>${n.get(v) || 0}</small><button type="button" data-cx="${i}" title="Sem cor">×</button></div>`).join('') : '<p class="vazio">Escolha a propriedade e clique em Gerar cores.</p>';
+  } else {
+    const opts = sel => allFilters().filter(f => f.alvo === 'peca').map(f => `<option value="${esc(f.id)}" ${f.id === sel ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
+    $('cpRegras').innerHTML = cprof.regras.map((r, i) => `<div class="cpv"><input type="color" data-rc="${i}" value="${r.cor}"><select data-rf="${i}">${opts(r.filtro)}</select><small>${cLegend[i]?.[2] ?? 0}</small><button type="button" data-rx="${i}" title="Tirar">×</button></div>`).join('') || '<p class="vazio">Adicione uma regra para cada filtro 3D que deve ganhar cor. A primeira regra que a peça atende vale.</p>';
+  }
+}
+$('cpOn').onchange = e => { cprof.on = e.target.checked; cpApply(); renderCprof(); };
+$('cpSim').onchange = e => { cprof.sim4d = e.target.checked; cpApply(); };
+$('cpOutros').onchange = e => { cprof.outros = e.target.value; cpApply(); };
+document.querySelectorAll('[name=cpModo]').forEach(r => r.onchange = () => { cprof.modo = r.value; cpApply(); renderCprof(); });
+$('cpCampo').onchange = e => { cprof.campo = e.target.value; cprof.cores = []; cpGenerate(); cprof.on = true; $('cpOn').checked = true; cpApply(); renderCprof(); };
+$('cpGen').onclick = () => { cpGenerate(); cprof.on = true; $('cpOn').checked = true; cpApply(); renderCprof(); };
+$('cpVals').addEventListener('input', e => { const i = e.target.dataset.cv; if (i != null) { cprof.cores[+i][1] = e.target.value; cpApply(); } });
+$('cpVals').addEventListener('click', e => { const i = e.target.dataset.cx; if (i != null) { cprof.cores.splice(+i, 1); cpApply(); renderCprof(); } });
+$('cpRegras').addEventListener('input', e => { const i = e.target.dataset.rc; if (i != null) { cprof.regras[+i].cor = e.target.value; cpApply(); } });
+$('cpRegras').addEventListener('change', e => { const i = e.target.dataset.rf; if (i != null) { cprof.regras[+i].filtro = e.target.value; cpApply(); renderCprof(); } });
+$('cpRegras').addEventListener('click', e => { const i = e.target.dataset.rx; if (i != null) { cprof.regras.splice(+i, 1); cpApply(); renderCprof(); } });
+$('cpAddR').onclick = () => { const f = allFilters().find(x => x.alvo === 'peca'); cprof.regras.push({ filtro: f?.id || '', cor: CP_PAL[cprof.regras.length % CP_PAL.length] }); cprof.on = true; $('cpOn').checked = true; cpApply(); renderCprof(); };
+$('cpClose').onclick = () => $('cpDlg').close();
+
 function setManual(els, code) {
   for (const el of els) {
     const k = keyOf(el);
@@ -1155,7 +1235,7 @@ function setDur(t, mins) {
   mins === null ? durEdits.delete(t.code) : durEdits.set(t.code, mins);
   durStore.set(durEdits); runCpm(); relink(); showInfo();
 }
-function clearSel() { selTask = null; selWbs = null; selected = new Set(); renderGantt(); paint(); showInfo(); }
+function clearSel() { if (clashView) { clashView = null; $('ctExit').hidden = true; updLegend(); } selTask = null; selWbs = null; selected = new Set(); renderGantt(); paint(); showInfo(); }
 function select(els) { selected = new Set(els); paint(); showInfo(); }
 
 // seleção por clique no modelo
@@ -1217,7 +1297,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1250,6 +1330,8 @@ async function openProject(file) {
   if (Array.isArray(p.filtros)) userFilters = p.filtros;
   if (p.filtrosAtivos) actFilt = { ativ: '', ativ3d: false, peca: '', acao: 'mostrar', ...p.filtrosAtivos };
   if (p.filtros || p.filtrosAtivos) { saveFilters(); fillFilterSelects(); }
+  if (p.corPorPropriedade) { cprof = { ...cprof, ...p.corPorPropriedade }; saveCprof(); }
+  if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
   if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
   splits = new Map(p.divisoes || []); jset('p4d-split-v1', [...splits]);
@@ -2046,7 +2128,7 @@ addEventListener('keydown', e => { if (e.key === 'F1' && e.ctrlKey) { e.preventD
 setRibbonCollapsed(localStorage.getItem('p4d-rbcol-v1') === '1');
 const CMD = {
   openPrj: () => $('fPrj').click(), savePrj: () => saveProject(), openModels: () => $('fFbx').click(), openSched: () => $('fXer').click(),
-  delObj: delPrim, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
+  delObj: delPrim, cprof: () => openCprof(), cprofTgl: () => { cprof.on = !cprof.on; cpApply(); }, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
   fLimpar: () => { setFilters({ ativ: '', peca: '' }); if (query) { query = ''; $('q').value = ''; renderGantt(); } }, video: () => openVideo(), animTab: () => setBottom('anim'), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
   fit: () => { if (elements.length) fit(); }, clearSel: () => clearSel(),
   crit: () => { showCrit = !showCrit; document.querySelectorAll('[data-toggle=crit]').forEach(b => b.classList.toggle('on', showCrit)); renderGantt(); },
@@ -2073,7 +2155,7 @@ const CMD = {
   pathShow: () => { pathsOn = !pathsOn; drawPaths(); status(pathsOn ? 'Caminhos visíveis' : 'Caminhos ocultos'); },
   place: () => { const g = objGroupOf([...selected][0]); if (!g) { status('Selecione um objeto glTF/GLB/OBJ'); return; } placing = g; view.classList.add('measuring'); status('Clique no ponto da obra onde o objeto deve ficar (Esc cancela)'); },
   rotObj: () => { const g = objGroupOf([...selected][0]); if (!g) return; toBase(g); const p0 = g.position.clone(); const b = new THREE.Box3().setFromObject(g), c0 = root.worldToLocal(b.getCenter(new THREE.Vector3())); g.rotation.y += Math.PI / 2; g.updateMatrixWorld(true); const c1 = root.worldToLocal(new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3())); g.position.add(c0.sub(c1)); const d = g.position.clone().sub(p0); (g.userData.path || []).forEach(v => v.add(d)); savePlace(g); dirty = true; paint(); },
-  clash: () => runClash(), clashTab: () => setBottom('conf'),
+  clashTab: () => setBottom('conf'),
   qto: () => setBottom('qto'), qtoCsv: exportQto, budget: () => setBottom('orc'),
   budgetSelAll: () => { if (!budget) return; oSel = new Set(budgetList().filter(i => !i.grupo).map(i => i.id)); renderBudget(); status(`${oSel.size} itens marcados`); },
   riskOpen: openRisk, riskShow: showRisk,
@@ -2569,40 +2651,246 @@ $('otab').addEventListener('change', e => {
   it.fonte = s.value; saveBudget(); applyBudget(); renderBudget(); showInfo(); paint();
 });
 $('oq').addEventListener('input', renderBudget); $('oFree').addEventListener('change', renderBudget);
-// ---------- conflitos espaço-tempo ----------
-let clashes = null, clashSel = -1;
-function runClash() {
-  if (!elements.length || !xer) { status('Abra o modelo e o cronograma antes'); return; }
-  const t = performance.now(), mode = $('cMode').value, gap = Math.max(0, +$('cGap').value || 0), b = new THREE.Box3(), bb = new THREE.Box3();
-  const items = [];
-  for (const el of elements) {
-    if (hidden.has(el)) continue;
-    worldBox(el, b);
-    if (b.isEmpty()) continue;
-    const g = gap / elMpu(el); b.expandByScalar(g);
-    const code = el.task?.code || el.tasksAll?.[0]?.code || '', pf = el.start ? profDef(profOf(el)) : null;
-    items.push({ el, box: { min: b.min.clone(), max: b.max.clone() }, s: el.start ? +el.start : null, e: el.end ? +el.end : null, act: code, temp: !!pf && (pf.tipo === 'temporario' || pf.id === 'temp') });
+// ---------- Clash Detective: testes de interferência (rígido, folga) e conflitos espaço-tempo ----------
+const CT_TIPOS = { rigido: 'Interferência física (as peças se cruzam)', folga: 'Folga mínima (peças mais perto que a distância)', temp: 'Espaço-tempo: temporários × peças presentes', frentes: 'Espaço-tempo: frentes de trabalho no mesmo lugar' };
+const CT_ST = { novo: 'Novo', ativo: 'Ativo', revisado: 'Revisado', aprovado: 'Aprovado', resolvido: 'Resolvido' };
+const CT_COR = { novo: '#dc2626', ativo: '#ea580c', revisado: '#ca8a04', aprovado: '#16a34a', resolvido: '#2563eb' };
+let ctests = jget('p4d-ctests-v1', null) || [];
+let ctSel = jget('p4d-ctsel-v1', '') || '', ctRow = -1, clashView = null, ctBusy = false;
+const saveCtests = () => { try { jset('p4d-ctests-v1', ctests); jset('p4d-ctsel-v1', ctSel); } catch { /* grande demais */ } };
+const ctCur = () => ctests.find(t => t.id === ctSel) || null;
+const elByKey = () => { const m = new Map(); for (const e of elements) m.set(keyOf(e), e); return m; };
+// conjunto de peças: 'todas', 'arq:<arquivo>' ou id de um filtro 3D
+function ctSetLabel(v) { if (!v || v === 'todas') return 'Todas as peças'; if (v.startsWith('arq:')) return 'Arquivo ' + v.slice(4); return filterById(v)?.nome || '(filtro removido)'; }
+function ctSetEls(v) {
+  if (!v || v === 'todas') return elements.filter(e => !hidden.has(e));
+  if (v.startsWith('arq:')) return elements.filter(e => e.file === v.slice(4));
+  const f = filterById(v); if (!f) return [];
+  fctxCache = null; const t = compileFilter(f, pieceFields(), fctx()); return elements.filter(t);
+}
+function ctSetOptions(sel) {
+  const files = [...new Set(elements.map(e => e.file))];
+  return `<option value="todas">Todas as peças visíveis</option>` +
+    (files.length ? `<optgroup label="Arquivos">${files.map(f => `<option value="arq:${esc(f)}" ${sel === 'arq:' + f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</optgroup>` : '') +
+    `<optgroup label="Filtros 3D">${allFilters().filter(f => f.alvo === 'peca').map(f => `<option value="${esc(f.id)}" ${sel === f.id ? 'selected' : ''}>${esc(f.nome)}</option>`).join('')}</optgroup>`;
+}
+function fillCtSel() {
+  $('ctSel').innerHTML = ctests.length ? ctests.map(t => `<option value="${esc(t.id)}" ${t.id === ctSel ? 'selected' : ''}>${esc(t.nome)}</option>`).join('') : '<option value="">(nenhum teste)</option>';
+  if (!ctCur() && ctests.length) { ctSel = ctests[0].id; $('ctSel').value = ctSel; }
+  ['ctEdit', 'ctDel', 'ctRun', 'ctPdf', 'ctXls'].forEach(id => $(id).disabled = !ctCur());
+  $('ctRunAll').disabled = !ctests.length;
+}
+$('ctSel').onchange = e => { ctSel = e.target.value; ctRow = -1; setClashView(null); saveCtests(); fillCtSel(); renderClash(); };
+// editor do teste
+let ctEditing = null;
+function openCtest(t) {
+  ctEditing = t;
+  $('ctNome').value = t?.nome || `Teste ${ctests.length + 1}`;
+  $('ctTipo').innerHTML = Object.entries(CT_TIPOS).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''); $('ctTipo').value = t?.tipo || 'rigido';
+  $('ctA').innerHTML = ctSetOptions(t?.a || 'todas'); $('ctA').value = t?.a || 'todas';
+  $('ctB').innerHTML = ctSetOptions(t?.b || 'todas'); $('ctB').value = t?.b || 'todas';
+  $('ctTol').value = t?.tol ?? 0; $('ctTag').checked = !!t?.ignTag; $('ctGrpObj').checked = t?.ignObj ?? true; $('ctArq').checked = !!t?.ignArq; $('ctAtv').checked = !!t?.ignAtv;
+  updCtForm(); $('ctDlg').showModal();
+}
+function updCtForm() {
+  const ty = $('ctTipo').value, geo = ty === 'rigido' || ty === 'folga';
+  $('ctSets').hidden = !geo; $('ctRules').hidden = !geo;
+  $('ctTolL').firstChild.textContent = ty === 'folga' ? 'Distância mínima (m) ' : ty === 'rigido' ? 'Tolerância (m): ignora cruzamentos menores que ' : 'Folga em volta das peças (m) ';
+}
+$('ctTipo').onchange = updCtForm;
+$('ctOk').onclick = () => {
+  const o = { nome: $('ctNome').value.trim() || 'Teste', tipo: $('ctTipo').value, a: $('ctA').value, b: $('ctB').value, tol: Math.max(0, +$('ctTol').value || 0), ignTag: $('ctTag').checked, ignObj: $('ctGrpObj').checked, ignArq: $('ctArq').checked, ignAtv: $('ctAtv').checked };
+  if (ctEditing) { const changed = ['tipo', 'a', 'b', 'tol', 'ignTag', 'ignObj', 'ignArq', 'ignAtv'].some(k => ctEditing[k] !== o[k]); Object.assign(ctEditing, o); if (changed) ctEditing.stale = true; }
+  else { const t = { id: 'ct' + Date.now().toString(36), ...o, res: [], quando: null }; ctests.push(t); ctSel = t.id; }
+  saveCtests(); fillCtSel(); renderClash(); $('ctDlg').close();
+};
+$('ctCancel').onclick = () => $('ctDlg').close();
+$('ctNew').onclick = () => openCtest(null);
+$('ctEdit').onclick = () => { const t = ctCur(); if (t) openCtest(t); };
+$('ctDel').onclick = () => {
+  const t = ctCur(); if (!t) return;
+  if (!$('ctDel').dataset.ok) { $('ctDel').dataset.ok = 1; $('ctDel').textContent = 'Confirmar exclusão'; setTimeout(() => { delete $('ctDel').dataset.ok; $('ctDel').textContent = 'Excluir'; }, 3000); return; }
+  delete $('ctDel').dataset.ok; $('ctDel').textContent = 'Excluir';
+  ctests = ctests.filter(x => x !== t); ctSel = ctests[0]?.id || ''; setClashView(null); saveCtests(); fillCtSel(); renderClash();
+};
+// executa um teste e atualiza os status (novo, ativo, resolvido), mantendo revisado/aprovado e os comentários
+async function runCtest(t) {
+  if (!elements.length) { status('Abra o modelo antes'); return false; }
+  const prev = new Map((t.res || []).map(r => [r.k, r])), found = [];
+  const b = new THREE.Box3();
+  if (t.tipo === 'temp' || t.tipo === 'frentes') {
+    if (!xer) { status('Abra o cronograma antes'); return false; }
+    const items = [];
+    for (const el of elements) {
+      if (hidden.has(el)) continue;
+      worldBox(el, b); if (b.isEmpty()) continue;
+      b.expandByScalar(t.tol / elMpu(el));
+      const code = el.task?.code || el.tasksAll?.[0]?.code || '', pf = el.start ? profDef(profOf(el)) : null;
+      items.push({ el, box: { min: b.min.clone(), max: b.max.clone() }, s: el.start ? +el.start : null, e: el.end ? +el.end : null, act: code, temp: !!pf && (pf.tipo === 'temporario' || pf.id === 'temp') });
+    }
+    if (t.tipo === 'temp' && !items.some(i => i.temp)) { status('Nenhuma peça com perfil Temporária: ligue o andaime, o guindaste ou o escoramento a uma atividade e dê a ela um perfil do tipo Temporário'); }
+    for (const g of findClashes(items, t.tipo)) {
+      const els = [...g.els], ka = els.filter(e => (e.task?.code || e.tasksAll?.[0]?.code || '') === (g.a || '')), kb = els.filter(e => !ka.includes(e));
+      found.push({ k: (g.a || '-') + '|' + (g.b || '-'), atA: g.a || '', atB: g.b || '', s: g.s, e: g.e, pares: g.pares, ea: ka.map(keyOf), eb: kb.map(keyOf) });
+    }
+  } else {
+    const same = (t.a || 'todas') === (t.b || 'todas');
+    const mk = el => { worldBox(el, b); return b.isEmpty() ? null : { el, key: keyOf(el), box: b.clone(), mpu: elMpu(el) }; };
+    const A = ctSetEls(t.a).map(mk).filter(Boolean), B = same ? [] : ctSetEls(t.b).map(mk).filter(Boolean);
+    if (!A.length || (!same && !B.length)) { status('Um dos conjuntos do teste está vazio'); }
+    const atv = e => e.task?.code || e.tasksAll?.[0]?.code || '';
+    const par = e => (e.path || '').replace(/#\d+$/, '').split('/').slice(0, -1).join('/');
+    const skip = (x, y) => (t.ignObj && !x.el.info?.guid && !y.el.info?.guid && x.el.file === y.el.file && par(x.el) && par(x.el) === par(y.el)) || (t.ignTag && x.el.info?.tag && x.el.info.tag === y.el.info?.tag) || (t.ignArq && x.el.file === y.el.file) || (t.ignAtv && atv(x.el) && atv(x.el) === atv(y.el));
+    const r = await clashGeometry(A, B, { tipo: t.tipo, tol: t.tol, skip, sameSets: same, onProgress: (i, n) => status(`Teste "${t.nome}": ${i} de ${n} pares de peças conferidos…`) });
+    for (const c of r.res) found.push({ k: c.k, ea: [c.a], eb: [c.b], d: c.d, p: c.p });
+    t.info = `${r.pares} pares de peças conferidos em ${(r.ms / 1000).toFixed(1)} s` + (r.cortado ? ' (parou em 5000 interferências)' : '');
   }
-  if (mode === 'temp' && !items.some(i => i.temp)) { clashes = []; renderClash('Nenhuma peça com perfil Temporária. Ligue o andaime, o guindaste ou o escoramento a uma atividade e dê a ela um perfil do tipo Temporário.'); return; }
-  clashes = findClashes(items, mode); clashSel = -1;
-  renderClash();
-  status(`${clashes.length} conflito(s) em ${Math.round(performance.now() - t)} ms`);
+  const res = [], now = new Date().toISOString();
+  for (const f of found) {
+    const o = prev.get(f.k); prev.delete(f.k);
+    res.push({ ...f, st: !o ? 'novo' : o.st === 'revisado' || o.st === 'aprovado' ? o.st : 'ativo', com: o?.com || '', desde: o?.desde || now });
+  }
+  for (const o of prev.values()) res.push({ ...o, st: 'resolvido' });
+  t.res = res; t.quando = now; t.stale = false;
+  return true;
 }
-function renderClash(msg) {
-  const box = $('ctab2');
-  if (!clashes) { box.innerHTML = '<p class="vazio">Procura peças que ocupam o mesmo espaço no mesmo período. “Temporários × peças presentes” confere andaimes, guindastes e escoramentos (atividades com perfil do tipo Temporário) contra o que já está construído ou em execução. “Frentes de trabalho” mostra atividades diferentes acontecendo ao mesmo tempo no mesmo lugar; use a folga para pedir um espaço livre em volta.</p>'; $('csum2').textContent = ''; return; }
-  if (msg || !clashes.length) { box.innerHTML = `<p class="vazio">${esc(msg || 'Nenhum conflito encontrado.')}</p>`; $('csum2').textContent = ''; return; }
-  const nm = c => { const t = c ? taskByCode(c) : null; return t ? `<b>${esc(c)}</b> ${esc(t.name)}` : '<i>peça sem atividade (existente)</i>'; };
-  box.innerHTML = '<table><thead><tr><th>#</th><th>Atividade A</th><th>Atividade B</th><th>De</th><th>Até</th><th class="n">Pares de peças</th><th class="n">Peças</th></tr></thead><tbody>' +
-    clashes.map((c, i) => `<tr data-i="${i}" class="${i === clashSel ? 'sel' : ''}"><td>${i + 1}</td><td>${nm(c.a)}</td><td>${nm(c.b)}</td><td>${fmt(new Date(c.s))}</td><td>${fmt(new Date(c.e))}</td><td class="n">${c.pares}</td><td class="n">${c.els.size}</td></tr>`).join('') + '</tbody></table>';
-  $('csum2').innerHTML = `<b>${clashes.length}</b> conflito(s) entre atividades`;
+async function runCtests(list) {
+  if (ctBusy) return; ctBusy = true; setClashView(null);
+  try { for (const t of list) { ctSel = t.id; fillCtSel(); if (!await runCtest(t)) break; } }
+  finally { ctBusy = false; }
+  saveCtests(); fillCtSel(); ctRow = -1; renderClash();
+  const t = ctCur(); if (t) { const c = ctCount(t); status(`Teste "${t.nome}": ${c.novo} novo(s), ${c.ativo} ativo(s), ${c.resolvido} resolvido(s)` + (t.info ? ' · ' + t.info : '')); }
 }
-$('ctab2').addEventListener('click', e => {
-  const tr = e.target.closest('tr[data-i]'); if (!tr || !clashes) return;
-  const c = clashes[clashSel = +tr.dataset.i];
-  selTask = c.a ? taskByCode(c.a) : c.b ? taskByCode(c.b) : null; selWbs = null;
-  selected = new Set(c.els); setCur(c.s + 1); fitSel(); paint(); showInfo(); renderClash();
+const ctCount = t => { const c = { novo: 0, ativo: 0, revisado: 0, aprovado: 0, resolvido: 0 }; for (const r of t.res || []) c[r.st]++; return c; };
+$('ctRun').onclick = () => { const t = ctCur(); if (t) runCtests([t]); };
+$('ctRunAll').onclick = () => runCtests([...ctests]);
+$('ctStF').onchange = () => { ctRow = -1; renderClash(); };
+$('ctGrp').onchange = () => renderClash();
+// linhas que aparecem (com o filtro de status)
+function ctRows(t) {
+  const f = $('ctStF').value;
+  return (t.res || []).map((r, i) => ({ r, i })).filter(({ r }) => f === 'todos' || (f === 'abertos' ? ['novo', 'ativo', 'revisado'].includes(r.st) : r.st === f));
+}
+const geoTest = t => t.tipo === 'rigido' || t.tipo === 'folga';
+function ctLabel(e) { if (!e) return '(peça fora do modelo aberto)'; const g = (e.path || '').split('/').slice(-2, -1)[0] || ''; return (e.info.tag ? e.info.tag + ' · ' : '') + (e.info.name || '') + (!e.info.tag && g ? ' (' + g.replace(/\$0\$/g, ' ').slice(0, 60) + ')' : ''); }
+function ctAtv(e) { const t = e?.task || e?.tasksAll?.[0]; return t ? t.code : ''; }
+function ctDate(r, m) { // quando o conflito aparece na obra (as duas peças já existem)
+  if (r.s) return new Date(r.s);
+  const a = m.get(r.ea[0]), b = m.get(r.eb[0]); if (!a?.start || !b?.start) return null;
+  return new Date(Math.max(+a.start, +b.start));
+}
+function renderClash() {
+  const box = $('ctab2'), t = ctCur();
+  fillCtSel();
+  if (!t) { box.innerHTML = '<p class="vazio">Crie um teste em “Novo teste”: escolha o tipo (interferência física, folga mínima ou conflitos espaço-tempo) e os conjuntos A e B (todas as peças, um arquivo ou um filtro 3D). Depois clique em Executar. Cada interferência ganha um status (novo, ativo, revisado, aprovado, resolvido) que é mantido quando o teste roda de novo.</p>'; $('csum2').textContent = ''; return; }
+  const c = ctCount(t), m = elByKey();
+  $('csum2').innerHTML = `${esc(CT_TIPOS[t.tipo])}${geoTest(t) ? ` · A: ${esc(ctSetLabel(t.a))} · B: ${esc(ctSetLabel(t.b))}` : ''}${t.tol ? ` · ${String(t.tol).replace('.', ',')} m` : ''} · ` +
+    (t.quando ? Object.entries(CT_ST).map(([k, v]) => `<span class="ctb" style="--c:${CT_COR[k]}">${v} ${c[k]}</span>`).join(' ') + ` · executado em ${new Date(t.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : 'ainda não executado') + (t.stale ? ' · <b>o teste mudou: execute de novo</b>' : '');
+  if (!t.quando) { box.innerHTML = '<p class="vazio">Clique em Executar para rodar este teste.</p>'; return; }
+  const rows = ctRows(t);
+  if (!rows.length) { box.innerHTML = `<p class="vazio">${t.res.length ? 'Nenhuma interferência com esse status.' : 'Nenhuma interferência encontrada.'}</p>`; return; }
+  const stSel = (r, i) => `<select data-st="${i}" style="--c:${CT_COR[r.st]}">${Object.entries(CT_ST).map(([k, v]) => `<option value="${k}" ${k === r.st ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+  const com = (r, i) => `<input data-com="${i}" value="${esc(r.com || '')}" placeholder="comentário">`;
+  const MAX = 1500;
+  let h;
+  if (geoTest(t)) {
+    h = '<table class="ct"><thead><tr><th>#</th><th>Status</th><th>Peça A</th><th>Peça B</th><th class="n">Distância (m)</th><th>Atividade A</th><th>Atividade B</th><th>Aparece em</th><th>Comentário</th></tr></thead><tbody>';
+    let list = rows;
+    if ($('ctGrp').checked) list = [...rows].sort((x, y) => (ctAtv(m.get(x.r.ea[0])) + '|' + ctAtv(m.get(x.r.eb[0]))).localeCompare(ctAtv(m.get(y.r.ea[0])) + '|' + ctAtv(m.get(y.r.eb[0]))));
+    let grp = null;
+    for (const { r, i } of list.slice(0, MAX)) {
+      const a = m.get(r.ea[0]), b = m.get(r.eb[0]);
+      if ($('ctGrp').checked) { const g = (ctAtv(a) || 'sem atividade') + ' × ' + (ctAtv(b) || 'sem atividade'); if (g !== grp) { grp = g; h += `<tr class="grp"><td colspan="9">${esc(g)}</td></tr>`; } }
+      const dt = ctDate(r, m);
+      h += `<tr data-i="${i}" class="${i === ctRow ? 'sel' : ''} st-${r.st}"><td>${i + 1}</td><td>${stSel(r, i)}</td><td title="${esc(ctLabel(a))}">${esc(ctLabel(a))}</td><td title="${esc(ctLabel(b))}">${esc(ctLabel(b))}</td><td class="n">${r.d < 0 ? 'cruzam' : (Math.round(r.d * 1000) / 1000).toLocaleString('pt-BR')}</td><td>${esc(ctAtv(a))}</td><td>${esc(ctAtv(b))}</td><td>${dt ? fmt(dt) : ''}</td><td>${com(r, i)}</td></tr>`;
+    }
+  } else {
+    const nm = c => { const tk = c ? taskByCode(c) : null; return tk ? `<b>${esc(c)}</b> ${esc(tk.name)}` : '<i>peça sem atividade (existente)</i>'; };
+    h = '<table class="ct"><thead><tr><th>#</th><th>Status</th><th>Atividade A</th><th>Atividade B</th><th>De</th><th>Até</th><th class="n">Pares de peças</th><th>Comentário</th></tr></thead><tbody>';
+    for (const { r, i } of rows.slice(0, MAX)) h += `<tr data-i="${i}" class="${i === ctRow ? 'sel' : ''} st-${r.st}"><td>${i + 1}</td><td>${stSel(r, i)}</td><td>${nm(r.atA)}</td><td>${nm(r.atB)}</td><td>${fmt(new Date(r.s))}</td><td>${fmt(new Date(r.e))}</td><td class="n">${r.pares}</td><td>${com(r, i)}</td></tr>`;
+  }
+  box.innerHTML = h + '</tbody></table>' + (rows.length > MAX ? `<p class="vazio">Mostrando ${MAX} de ${rows.length}. Use o filtro de status.</p>` : '');
+}
+$('ctab2').addEventListener('change', e => {
+  const t = ctCur(); if (!t) return;
+  const s = e.target.closest('[data-st]'); if (s) { t.res[+s.dataset.st].st = s.value; saveCtests(); renderClash(); }
 });
+$('ctab2').addEventListener('input', e => { const t = ctCur(), c = e.target.closest('[data-com]'); if (t && c) { t.res[+c.dataset.com].com = c.value; saveCtests(); } });
+$('ctab2').addEventListener('click', e => {
+  if (e.target.closest('select,input')) return;
+  const tr = e.target.closest('tr[data-i]'), t = ctCur(); if (!tr || !t) return;
+  showClash(t, ctRow = +tr.dataset.i); renderClash();
+});
+// mostra a interferência: A em vermelho, B em verde, o resto esmaecido; câmera nas duas peças
+function showClash(t, i) {
+  const r = t.res[i]; if (!r) return;
+  const m = elByKey(), A = r.ea.map(k => m.get(k)).filter(Boolean), B = r.eb.map(k => m.get(k)).filter(Boolean);
+  if (!A.length && !B.length) { status('As peças desta interferência não estão no modelo aberto'); return; }
+  setClashView({ a: new Set(A), b: new Set(B), p: r.p });
+  selected = new Set([...A, ...B]); fitClash(r.p);
+  const tk = taskByCode(ctAtv(A[0]) || r.atA || '') || taskByCode(ctAtv(B[0]) || r.atB || '');
+  if (tk) { selTask = tk; selWbs = null; }
+  paint(); showInfo();
+}
+function fitClash(p) { // enquadra as duas peças, mirando o ponto da interferência
+  const box = selBox(); if (!box) return;
+  const c = p ? new THREE.Vector3().fromArray(p) : box.getCenter(new THREE.Vector3()), s = Math.max(box.getSize(new THREE.Vector3()).length(), camera.near * 50);
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  controls.target.copy(c); camera.position.copy(c).addScaledVector(dir, s * 1.1); controls.update();
+}
+function setClashView(v) { clashView = v; $('ctExit').hidden = !v; updLegend(); paint(); }
+$('ctExit').onclick = () => { setClashView(null); ctRow = -1; renderClash(); };
+const ctName = t => (t.nome || 'teste').replace(/[\\/:*?"<>|]+/g, '-');
+async function clashXlsx() {
+  const t = ctCur(); if (!t?.quando) { status('Execute o teste antes'); return; }
+  const m = elByKey(), rows = ctRows(t);
+  const sheet = geoTest(t)
+    ? { name: 'Interferências', cols: [{ h: '#', w: 6, t: 'n' }, { h: 'Status', w: 11 }, { h: 'Peça A', w: 36 }, { h: 'Arquivo A', w: 14 }, { h: 'Peça B', w: 36 }, { h: 'Arquivo B', w: 14 }, { h: 'Distância (m)', w: 12, t: 'n2' }, { h: 'Atividade A', w: 18 }, { h: 'Atividade B', w: 18 }, { h: 'Aparece em', w: 12, t: 'd' }, { h: 'Comentário', w: 40 }],
+      rows: rows.map(({ r, i }) => { const a = m.get(r.ea[0]), b = m.get(r.eb[0]); return [i + 1, CT_ST[r.st], ctLabel(a), a?.file || '', ctLabel(b), b?.file || '', r.d < 0 ? 0 : r.d, ctAtv(a), ctAtv(b), ctDate(r, m), r.com || '']; }) }
+    : { name: 'Conflitos espaço-tempo', cols: [{ h: '#', w: 6, t: 'n' }, { h: 'Status', w: 11 }, { h: 'Atividade A', w: 18 }, { h: 'Nome A', w: 40 }, { h: 'Atividade B', w: 18 }, { h: 'Nome B', w: 40 }, { h: 'De', w: 12, t: 'd' }, { h: 'Até', w: 12, t: 'd' }, { h: 'Pares', w: 8, t: 'n' }, { h: 'Comentário', w: 40 }],
+      rows: rows.map(({ r, i }) => [i + 1, CT_ST[r.st], r.atA, taskByCode(r.atA)?.name || 'peça existente', r.atB, taskByCode(r.atB)?.name || 'peça existente', new Date(r.s), new Date(r.e), r.pares, r.com || '']) };
+  const resumo = { name: 'Teste', cols: [{ h: 'Campo', w: 22 }, { h: 'Valor', w: 60 }], rows: [['Teste', t.nome], ['Tipo', CT_TIPOS[t.tipo]], ['Conjunto A', ctSetLabel(t.a)], ['Conjunto B', ctSetLabel(t.b)], ['Tolerância / distância (m)', t.tol], ['Executado em', new Date(t.quando).toLocaleString('pt-BR')], ...Object.entries(ctCount(t)).map(([k, v]) => [CT_ST[k], v])] };
+  try { const path = await saveBytes(`interferencias-${ctName(t)}.xlsx`, writeXlsx([resumo, sheet]), 'Planilha Excel', ['xlsx']); status(path ? 'Planilha salva: ' + path.split(/[\\/]/).pop() : 'Cancelado'); } catch (err) { status('Erro ao salvar: ' + err.message); }
+}
+async function clashPdf() {
+  const t = ctCur(); if (!t?.quando) { status('Execute o teste antes'); return; }
+  const m = elByKey(), rows = ctRows(t).slice(0, 80);
+  status('Gerando relatório de interferências…'); await tick();
+  const P = new Pdf(842, 595), M0 = 28, R = 842 - 28, mag = '#EC008B', gr = '#4D4D4F', su = '#6D6E71', logo = logoJpeg();
+  const cam = { p: camera.position.clone(), t: controls.target.clone() }, keepSel = selected, keepView = clashView, keepRow = ctRow;
+  const header = sub => {
+    if (logo) P.image(logo.jpg, logo.w, logo.h, M0, 16, 38 * logo.w / logo.h, 38);
+    const x = M0 + (logo ? 38 * logo.w / logo.h + 14 : 0);
+    P.text(x, 32, 'Relatório de interferências' + (sub ? ' · ' + sub : ''), { size: 15, bold: true, color: gr });
+    P.text(x, 48, `${t.nome} · ${CT_TIPOS[t.tipo]}${geoTest(t) ? ' · A: ' + ctSetLabel(t.a) + ' · B: ' + ctSetLabel(t.b) : ''}${t.tol ? ' · ' + t.tol + ' m' : ''}`, { size: 9, color: su, maxW: R - x });
+    P.rect(M0, 60, R - M0, 2.5, mag);
+  };
+  header();
+  const c = ctCount(t); let x = M0;
+  for (const [k, v] of Object.entries(CT_ST)) { P.rect(x, 76, 140, 54, '#ffffff', '#e3e3e6'); P.rect(x, 76, 4, 54, CT_COR[k]); P.text(x + 14, 94, v.toUpperCase(), { size: 8, bold: true, color: su }); P.text(x + 14, 120, String(c[k]), { size: 18, bold: true, color: '#111111' }); x += 152; }
+  P.text(M0, 150, `Executado em ${new Date(t.quando).toLocaleString('pt-BR')}${t.info ? ' · ' + t.info : ''} · ${rows.length} interferência(s) neste relatório (filtro de status: ${$('ctStF').selectedOptions[0].text})`, { size: 9, color: su, maxW: R - M0 });
+  for (const { r, i } of rows) {
+    P.page(); header(`#${i + 1}`);
+    const A = r.ea.map(k => m.get(k)).filter(Boolean), B = r.eb.map(k => m.get(k)).filter(Boolean);
+    if (A.length || B.length) {
+      clashView = { a: new Set(A), b: new Set(B), p: r.p }; selected = new Set([...A, ...B]); fitClash(r.p); selected = new Set(); controls.update(); paint();
+      const sn = snapJpeg(1200, 900), ih = 400, iw = ih * sn.w / sn.h; P.image(sn.jpg, sn.w, sn.h, M0, 76, iw, ih); P.rect(M0, 76, iw, ih, null, '#e3e3e6');
+    }
+    const a = A[0], b = B[0], kx = M0 + 548, dt = ctDate(r, m);
+    const lin = geoTest(t)
+      ? [['Status', CT_ST[r.st]], ['Peça A (vermelho)', ctLabel(a)], ['Arquivo A', a?.file || ''], ['Atividade A', ctAtv(a) + ' ' + (taskByCode(ctAtv(a))?.name || '')], ['Peça B (verde)', ctLabel(b)], ['Arquivo B', b?.file || ''], ['Atividade B', ctAtv(b) + ' ' + (taskByCode(ctAtv(b))?.name || '')], ['Distância', r.d < 0 ? 'as peças se cruzam' : r.d.toFixed(3).replace('.', ',') + ' m'], ['Aparece na obra em', dt ? fmt(dt) : '—'], ['Comentário', r.com || '—']]
+      : [['Status', CT_ST[r.st]], ['Atividade A', (r.atA || '') + ' ' + (taskByCode(r.atA)?.name || 'peça existente')], ['Atividade B', (r.atB || '') + ' ' + (taskByCode(r.atB)?.name || 'peça existente')], ['Período', fmt(new Date(r.s)) + ' a ' + fmt(new Date(r.e))], ['Pares de peças', String(r.pares)], ['Comentário', r.com || '—']];
+    let y = 84;
+    for (const [h, v] of lin) { P.text(kx, y, h.toUpperCase(), { size: 7.5, bold: true, color: su }); P.text(kx, y + 13, v, { size: 9.5, color: '#111111', maxW: R - kx }); y += 34; }
+    P.rect(kx - 10, 80, 3, y - 84, CT_COR[r.st]);
+  }
+  clashView = keepView; selected = keepSel; ctRow = keepRow; camera.position.copy(cam.p); controls.target.copy(cam.t); controls.update(); paint();
+  const n = P.pages.length, gen = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  P.pages.forEach((pg, i) => { P.cur = pg; P.line(M0, 572, R, 572, '#e3e3e6'); P.text(M0, 584, `FV Planner 4D · Future Vision Project Control · gerado em ${gen}`, { size: 7.5, color: su }); P.text(R, 584, `página ${i + 1} de ${n}`, { size: 7.5, color: su, align: 'right' }); });
+  try { const path = await saveBytes(`interferencias-${ctName(t)}.pdf`, P.output(), 'Relatório PDF', ['pdf']); status(path ? `Relatório salvo: ${path.split(/[\\/]/).pop()} (${n} páginas)` : 'Cancelado'); } catch (err) { status('Erro ao salvar: ' + err.message); }
+}
+$('ctPdf').onclick = clashPdf; $('ctXls').onclick = clashXlsx;
+fillCtSel();
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();

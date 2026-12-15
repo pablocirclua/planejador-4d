@@ -323,6 +323,31 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
 .ctab td{border-bottom:1px solid #f0f0f2;padding:3px 6px;vertical-align:top}
 .cwrap{max-height:300px;overflow:auto;border:1px solid var(--linha);border-radius:6px}
 .csum{background:#fbf3f8;border-left:4px solid var(--magenta);border-radius:4px;padding:7px 9px;color:var(--grafite);margin:6px 0}
+#cpDlg{width:560px;max-width:96vw}
+#ctDlg{width:560px;max-width:96vw}
+.cprow{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin:8px 0}
+.cprow button,#cpAddR{border:1px solid var(--linha2);background:#fff;border-radius:5px;padding:4px 10px}
+dialog label.ck{display:flex;flex-direction:row;align-items:center;gap:6px;margin:4px 0;color:var(--grafite)}
+.cplist{max-height:40vh;overflow:auto;border:1px solid var(--linha);border-radius:6px;margin:6px 0}
+.cpv{display:flex;align-items:center;gap:8px;padding:3px 8px;border-bottom:1px solid #f1f1f3}
+.cpv span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cpv select{flex:1}
+.cpv small{color:var(--suave);min-width:40px;text-align:right}
+.cpv input[type=color]{width:34px;height:22px;border:0;padding:0;background:none}
+.cpv button{border:1px solid transparent;background:none;color:var(--suave)}
+.inl2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#ctDlg input,#ctDlg select{border:1px solid var(--linha2);border-radius:5px;padding:4px 6px}
+#ctDlg fieldset{border:1px solid var(--linha);border-radius:6px;margin:8px 0 0;padding:4px 10px}
+.ctinfo{padding:4px 10px;font-size:12px;color:var(--suave);border-bottom:1px solid var(--linha)}
+.ctb{display:inline-block;padding:0 7px;border-radius:9px;background:color-mix(in srgb,var(--c) 14%,#fff);color:var(--c);font-weight:600}
+table.ct select{border:1px solid var(--c);color:var(--c);border-radius:4px;font-weight:600;background:#fff;padding:0 2px}
+table.ct input{width:100%;min-width:140px;border:1px solid transparent;background:transparent;padding:1px 4px}
+table.ct input:hover,table.ct input:focus{border-color:var(--linha2);background:#fff}
+table.ct tr.grp td{background:#f3f3f6;font-weight:600;color:var(--grafite)}
+table.ct tr.st-resolvido td{color:#8a8a92}
+#legend .lgt{margin-right:4px;color:var(--grafite)}
+#legend small{color:var(--suave)}
+.rb#cpBtn.on{background:var(--sel);border-color:var(--magenta)}
 #filtDlg{max-width:min(860px,96vw);width:860px}
 .flwrap{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;min-height:320px}
 .flside{display:flex;flex-direction:column;gap:6px;min-height:0}
@@ -370,7 +395,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.17</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.18</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -557,7 +582,7 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="video"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
       </div><div class="cap">Vídeo</div></div>
       <div class="grp"><div class="its">
-        <button class="rb" data-cmd="clashTab"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="10" height="10"/><rect x="10" y="4" width="10" height="10"/><path d="M10 8h3v6h-3z" fill="currentColor"/></svg>Conflitos espaço-tempo</button>
+        <button class="rb" data-cmd="clashTab"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="10" height="10"/><rect x="10" y="4" width="10" height="10"/><path d="M10 8h3v6h-3z" fill="currentColor"/></svg>Interferências (Clash)</button>
       </div><div class="cap">Verificação</div></div>
     </div>
     <div class="rb-pane" data-pane="filtros">
@@ -575,6 +600,10 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="filtros"><svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>Gerenciar filtros</button>
         <button class="rb" data-cmd="fLimpar"><svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/><path d="M16 16l5 5M21 16l-5 5"/></svg>Limpar filtros</button>
       </div><div class="cap">Personalizados</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="cprof" id="cpBtn"><svg viewBox="0 0 24 24"><circle cx="8" cy="9" r="4"/><circle cx="16" cy="9" r="4"/><circle cx="12" cy="16" r="4"/></svg>Cor por propriedade</button>
+        <button class="rb" data-cmd="cprofTgl"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="16" cy="12" r="2.5"/></svg>Ligar/desligar cores</button>
+      </div><div class="cap">Aparência</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="colunas"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M9 4v16M15 4v16"/></svg>Colunas</button>
       </div><div class="cap">Gantt</div></div>
@@ -640,7 +669,7 @@ body.dragging .tn{cursor:grabbing}
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
   <section class="pane" id="paneGantt" aria-label="Gantt" data-tab="gantt">
-    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Conflitos</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
+    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Interferências</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
         <select id="gFiltro" aria-label="Filtro de atividades" title="Filtro de atividades"></select>
         <button data-cmd="filtros" title="Criar e editar filtros">Filtros…</button><button data-cmd="colunas" title="Escolher as colunas do Gantt">Colunas…</button>
@@ -679,10 +708,14 @@ body.dragging .tn{cursor:grabbing}
       <div class="xtab" id="otab"></div>
     </div>
     <div id="cwrap2">
-      <div class="xbar"><label>Verificar <select id="cMode" aria-label="Tipo de conflito"><option value="temp">temporários × peças presentes</option><option value="frentes">frentes de trabalho no mesmo lugar e período</option></select></label>
-        <label>Folga <input id="cGap" type="number" min="0" step="0.5" value="0" aria-label="Folga em metros"> m</label>
-        <button class="pri" data-cmd="clash">Verificar conflitos</button>
-        <span title="Comparação pelas caixas das peças (envelopes); a folga aumenta a caixa em todas as direções.">Pelas caixas das peças</span><span class="sum" id="csum2"></span></div>
+      <div class="xbar"><label>Teste <select id="ctSel" aria-label="Teste de interferência"></select></label>
+        <button id="ctNew">Novo teste</button><button id="ctEdit">Editar</button><button id="ctDel">Excluir</button>
+        <span class="sep"></span><button class="pri" id="ctRun">Executar</button><button id="ctRunAll">Executar todos</button>
+        <span class="sep"></span><label>Mostrar <select id="ctStF" aria-label="Filtrar por status"><option value="abertos">abertos (novo, ativo, revisado)</option><option value="todos">todos</option><option value="novo">novos</option><option value="ativo">ativos</option><option value="revisado">revisados</option><option value="aprovado">aprovados</option><option value="resolvido">resolvidos</option></select></label>
+        <label><input type="checkbox" id="ctGrp"> Agrupar por atividade</label>
+        <button id="ctExit" hidden>Sair da vista da interferência</button>
+        <span class="sep"></span><button id="ctPdf">Relatório PDF</button><button id="ctXls">Excel</button></div>
+      <div class="ctinfo" id="csum2"></div>
       <div class="xtab" id="ctab2"></div>
     </div>
     <div id="awrap">
@@ -729,6 +762,31 @@ body.dragging .tn{cursor:grabbing}
   <label>Modelo que vai ser substituído <select id="replModel"></select></label>
   <p id="replMsg" role="status" style="color:var(--suave)"></p>
   <div class="acts"><button id="replPick" class="pri">Escolher a revisão…</button><button id="replClose">Fechar</button></div>
+</dialog>
+<dialog id="cpDlg" aria-labelledby="cpH">
+  <h2 id="cpH">Cor por propriedade</h2>
+  <p style="margin:0;color:var(--grafite)">Pinta as peças conforme o valor de uma propriedade ou conforme filtros 3D, com legenda na vista.</p>
+  <div class="cprow"><label class="ck"><input type="checkbox" id="cpOn"> Cores ligadas</label>
+    <label class="ck"><input type="radio" name="cpModo" value="prop"> Por propriedade</label><label class="ck"><input type="radio" name="cpModo" value="filtros"> Por filtros 3D</label></div>
+  <div id="cpProp"><div class="cprow"><label style="flex:1">Propriedade <select id="cpCampo"></select></label><button type="button" id="cpGen">Gerar cores</button></div><div id="cpVals" class="cplist"></div></div>
+  <div id="cpFilt" hidden><div id="cpRegras" class="cplist"></div><button type="button" id="cpAddR">+ Regra</button></div>
+  <div class="cprow"><label style="flex:1">Peças sem cor <select id="cpOutros"><option value="manter">ficam como na simulação 4D</option><option value="cinza">ficam cinza</option><option value="transp">ficam transparentes</option></select></label>
+    <label class="ck" title="Ligado: só pinta as peças que a simulação mostra na data. Desligado: pinta o modelo inteiro."><input type="checkbox" id="cpSim"> Respeitar a simulação 4D</label></div>
+  <div class="acts"><button id="cpClose" class="pri">Fechar</button></div>
+</dialog>
+<dialog id="ctDlg" aria-labelledby="ctH">
+  <h2 id="ctH">Teste de interferência</h2>
+  <label>Nome <input id="ctNome"></label>
+  <label>Tipo <select id="ctTipo"></select></label>
+  <div id="ctSets" class="inl2"><label>Conjunto A <select id="ctA"></select></label><label>Conjunto B <select id="ctB"></select></label></div>
+  <label id="ctTolL">Tolerância (m) <input id="ctTol" type="number" min="0" step="0.01" value="0"></label>
+  <fieldset id="ctRules"><legend>Ignorar pares</legend>
+    <label class="ck"><input type="checkbox" id="ctGrpObj" checked> do mesmo objeto (partes sem GUID do mesmo grupo no modelo, como as de um equipamento)</label>
+    <label class="ck"><input type="checkbox" id="ctTag"> da mesma tag</label>
+    <label class="ck"><input type="checkbox" id="ctArq"> do mesmo arquivo</label>
+    <label class="ck"><input type="checkbox" id="ctAtv"> da mesma atividade</label></fieldset>
+  <p style="margin:6px 0 0;color:var(--suave);font-size:12px">Os conjuntos são todas as peças, um arquivo do modelo ou um filtro 3D (crie filtros em Filtros › Gerenciar filtros). A verificação física usa os triângulos das peças.</p>
+  <div class="acts"><button id="ctOk" class="pri">Salvar teste</button><button id="ctCancel">Cancelar</button></div>
 </dialog>
 <dialog id="colDlg" aria-labelledby="colH">
   <h2 id="colH">Colunas do Gantt</h2>
@@ -796,7 +854,7 @@ body.dragging .tn{cursor:grabbing}
   <img id="aboutLogo" alt="Future Vision Project Control">
   <p><b>FV Planner 4D</b> versão 0.13: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
-  <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
+  <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), three-mesh-bvh (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>
 </dialog>
 <script type="module" src="/src/main.js"></script>
