@@ -1315,7 +1315,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1352,6 +1352,7 @@ async function openProject(file) {
   if (Array.isArray(p.dadosExternos)) { extData = p.dadosExternos; saveExt(); }
   if (Array.isArray(p.desenhos2d)) { plans2d = new Map(p.desenhos2d); save2d(); }
   if (p.logica) { logic = { ...LOGIC0(), ...p.logica }; newTaskObjs.clear(); saveLogic(); if (xer) { applyLogic(); } }
+  if (p.cenarios?.lista) { scen = p.cenarios; saveScen(); fillScen(); }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
@@ -3690,6 +3691,77 @@ function logicPanel(t, info, el, btn) {
 function wbsLogicPanel(w, info, el, btn) {
   const r = el('div', 'durrow'); r.append(btn('Nova atividade nesta EAP', () => newTask(w.id, null))); info.append(r);
 }
+// ---------- cenários (como no Synchro): cópias do plano com lógica e durações próprias, para comparar alternativas ----------
+let scen = jget('p4d-scen-v1', null) || { ativo: 'principal', lista: [{ id: 'principal', nome: 'Principal', criado: new Date().toISOString() }] };
+const saveScen = () => jset('p4d-scen-v1', scen);
+const scOf = id => scen.lista.find(s => s.id === id);
+function scStore() { const s = scOf(scen.ativo); if (s) { s.logica = JSON.parse(JSON.stringify(logic)); s.duracoes = [...durEdits]; } }
+function scLoad(s) { logic = { ...LOGIC0(), ...(s.logica || {}) }; newTaskObjs.clear(); durEdits = new Map(s.duracoes || []); durStore.set(durEdits); }
+function fillScen() {
+  const sel = $('scSel'); sel.innerHTML = '';
+  for (const s of scen.lista) sel.append(new Option(s.nome, s.id));
+  sel.value = scen.ativo; $('scDel').disabled = scen.ativo === 'principal';
+}
+function scSwitch(id) {
+  if (id === scen.ativo || !scOf(id)) return;
+  scStore(); scen.ativo = id; scLoad(scOf(id)); saveScen(); fillScen();
+  logicChanged(`Cenário ativo: ${scOf(id).nome}`);
+}
+function scNew() {
+  if (!xer) { status('Abra o cronograma antes'); return; }
+  scStore();
+  const n = scen.lista.length, s = { id: 's' + Date.now().toString(36), nome: `Cenário ${n}`, criado: new Date().toISOString(), logica: JSON.parse(JSON.stringify(logic)), duracoes: [...durEdits] };
+  scen.lista.push(s); scen.ativo = s.id; saveScen(); fillScen();
+  status(`${s.nome} criado como cópia do plano atual: as mudanças de lógica e duração agora ficam só nele (renomeie em Cenários › Comparar)`);
+}
+function scDel() {
+  if (scen.ativo === 'principal') return;
+  const s = scOf(scen.ativo); scen.lista = scen.lista.filter(x => x !== s); scen.ativo = 'principal'; scLoad(scOf('principal')); saveScen(); fillScen();
+  logicChanged(`${s.nome} excluído; voltou ao Principal`);
+}
+function scDates(s) { // datas de um cenário sem mexer no plano atual
+  const keepL = logic, keepD = durEdits, keepObjs = new Map(newTaskObjs), keepInfo = cpmInfo;
+  logic = { ...LOGIC0(), ...(s.logica || {}) }; durEdits = new Map(s.duracoes || []); newTaskObjs.clear();
+  applyLogic(); runCpm();
+  const r = { finish: cpmInfo.finish, datas: {}, crit: 0, n: xer.tasks.length };
+  for (const t of xer.tasks) { if (t._es != null) r.datas[t.code] = [t._es, t._ef]; if (t.critical) r.crit++; }
+  logic = keepL; durEdits = keepD; newTaskObjs.clear(); for (const [k, v] of keepObjs) newTaskObjs.set(k, v); cpmInfo = keepInfo;
+  applyLogic(); runCpm();
+  return r;
+}
+function scCompare() {
+  if (!xer) { status('Abra o cronograma antes'); return; }
+  scStore(); saveScen();
+  const res = scen.lista.map(s => ({ s, r: scDates(s) }));
+  relink(); renderGantt();
+  const cur = res.find(x => x.s.id === scen.ativo), fd = m => fmt(fromMin(m)), dd = m => Math.round(m / 1440);
+  const box = $('scBody');
+  box.innerHTML = `<table class="rs"><tr><th>Cenário</th><th>Término</th><th class="n">Diferença</th><th class="n">Atividades</th><th class="n">Críticas</th><th></th></tr>${res.map(({ s, r }) => `<tr${s.id === scen.ativo ? ' style="font-weight:600"' : ''}><td><input value="${esc(s.nome)}" data-scren="${s.id}" style="width:140px"></td><td>${fd(r.finish)}</td><td class="n">${s.id === scen.ativo ? 'ativo' : (dd(r.finish - cur.r.finish) > 0 ? '+' : '') + dd(r.finish - cur.r.finish) + ' d'}</td><td class="n">${r.n}</td><td class="n">${r.crit}</td><td>${s.id === scen.ativo ? '' : `<button data-scbase="${s.id}">Comparar no 4D</button>`}</td></tr>`).join('')}</table>`;
+  const others = res.filter(x => x.s.id !== scen.ativo);
+  for (const { s, r } of others) {
+    const ch = Object.keys(cur.r.datas).concat(Object.keys(r.datas).filter(k => !cur.r.datas[k])).map(k => ({ k, a: cur.r.datas[k], b: r.datas[k] })).filter(x => !x.a || !x.b || x.a[1] !== x.b[1]);
+    ch.sort((x, y) => Math.abs((y.b?.[1] ?? 0) - (y.a?.[1] ?? 0)) - Math.abs((x.b?.[1] ?? 0) - (x.a?.[1] ?? 0)));
+    const nm = k => xer.tasks.find(t => t.code === k)?.name || '';
+    box.insertAdjacentHTML('beforeend', `<h3 style="margin:12px 0 4px">${esc(s.nome)} × ${esc(cur.s.nome)}: ${ch.length} atividade(s) com término diferente</h3>` + (ch.length ? `<table class="rs"><tr><th>Atividade</th><th>Término (${esc(cur.s.nome)})</th><th>Término (${esc(s.nome)})</th><th class="n">Diferença</th></tr>${ch.slice(0, 30).map(x => `<tr><td title="${esc(nm(x.k))}">${esc(x.k)} ${esc(nm(x.k)).slice(0, 40)}</td><td>${x.a ? fd(x.a[1]) : 'não existe'}</td><td>${x.b ? fd(x.b[1]) : 'não existe'}</td><td class="n">${x.a && x.b ? (dd(x.b[1] - x.a[1]) > 0 ? '+' : '') + dd(x.b[1] - x.a[1]) + ' d' : ''}</td></tr>`).join('')}</table>${ch.length > 30 ? `<p class="fprev">… e mais ${ch.length - 30}</p>` : ''}` : ''));
+  }
+  box._res = res; $('scDlg').showModal();
+}
+$('scBody').addEventListener('change', e => { const id = e.target.dataset.scren; if (!id) return; const s = scOf(id); if (s) { s.nome = e.target.value.trim() || s.nome; saveScen(); fillScen(); } });
+$('scBody').addEventListener('click', e => {
+  const id = e.target.dataset.scbase; if (!id) return;
+  const it = $('scBody')._res.find(x => x.s.id === id); if (!it) return;
+  const nome = `Cenário: ${it.s.nome}`; let b = baselines.find(x => x.nome === nome);
+  if (!b) { b = { id: 'b' + Date.now().toString(36), nome, criada: new Date().toISOString(), datas: {} }; baselines.push(b); }
+  b.datas = it.r.datas; baseSel = b.id; saveProg(); updBaseUi();
+  simMode = 'comparar'; $('simMode').value = 'comparar'; split = true; $('splitOn').checked = true; simMode2 = 'base'; $('simMode2').value = 'base';
+  $('splitOn').dispatchEvent(new Event('change'));
+  relink(); updLegend(); paint(); $('scDlg').close();
+  status(`${nome} virou a linha de base ativa: janela 1 = plano atual x cenário (vermelho = o atual termina depois), janela 2 = o cenário`);
+});
+$('scSel').onchange = e => scSwitch(e.target.value);
+$('scClose').onclick = () => $('scDlg').close();
+Object.assign(CMD, { scNew, scDel, scCompare });
+fillScen();
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();

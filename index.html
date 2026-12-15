@@ -437,7 +437,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.26</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.27</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -527,6 +527,11 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="saveBase"><svg viewBox="0 0 24 24"><path d="M3 8h12M3 16h9"/><path d="M3 12h18" stroke-dasharray="2 2"/><circle cx="18" cy="16" r="3"/><path d="M18 14.5V16l1 1"/></svg>Gravar linha de base</button>
       </div><div class="col"><label>Linha de base <select id="baseSel" aria-label="Linha de base ativa"><option value="">(nenhuma)</option></select></label>
         <label><button class="rbx" data-cmd="delBase" id="delBase">Excluir a linha selecionada</button></label></div><div class="cap">Linha de base</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="scNew" title="Cria um cenário novo como cópia do plano atual. As mudanças de lógica e duração passam a valer só nele"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="1"/><rect x="9" y="3" width="12" height="12" rx="1"/><path d="M15 7v4M13 9h4"/></svg>Novo cenário</button>
+        <button class="rb" data-cmd="scCompare"><svg viewBox="0 0 24 24"><path d="M3 7h10M3 12h14M3 17h7"/><path d="M5 9h12M5 14h8M5 19h14" stroke-dasharray="2 2"/></svg>Comparar cenários</button>
+      </div><div class="col"><label>Cenário ativo <select id="scSel" aria-label="Cenário ativo"></select></label>
+        <label><button class="rbx" data-cmd="scDel" id="scDel">Excluir o cenário ativo</button></label></div><div class="cap">Cenários</div></div>
       <div class="grp"><div class="col">
         <label>Data de status <input id="statusDate" type="date" aria-label="Data de status"></label>
         <label><button class="rbx" data-cmd="applyStatus">Recalcular</button><button class="rbx" data-cmd="resetStatus">Usar a do arquivo</button></label>
@@ -903,6 +908,12 @@ body.dragging .tn{cursor:grabbing}
   <div class="acts"><button id="calOk" class="pri">Aplicar</button><button id="calCancel">Cancelar</button></div>
 </dialog>
 <input id="f2d" class="hide-input" type="file" accept=".dxf,.pdf,.png,.jpg,.jpeg" multiple>
+<dialog id="scDlg" aria-labelledby="scH" style="max-width:900px">
+  <h2 id="scH">Cenários</h2>
+  <p style="margin:0;color:var(--grafite)">Cada cenário guarda a sua lógica e as suas durações. Troque o cenário ativo na aba Planejamento; aqui você compara os términos e renomeia. "Comparar no 4D" usa o cenário como linha de base para ver as diferenças nas duas janelas.</p>
+  <div id="scBody" style="max-height:60vh;overflow:auto"></div>
+  <div class="acts"><button id="scClose" class="pri">Fechar</button></div>
+</dialog>
 <dialog id="colDlg" aria-labelledby="colH">
   <h2 id="colH">Colunas do Gantt</h2>
   <p style="margin:0;color:var(--grafite)">Marque as colunas que aparecem e use ▲ ▼ para mudar a ordem. A largura muda arrastando a borda do título da coluna no Gantt.</p>
