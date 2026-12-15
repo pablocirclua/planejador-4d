@@ -45,6 +45,7 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - v0.20: comparar revisões do modelo (aba Revisões, como o Compare do Navisworks): abre a nova versão do FBX/IFC ao lado, casa as peças pela chave (GUID ou tag+nome+caminho), pinta nova/removida/geometria mudou (deslocamento em m)/só propriedades (quais mudaram), lista com filtro por situação, Excel; depois usa a revisão (substitui mantendo vínculos e abre a conciliação) ou descarta.
 - v0.21: caminhar pelo modelo (Vista 3D › Caminhar, como o Walk do Navisworks): primeira pessoa a 1,70 m, W A S D/setas, arrastar para olhar, Shift corre, gravidade (cai até o piso, sobe degraus), colisão (raios no joelho e no peito), boneco de capacete em terceira pessoa, velocidades; raios acelerados com BVH (three-mesh-bvh).
 - v0.22: dados externos do Excel/CSV ligados às peças por tag, GUID, nome ou propriedade (Arquivo › Dados do Excel, como o Data Tools do Navisworks); colunas viram propriedades usáveis em filtros, cores, regras e interferências; Propriedades mostra dados externos e todas as propriedades do modelo; .p4d "dadosExternos".
+- v0.23: desenho rápido para modelos grandes (src/batch.js, BatchedMesh do three.js): as peças de cada modelo são desenhadas em poucas chamadas da placa de vídeo (4 FBX do PN01: 10.706 → 10 chamadas por quadro; 6 modelos/5,7 mi triângulos: 29.662 → 16), imagem idêntica; opção Simulação › Desenho rápido. Teste de carga: cronograma de 29.430 atividades abre em 1,5 s, CPM em 0,9 s.
 
 ## Rodar
 

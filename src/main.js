@@ -28,6 +28,7 @@ import { normalizeProfiles, defaultProfiles, TIPOS, MODOS_FORA, MODOS_DURANTE, C
 import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv } from './histo.js';
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
+import { createBatcher } from './batch.js';
 import logoUrl from './assets/logo-fv.png';
 import conchaUrl from './assets/concha.png';
 
@@ -43,6 +44,7 @@ const camera = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
 camera.position.set(1000, 1000, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+let batchStale = true; // lotes de desenho precisam ser conferidos
 let dirty = true; // só redesenha quando algo muda (poupa a placa de vídeo e a bateria)
 controls.addEventListener('change', () => { dirty = true; });
 // materiais iguais viram um só (o FBX cria um material por malha)
@@ -62,6 +64,8 @@ const DISC = { C: ['Civil', '#e2600a'], S: ['Estrutura metálica', '#1240e0'], M
 const LOOK0 = { C: '#e2600a', S: '#1240e0', M: '#0f9d58', doneMode: 'orig', done: '#9aa3b5', demo: '#d01c1c', temp: '#f2a900' };
 const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
 const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const batcher = createBatcher(scene, root);
+batcher.enabled = jget('p4d-batch-v1', true);
 let look = { ...LOOK0, ...jget('p4d-look-v1', {}) };
 let profiles = new Map(jget('p4d-prof-v1', [])); // código da atividade -> id do perfil (sem registro = construção)
 let profDefs = normalizeProfiles(jget('p4d-profdefs-v1', null), look);
@@ -704,7 +708,7 @@ function computeBaseEls() {
 }
 let needApply = true, appliedMode = null;
 function applyMode(mode) {
-  vm = mode; appliedMode = mode; needApply = false;
+  vm = mode; appliedMode = mode; needApply = false; batchStale = true;
   const ghost = $('ghost').checked;
   for (const o of root.children) o.traverse(m => {
     if (!m.isMesh) return;
@@ -1537,6 +1541,8 @@ view.addEventListener('drop', e => { e.preventDefault(); handle(e.dataTransfer.f
 
 $('slider').oninput = e => { cur = t0 + (t1 - t0) * e.target.value / 1000; paint(); };
 $('ghost').onchange = paint;
+$('batchOn').checked = batcher.enabled;
+$('batchOn').onchange = e => { batcher.enabled = e.target.checked; jset('p4d-batch-v1', batcher.enabled); batchStale = true; dirty = true; status(batcher.enabled ? 'Desenho rápido ligado' : 'Desenho rápido desligado: cada peça é desenhada separadamente'); };
 $('onlyModel').onchange = e => { onlyModel = e.target.checked; renderGantt(); paint(); };
 $('q').oninput = e => { query = e.target.value.trim(); renderGantt(); paint(); };
 addEventListener('keydown', e => {
@@ -1564,16 +1570,19 @@ function setPlaying(on) {
 const setCur = t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); };
 // ---------- quadro composto (imagem e vídeo): vista 3D + data, avanço, legenda, logo e medidas ----------
 // desenha a cena: uma janela, ou duas lado a lado com a mesma câmera e modos diferentes
+function drawScene() { // lotes (BatchedMesh) desenham as peças em poucas chamadas; as malhas voltam logo depois
+  try { batcher.begin(batchStale); batchStale = false; renderer.render(scene, camera); } finally { batcher.end(); }
+}
 function renderFrame() {
   const sz = renderer.getSize(new THREE.Vector2()), W = sz.x, H = sz.y;
   if (!split) {
     if (needApply || appliedMode !== simMode) applyMode(simMode);
     if (Math.abs(camera.aspect - W / H) > 1e-6) { camera.aspect = W / H; camera.updateProjectionMatrix(); }
-    renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); renderer.render(scene, camera); return;
+    renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); drawScene(); return;
   }
   const hw = Math.floor(W / 2); camera.aspect = hw / H; camera.updateProjectionMatrix();
   renderer.setScissorTest(true);
-  [simMode, simMode2].forEach((m, i) => { applyMode(m); renderer.setViewport(i * hw, 0, hw, H); renderer.setScissor(i * hw, 0, hw, H); renderer.render(scene, camera); });
+  [simMode, simMode2].forEach((m, i) => { applyMode(m); renderer.setViewport(i * hw, 0, hw, H); renderer.setScissor(i * hw, 0, hw, H); drawScene(); });
   renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); needApply = true;
 }
 function drawComposite(ctx, w, h, progress) {
@@ -2338,7 +2347,7 @@ async function reportXlsx() {
   try { const path = await saveBytes(`fv-planner-4d-${d}.xlsx`, bytes, 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()} (${sheets.map(s => `${s.name} ${s.rows.length}`).join(', ')})` : 'Exportação cancelada'); }
   catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
 }
-if (/[?&]teste\b/.test(location.search)) window.__p4d = { root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; } };
+if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; } };
 $('giroObj').addEventListener('change', e => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.giro = +e.target.value || 0; savePlace(g, false); paint(); status(`${g.name}: gira ${g.userData.giro}° durante a atividade`); });
 // ---------- histograma de recursos ----------
 const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
