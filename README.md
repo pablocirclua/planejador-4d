@@ -61,6 +61,7 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - v0.36: book de avanço mensal em PDF (Arquivo › Book mensal): indicadores com variação contra o mês anterior, curva S física, três imagens 4D e listas de atenção; histórico guardado no .p4d.
 - v0.37: corrente crítica (Planejamento › Corrente crítica; src/ccpm.js): durações agressivas (P50 do FV Riscos ou corte fixo), corrente pela lógica e pelos recursos, pulmão do projeto (até o P90 do FV Riscos) e de alimentação (raiz da soma dos quadrados), plano gravado e gráfico de febre; mapa de calor da corrente; indicador no book.
 - v0.38: importação de SketchUp (.skp, 2013 até as atuais) com OpenSKP (MIT; src/skp.js): cada grupo/componente vira peça com camada e atributos; avaliação de qualidade do Schedule Analyzer lida do PDF (src/sanalyzer.js; Suíte FV › Importar avaliação; mapa de calor, propriedades da atividade e indicador no book).
+- v0.39: SKP pela cena com instâncias (cópias de um componente compartilham a geometria; cada instância é uma peça); leitura do PDF do Schedule Analyzer pela posição das colunas (códigos que quebram em duas linhas). Testado com industry.skp (51 peças, 927 mil triângulos, 6 s) e a avaliação versão 2 do PN01 (135 atividades, todas encontradas).
 
 ## Rodar
 

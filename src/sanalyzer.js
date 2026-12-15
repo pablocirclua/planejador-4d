@@ -42,7 +42,7 @@ export function lerQualidade(linhas) {
     if (m) resumo.set(m[1], { severidade: m[3], limite: m[4], peso: +m[5], pontos: num(m[8]) });
   }
   // regra a regra, com as atividades apontadas
-  let cur = null, tabela = false, idX = 0, rec = false;
+  let cur = null, tabela = false, idX = 0, wbsX = 0, atX = 0, rec = false;
   for (const l of linhas) {
     const s = l.s.trim(); if (!s) continue;
     const m = s.match(RULE);
@@ -52,11 +52,24 @@ export function lerQualidade(linhas) {
     if (/^Recomendação:/.test(s)) { cur.recomendacao = s.replace(/^Recomendação:\s*/, ''); rec = true; continue; }
     if (rec && !/^Identificador\b/.test(s) && !/Future Vision Project Control/.test(s) && !/^(Avaliação de qualidade|Verificações|Indicadores)/.test(s)) { cur.recomendacao += ' ' + s; continue; }
     rec = false;
-    if (/^Identificador\b/.test(s)) { tabela = true; idX = l.cols[0]?.x ?? 0; continue; }
+    if (/^Identificador\b/.test(s)) {
+      tabela = true; idX = l.cols[0]?.x ?? 0;
+      wbsX = l.cols.find(c => /^WBS/i.test(c.s))?.x ?? idX + 90; atX = l.cols.find(c => /^Atividade/i.test(c.s))?.x ?? wbsX + 120;
+      if (/WBS/.test(l.cols[0].s)) { wbsX = idX + 90; atX = idX + 210; } // cabeçalho num pedaço só
+      continue;
+    }
     const mm = s.match(/^Mostrando\s+(\d+)\s+de\s+(\d+)/); if (mm) { cur.parcial = true; tabela = false; continue; }
-    if (/Future Vision Project Control · Schedule Analyzer/.test(s) || /^Avaliação de qualidade$/.test(s)) continue;
-    if (tabela && (l.cols[0]?.x ?? 0) > idX + 30) continue; // continuação do nome da atividade na linha de baixo
-    if (tabela) { const c0 = l.cols[0]?.s || ''; if (/^[A-Za-z0-9][\w.\-/]*$/.test(c0) && c0.length <= 40 && l.cols.length >= 2) cur.atividades.push(c0); else if (!/^\(?fictício\)?$/i.test(s) && !/^Projeto /.test(s)) tabela = false; }
+    if (/Future Vision Project Control · Schedule Analyzer/.test(s)) continue;
+    if (!tabela) continue;
+    // colunas pela posição: o código pode quebrar em duas linhas ("1000-COM-CA-" / "001-C") e às vezes vem colado à WBS
+    const idc = l.cols.filter(c => c.x < wbsX - 3);
+    if (!idc.length) continue; // continuação do nome da atividade ou cabeçalho da página
+    let txt = idc.map(c => c.s).join(' ').trim(), junto = false;
+    if (/\s/.test(txt)) { txt = txt.split(/\s+/)[0]; junto = true; }
+    const temWbs = junto || l.cols.some(c => c.x >= wbsX - 3 && c.x < atX - 3);
+    if (!/^[A-Za-z0-9][\w.\-/#]*$/.test(txt) || txt.length > 40) { tabela = false; continue; }
+    if (temWbs) cur.atividades.push(txt);
+    else if (cur.atividades.length) cur.atividades[cur.atividades.length - 1] += txt;
   }
   return r;
 }
