@@ -435,7 +435,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.23</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.24</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -463,8 +463,9 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="openSched"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M8 2v4M16 2v4M7 13h5M9 17h8"/></svg>Abrir cronograma</button>
         <button class="rb" data-cmd="replace"><svg viewBox="0 0 24 24"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9z"/><path d="M8 11a4 4 0 017-2.5M16 13a4 4 0 01-7 2.5"/><path d="M15 6v3h-3M9 18v-3h3"/></svg>Substituir modelo</button>
         <button class="rb" data-cmd="revTab"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="9" height="14" rx="1"/><rect x="13" y="5" width="9" height="14" rx="1"/><path d="M5 10h3M16 10h3M16 14h3M5 14h1"/></svg>Comparar revisões</button>
+        <button class="rb" data-cmd="open2d"><svg viewBox="0 0 24 24"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z"/><path d="M9 3v16M15 5v16"/></svg>Desenho 2D</button>
         <button class="rb" data-cmd="extData"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/><path d="M14 12l2 2 3-4" stroke="#16a34a"/></svg>Dados do Excel</button>
-      </div><div class="cap">Importar (FBX, IFC, XER, XML)</div></div>
+      </div><div class="cap">Importar (FBX, IFC, XER, XML, DXF, PDF)</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="video" id="vidBtn"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
         <button class="rb" data-cmd="image"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="9" cy="10" r="2"/><path d="M3 18l6-5 4 3 3-2 5 4"/></svg>Exportar imagem</button>
@@ -611,6 +612,12 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="redline"><svg viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg>Marcação</button>
         <button class="rb" data-cmd="vpTab"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><path d="M13 15h8M13 18h5"/></svg>Pontos de vista</button>
       </div><div class="cap">Revisão</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="view2d"><svg viewBox="0 0 24 24"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z"/><circle cx="12" cy="11" r="2.5"/></svg>Vista de topo</button>
+        <button class="rb" data-cmd="area2d"><svg viewBox="0 0 24 24"><path d="M4 7l7-3 9 5-3 10-11-2z" stroke-dasharray="3 2"/><circle cx="4" cy="7" r="1.6"/><circle cx="20" cy="9" r="1.6"/><circle cx="17" cy="19" r="1.6"/></svg>Desenhar área</button>
+        <button class="rb" data-cmd="scale2d"><svg viewBox="0 0 24 24"><path d="M3 16l13-13 5 5L8 21z"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2"/></svg>Calibrar escala</button>
+        <button class="rb" data-cmd="areas2d"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>Áreas e desenhos</button>
+      </div><div class="cap">Desenho 2D</div></div>
     </div>
     <div class="rb-pane" data-pane="sim">
       <div class="grp"><div class="its">
@@ -678,7 +685,7 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">FV Planner 4D</div></div>
     </div>
   </div>
-  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc,.glb,.gltf,.obj" multiple>
+  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc,.glb,.gltf,.obj,.dxf,.pdf,.png,.jpg,.jpeg" multiple>
   <input id="fXer" class="hide-input" type="file" accept=".xer,.xml,.mpp">
   <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
   <input id="fRepl" class="hide-input" type="file" accept=".fbx,.ifc">
@@ -880,6 +887,19 @@ body.dragging .tn{cursor:grabbing}
   <input id="fExt" class="hide-input" type="file" accept=".xlsx,.csv,.txt">
   <div class="acts"><button id="extClose">Fechar</button></div>
 </dialog>
+<dialog id="p2dDlg" aria-labelledby="p2dH">
+  <h2 id="p2dH">Desenhos 2D e áreas</h2>
+  <p style="margin:0;color:var(--grafite)">Desenhos DXF, PDF e imagens viram peças planas: ligue blocos, contornos e áreas às atividades como faria com o 3D. Nos desenhos PDF e nas imagens, use <b>Desenhar área</b> para marcar cada frente de serviço. Mova ou gire o desenho pela aba Objetos.</p>
+  <div id="p2dList" class="cplist"></div>
+  <div class="acts"><button id="p2dClose" class="pri">Fechar</button></div>
+</dialog>
+<dialog id="calDlg" aria-labelledby="calH">
+  <h2 id="calH">Calibrar escala</h2>
+  <p id="calInfo" style="margin:0;color:var(--grafite)"></p>
+  <label>Distância real entre os dois pontos (m) <input id="calVal" type="number" min="0" step="any"></label>
+  <div class="acts"><button id="calOk" class="pri">Aplicar</button><button id="calCancel">Cancelar</button></div>
+</dialog>
+<input id="f2d" class="hide-input" type="file" accept=".dxf,.pdf,.png,.jpg,.jpeg" multiple>
 <dialog id="colDlg" aria-labelledby="colH">
   <h2 id="colH">Colunas do Gantt</h2>
   <p style="margin:0;color:var(--grafite)">Marque as colunas que aparecem e use ▲ ▼ para mudar a ordem. A largura muda arrastando a borda do título da coluna no Gantt.</p>
@@ -946,7 +966,7 @@ body.dragging .tn{cursor:grabbing}
   <img id="aboutLogo" alt="Future Vision Project Control">
   <p><b>FV Planner 4D</b> versão 0.13: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
-  <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), three-mesh-bvh (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
+  <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), three-mesh-bvh (MIT), web-ifc (MPL-2.0), pdf.js (Apache-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>
 </dialog>
 <script type="module" src="/src/main.js"></script>

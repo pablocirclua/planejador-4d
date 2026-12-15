@@ -29,6 +29,8 @@ import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import { createBatcher } from './batch.js';
+import { parseDxf, dxfPieces, coreExtent, fillGeometry, lineGeometry, polyArea } from './plan2d.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import logoUrl from './assets/logo-fv.png';
 import conchaUrl from './assets/concha.png';
 
@@ -711,7 +713,7 @@ function applyMode(mode) {
   vm = mode; appliedMode = mode; needApply = false; batchStale = true;
   const ghost = $('ghost').checked;
   for (const o of root.children) o.traverse(m => {
-    if (!m.isMesh) return;
+    if (!m.isMesh || m.userData.bg) return;
     const el = m.userData.el;
     const st = el && xer ? stateOf(el) : 'orig';
     let mat = m.userData.orig, vis = true;
@@ -719,7 +721,7 @@ function applyMode(mode) {
     if (selected.has(el)) mat = M.sel;
     else if (cp === 'ahead') mat = M.ahead;
     else if (cp === 'late') mat = M.late;
-    else if (st === 'unlinked' && el?.prim) mat = m.userData.orig; // objeto criado ainda sem atividade: fica com a cor dele
+    else if (st === 'unlinked' && (el?.prim || el?._len2 !== undefined)) mat = m.userData.orig; // objeto criado ou desenho 2D ainda sem atividade: fica com a cor dele
     else if (st === 'unlinked' || (!el && xer)) mat = M.unlinked;
     else if (el && el.start && st !== 'orig') [mat, vis] = lookAt(el, m, profDef(profOf(el)), st);
     if (hidden.has(el) || (isolated && !isolated.has(el)) || fHide.has(el)) vis = false;
@@ -1203,7 +1205,7 @@ function showInfo() {
     info.append(dlOf([['Tag', i.tag], ['Disciplina', (DISC[i.disc] || [i.disc])[0]], ['Tipo', i.type], ['Classe', i.ifc], ['GUID', i.guid], ['CWP', i.cwp], ['Arquivo', e.prim ? 'criado no FV Planner 4D' : e.file],
       ['Atividade', e.start ? e.tasksAll.map(t => t.code + ' ' + t.name).join(' | ') : (xer ? 'nenhuma' : 'abra o cronograma')], ['Vínculo', e.link?.rule], ['Período', e.start ? fmt(e.start) + ' a ' + fmt(e.end) : '']]));
     const q = elementQty(e, mpuOf(e.meshes[0])), n2 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
-    info.append(dlOf([['Volume', n2(q.vol) + ' m³'], ['Área de superfície', n2(q.area) + ' m²'], ['Maior dimensão', n2(q.len) + ' m']]));
+    info.append(dlOf(e._len2 !== undefined ? [['Área', q.area ? n2(q.area) + ' m²' : ''], ['Maior dimensão', n2(q.len) + ' m']] : [['Volume', n2(q.vol) + ' m³'], ['Área de superfície', n2(q.area) + ' m²'], ['Maior dimensão', n2(q.len) + ' m']]));
     if (e._extKeys?.length) { info.append(el('h3', '', 'Dados externos')); info.append(dlOf(e._extKeys.map(k => [k, String(e.props[k] ?? '')]))); }
     const pk = Object.keys(e.props || {}).filter(k => !k.startsWith('_') && !e._extKeys?.includes(k));
     if (pk.length) { const d = el('details'); d.append(el('summary', '', `Todas as propriedades do modelo (${pk.length})`), dlOf(pk.slice(0, 300).map(k => [k, String(e.props[k] ?? '')]))); info.append(d); }
@@ -1260,6 +1262,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   ray.setFromCamera(new THREE.Vector2(nx * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
   const hits = ray.intersectObject(root, true).filter(h => h.object.visible && h.object.isMesh && !clipped(h.point) && inPart(h.object.userData.el, h.point));
   const hit = hits.find(h => h.object.material !== M.ghost) || hits[0]; // peças ainda não construídas também podem ser escolhidas
+  if (draw2d) { click2d(new THREE.Vector2(nx * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1)); return; }
   if (measuring) { if (hit) addMeasurePoint(hit); return; }
   if (pathing) { const g = pathing; if (hit && objGroupOf(hit.object.userData.el) !== g) { addPathPoint(g, hit.point); status(`${g.name}: ${g.userData.path.length} ponto(s) no caminho. Clique o próximo ou Esc para terminar`); } else status('Clique num ponto da obra (fora do próprio objeto)'); return; }
   if (placing) { const g = placing; if (hit && objGroupOf(hit.object.userData.el) !== g) { placeAt(g, hit.point); placing = null; view.classList.remove('measuring'); status(`${g.name} posicionado`); } else status('Clique num ponto da obra (fora do próprio objeto)'); return; }
@@ -1285,9 +1288,9 @@ async function handle(list) {
     try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
     updBaseUi();
   }
-  for (const f of arr.filter(f => /\.(fbx|ifc|glb|gltf|obj)$/i.test(f.name))) {
+  for (const f of arr.filter(f => /\.(fbx|ifc|glb|gltf|obj|dxf|pdf|png|jpe?g)$/i.test(f.name))) {
     if (files.includes(f.name)) { status(`${f.name} já está aberto`); continue; }
-    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj)$/i.test(f.name) ? loadMesh(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
+    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj)$/i.test(f.name) ? loadMesh(f) : /\.(dxf|pdf|png|jpe?g)$/i.test(f.name) ? load2d(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
   }
   buildPrims(); relink();
   status(mppMsg || `${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}`);
@@ -1295,7 +1298,7 @@ async function handle(list) {
 $('fFbx').onchange = e => handle(e.target.files);
 if (isDesktop) { // no desktop usa a janela nativa, que dá o caminho do arquivo (para reabrir o projeto depois)
   document.body.classList.add('desktop');
-  $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc', 'glb', 'gltf', 'obj'], true)); };
+  $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc', 'glb', 'gltf', 'obj', 'dxf', 'pdf', 'png', 'jpg', 'jpeg'], true)); };
   $('fXer').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir cronograma', 'Cronograma', ['xer', 'xml'], false)); };
   $('fPrj').onclick = async e => { e.preventDefault(); const [f] = await pickFiles('Abrir projeto', 'Projeto FV Planner 4D', ['p4d', 'json'], false); if (f) openProject(f); };
 }
@@ -1308,7 +1311,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1343,6 +1346,7 @@ async function openProject(file) {
   if (p.filtros || p.filtrosAtivos) { saveFilters(); fillFilterSelects(); }
   if (p.corPorPropriedade) { cprof = { ...cprof, ...p.corPorPropriedade }; saveCprof(); }
   if (Array.isArray(p.dadosExternos)) { extData = p.dadosExternos; saveExt(); }
+  if (Array.isArray(p.desenhos2d)) { plans2d = new Map(p.desenhos2d); save2d(); }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
@@ -3349,6 +3353,189 @@ $('extAba').onchange = extSheet; $('extHead').oninput = extHeadCols; $('extKey')
 $('extOk').onclick = () => { if (!extTmp) return; const s = extBuild(); extData.push(s); extTmp = null; saveExt(); applyExt(); $('extForm').hidden = true; renderExt(); showInfo(); paint(); status(`Planilha ${s.arquivo} ligada: ${extCount(s)} peças receberam os dados`); };
 $('extCancel').onclick = () => { extTmp = null; $('extForm').hidden = true; };
 $('extClose').onclick = () => $('extDlg').close();
+// ---------- desenhos 2D (DXF, PDF, imagem): o "quase 4D" ----------
+let plans2d = new Map(jget('p4d-2d-v1', [])); // arquivo -> { k: fator de escala, areas: [{ id, nome, pts: [[x, y]] }], escala }
+const save2d = () => jset('p4d-2d-v1', [...plans2d]);
+const M2D = {
+  line: new THREE.MeshBasicMaterial({ color: 0x4d4d4f }), fill: new THREE.MeshBasicMaterial({ color: 0xe1e4ea }), hatch: new THREE.MeshBasicMaterial({ color: 0xc9ced8 }),
+  area: new THREE.MeshBasicMaterial({ color: 0xec008b, transparent: true, opacity: 0.22, depthWrite: false }), areaLine: new THREE.MeshBasicMaterial({ color: 0xec008b })
+};
+const groups2d = () => root.children.filter(g => g.userData.flat2d);
+const plan2dOf = g => { let p = plans2d.get(g.name); if (!p) { p = { k: 1, areas: [] }; plans2d.set(g.name, p); } return p; };
+const innerScale = g => g.userData.plan.inner.scale.x; // metros por unidade do desenho
+function decodeText(buf) { try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('windows-1252').decode(buf); } }
+async function rasterOf(file, buf) { // PDF (1ª página) ou imagem -> canvas + tamanho no papel
+  if (/\.pdf$/i.test(file.name)) {
+    const pdfjs = await import('pdfjs-dist');
+    if (!pdfjs.GlobalWorkerOptions.workerPort) { const W = (await import('pdfjs-dist/build/pdf.worker.min.mjs?worker&inline')).default; pdfjs.GlobalWorkerOptions.workerPort = new W(); }
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise, page = await doc.getPage(1);
+    const v1 = page.getViewport({ scale: 1 }), sc = Math.min(4096 / Math.max(v1.width, v1.height), 6), vp = page.getViewport({ scale: sc });
+    const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+    const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: ctx, viewport: vp, canvas: cv }).promise;
+    return { cv, wPaper: v1.width / 72 * 0.0254, hPaper: v1.height / 72 * 0.0254, pdf: true };
+  }
+  const img = await createImageBitmap(new Blob([buf]));
+  const sc = Math.min(1, 4096 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+  cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+  return { cv, wPaper: img.width / 150 * 0.0254, hPaper: img.height / 150 * 0.0254, pdf: false }; // imagem: 150 dpi
+}
+function addPiece2d(g, nome, guid, props, meshes, a2 = 0) {
+  const el = { info: null, meshes, file: g.name, props: { _generic: true, _name: nome, 'Item - Name': nome, 'Item - GUID': guid, 'Item - Source File': g.name, ...props }, path: guid, _a2: a2 };
+  el.info = elementInfo(el.props);
+  const bb = new THREE.Box3(); for (const m of meshes) { m.userData.orig = m.material; m.userData.el = el; m.name = nome; g.userData.plan.inner.add(m); if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); bb.union(m.geometry.boundingBox); }
+  const sz = bb.getSize(new THREE.Vector3()); el._len2 = Math.max(sz.x, sz.y);
+  qty2d(g, el); elements.push(el); return el;
+}
+function qty2d(g, el) { // quantidade de peça plana: área (m²) e maior dimensão (m) na escala atual
+  const s = innerScale(g), a = Math.round(el._a2 * s * s * 100) / 100;
+  if (el._a2) el.props['Área (m²)'] = a;
+  el.qty = { vol: 0, area: el._a2 ? a : 0, len: el._len2 * s, h: 0, n: 1 };
+}
+function buildArea(g, a) {
+  const P = g.userData.plan, z = P.zArea, loops = [a.pts], ms = [];
+  const f = fillGeometry(loops, z, 0, 0); if (f) ms.push(new THREE.Mesh(f, M2D.area));
+  const l = lineGeometry([{ pts: a.pts, closed: true }], P.lineW, z + P.lineW * 0.05, 0, 0); if (l) ms.push(new THREE.Mesh(l, M2D.areaLine));
+  return addPiece2d(g, a.nome, `fv-area:${a.id}`, { 'AutoCAD - ElementType': 'ÁREA', 'Item - Layer': 'Áreas' }, ms, polyArea(a.pts));
+}
+function rescale2d(g) { for (const e of elements) if (e.file === g.name && e._len2 !== undefined) qty2d(g, e); qtyCache?.clear?.(); }
+function rebuildAreas(g) {
+  for (let i = elements.length - 1; i >= 0; i--) { const e = elements[i]; if (e.file === g.name && /^fv-area:/.test(e.path)) { for (const m of e.meshes) { m.removeFromParent(); m.geometry.dispose(); } elements.splice(i, 1); selected.delete(e); } }
+  for (const a of plan2dOf(g).areas) buildArea(g, a);
+}
+async function load2d(file) {
+  status(`Lendo ${file.name}…`); await tick();
+  const buf = await file.arrayBuffer(), ref = unitRef(), stem = file.name.replace(/\.[^.]+$/, '');
+  const G = new THREE.Group(); G.name = file.name; Object.assign(G.userData, { obj: true, flat2d: true, mpu: ref }); G.scale.setScalar(1 / ref);
+  const I = new THREE.Group(); I.rotation.x = -Math.PI / 2; G.add(I);
+  const st = plan2dOf(G); let P, n = 0;
+  if (/\.dxf$/i.test(file.name)) {
+    const d = parseDxf(decodeText(buf)), pieces = dxfPieces(d, stem);
+    if (!pieces.length) throw new Error('nenhuma entidade desenhável no espaço do modelo');
+    const ce = coreExtent(pieces), ox = (ce[0] + ce[2]) / 2, oy = (ce[1] + ce[3]) / 2, diag = Math.hypot(ce[2] - ce[0], ce[3] - ce[1]) || 1;
+    const mpu = d.mpu || (diag > 3000 ? 0.001 : 1); // sem unidade no arquivo: desenho grande = milímetros
+    P = { tipo: 'dxf', inner: I, lineW: diag * 0.002, zArea: diag * 4e-4, mpu, unidades: d.mpu ? '' : (mpu === 0.001 ? 'mm (estimado)' : 'm (estimado)') };
+    G.userData.plan = P; I.scale.setScalar(mpu * (st.k || 1));
+    const eps = diag * 1e-7, zl = diag * 2e-4;
+    pieces.forEach((pc, i) => {
+      const ms = [], z = Math.min(i, 1000) * eps;
+      const fills = pc.geo.filter(gg => gg.fill);
+      const hatch = fills.filter(gg => gg.hatch), solo = fills.filter(gg => !gg.hatch);
+      const fg = [hatch.length && fillGeometry(hatch.map(gg => gg.pts), z, ox, oy), ...solo.map(gg => fillGeometry([gg.pts], z, ox, oy))].filter(Boolean);
+      if (fg.length) ms.push(new THREE.Mesh(fg.length > 1 ? mergeGeometries(fg) : fg[0], hatch.length && !solo.length ? M2D.hatch : M2D.fill));
+      const lg = lineGeometry(pc.geo, P.lineW, zl, ox, oy); if (lg) ms.push(new THREE.Mesh(lg, M2D.line));
+      if (!ms.length) return;
+      addPiece2d(G, pc.nome, pc.guid, { ...pc.props }, ms, pc.area || 0); n++;
+    });
+  } else {
+    const r = await rasterOf(file, buf);
+    if (st.escala == null) st.escala = 100; // 1:100 até calibrar
+    const w = r.wPaper, h = r.hPaper; // em metros no papel; a escala 1:N fica no grupo interno
+    const tex = new THREE.CanvasTexture(r.cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const bg = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    bg.userData.bg = true; bg.name = file.name; I.add(bg);
+    const diag = Math.hypot(w, h);
+    P = { tipo: r.pdf ? 'pdf' : 'imagem', inner: I, lineW: diag * 0.0012, zArea: diag * 2e-4, w, h, bg };
+    G.userData.plan = P; I.scale.setScalar(st.escala);
+  }
+  root.add(G); files.push(file.name);
+  for (const a of st.areas) buildArea(G, a);
+  const pl = placements.get(file.name);
+  if (pl) applyPlace(G, pl);
+  else if (coreBox) { const c = coreBox.getCenter(new THREE.Vector3()); G.position.set(c.x, coreBox.min.y - (coreBox.max.y - coreBox.min.y) * 0.002, c.z); savePlace(G); }
+  if (!coreBox) fit(); else dirty = true;
+  baseOf(G); save2d(); relink();
+  status(`${file.name}: ${n ? n + ' peça(s) do desenho' : 'desenho de fundo'}${st.areas.length ? ', ' + st.areas.length + ' área(s)' : ''}${P.unidades ? ' · unidade ' + P.unidades : ''}`);
+}
+// clique no plano do desenho (também onde não há linha)
+function planHit(g, ndc) {
+  const I = g.userData.plan.inner; I.updateMatrixWorld(true);
+  const n = new THREE.Vector3(0, 0, 1).transformDirection(I.matrixWorld), o = new THREE.Vector3().setFromMatrixPosition(I.matrixWorld);
+  ray.setFromCamera(ndc, camera); const p = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, o), new THREE.Vector3());
+  if (!p) return null; const l = I.worldToLocal(p.clone()); return [l.x, l.y];
+}
+let draw2d = null; // { g, modo: 'area'|'escala', pts, line }
+const d2dMat = new THREE.LineBasicMaterial({ color: 0xec008b, depthTest: false });
+function pick2dGroup() {
+  const gs = groups2d(); if (!gs.length) return null;
+  const sel = [...selected][0]; const g = sel && objGroupOf(sel); return g?.userData.flat2d ? g : gs[gs.length - 1];
+}
+function start2d(modo) {
+  const g = pick2dGroup(); if (!g) { status('Abra um desenho 2D antes (Arquivo › Desenho 2D)'); return; }
+  end2d(); draw2d = { g, modo, pts: [], line: null }; view.classList.add('measuring');
+  status(modo === 'area' ? `Desenhar área em ${g.name}: clique os cantos, duplo clique ou Enter fecha, Backspace desfaz, Esc cancela` : `Calibrar ${g.name}: clique dois pontos de distância conhecida`);
+}
+function end2d() { if (draw2d?.line) { scene.remove(draw2d.line); draw2d.line.geometry.dispose(); } draw2d = null; view.classList.remove('measuring'); dirty = true; }
+function preview2d() {
+  const D = draw2d; if (D.line) { scene.remove(D.line); D.line.geometry.dispose(); }
+  const I = D.g.userData.plan.inner, z = D.g.userData.plan.zArea * 2;
+  const pts = D.pts.map(([x, y]) => I.localToWorld(new THREE.Vector3(x, y, z)));
+  if (D.modo === 'area' && pts.length > 2) pts.push(pts[0]);
+  D.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), d2dMat); D.line.renderOrder = 10; scene.add(D.line); dirty = true;
+}
+function click2d(ndc) {
+  const D = draw2d, p = planHit(D.g, ndc); if (!p) return;
+  D.pts.push(p); preview2d();
+  if (D.modo === 'escala' && D.pts.length === 2) {
+    const s = innerScale(D.g), dm = Math.hypot(D.pts[1][0] - D.pts[0][0], D.pts[1][1] - D.pts[0][1]) * s;
+    $('calInfo').textContent = `Distância medida no desenho com a escala atual: ${dm.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m.`;
+    $('calVal').value = ''; $('calDlg').showModal(); $('calVal').focus(); $('calDlg').dataset.dm = dm;
+  }
+}
+function finishArea() {
+  const D = draw2d; if (!D || D.modo !== 'area') return;
+  if (D.pts.length < 3) { status('A área precisa de pelo menos 3 pontos'); return; }
+  const st = plan2dOf(D.g), id = Math.random().toString(36).slice(2, 9), a = { id, nome: `Área ${st.areas.length + 1}`, pts: D.pts.map(q => q.map(v => Math.round(v * 1e6) / 1e6)) };
+  st.areas.push(a); save2d(); const g = D.g; end2d();
+  const el = buildArea(g, a); relink(); select([el]);
+  status(`${a.nome} criada (${el.props['Área (m²)'].toLocaleString('pt-BR')} m²). Ligue-a a uma atividade na aba Vínculo 4D ou renomeie em Áreas e desenhos`);
+}
+$('calOk').onclick = () => {
+  const v = parseFloat(String($('calVal').value).replace(',', '.')), dm = +$('calDlg').dataset.dm; const g = draw2d?.g;
+  $('calDlg').close(); if (!g || !(v > 0) || !(dm > 0)) { end2d(); return; }
+  const st = plan2dOf(g), f = v / dm;
+  if (g.userData.plan.tipo === 'dxf') st.k = (st.k || 1) * f; else st.escala = Math.round(st.escala * f * 1000) / 1000;
+  g.userData.plan.inner.scale.multiplyScalar(f);
+  rescale2d(g); save2d(); end2d(); relink();
+  status(`${g.name}: escala corrigida (fator ${f.toLocaleString('pt-BR', { maximumFractionDigits: 4 })})`);
+};
+$('calCancel').onclick = () => { $('calDlg').close(); end2d(); };
+$('calVal').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('calOk').click(); } });
+renderer.domElement.addEventListener('dblclick', e => { if (draw2d?.modo === 'area') { e.stopPropagation(); draw2d.pts.pop(); finishArea(); } }, true);
+window.addEventListener('keydown', e => {
+  if (!draw2d || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  if (e.key === 'Enter') { e.preventDefault(); finishArea(); }
+  else if (e.key === 'Backspace') { e.preventDefault(); draw2d.pts.pop(); preview2d(); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); end2d(); status('Desenho cancelado'); }
+}, true);
+function view2dTop() {
+  const g = pick2dGroup(); if (!g) { status('Abra um desenho 2D antes (Arquivo › Desenho 2D)'); return; }
+  g.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(g), c = box.getCenter(new THREE.Vector3()), s = Math.max(box.getSize(new THREE.Vector3()).length(), camera.near * 50);
+  controls.target.copy(c); camera.position.set(c.x, c.y + s * 1.1, c.z + s * 0.001); controls.update(); dirty = true;
+}
+function render2dList() {
+  const gs = groups2d(), box = $('p2dList');
+  if (!gs.length) { box.innerHTML = '<p class="fprev">Nenhum desenho 2D aberto. Use Arquivo › Desenho 2D (DXF, PDF, PNG ou JPG).</p>'; return; }
+  box.innerHTML = gs.map(g => {
+    const P = g.userData.plan, st = plan2dOf(g), ne = elements.filter(e => e.file === g.name && !/^fv-area:/.test(e.path)).length;
+    const esc2 = P.tipo === 'dxf' ? `unidade: ${P.mpu === 1 ? 'm' : P.mpu === 0.001 ? 'mm' : P.mpu === 0.01 ? 'cm' : P.mpu + ' m'}${P.unidades ? ' (estimada)' : ''}` : `escala 1:<input type="number" min="1" step="any" value="${st.escala}" data-esc="${esc(g.name)}" style="width:80px">`;
+    return `<div class="cpi" style="display:block"><b>${esc(g.name)}</b> <span class="fprev">· ${P.tipo.toUpperCase()} · ${esc2}${ne ? ' · ' + ne + ' peça(s) do desenho' : ''}</span>
+      ${st.areas.map(a => `<div class="inl2" style="align-items:center;margin-top:4px"><input value="${esc(a.nome)}" data-ren="${esc(g.name)}|${a.id}"><span class="fprev">${(polyArea(a.pts) * innerScale(g) ** 2).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m² <button data-delarea="${esc(g.name)}|${a.id}">Excluir</button></span></div>`).join('') || '<p class="fprev">Sem áreas desenhadas.</p>'}</div>`;
+  }).join('');
+}
+$('p2dList').addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.ren) { const [f, id] = t.dataset.ren.split('|'), st = plans2d.get(f), a = st?.areas.find(x => x.id === id); if (!a) return; a.nome = t.value.trim() || a.nome; save2d(); const g = root.children.find(x => x.name === f); if (g) { rebuildAreas(g); relink(); } }
+  if (t.dataset.esc) { const st = plans2d.get(t.dataset.esc), v = +t.value; if (!st || !(v > 0)) return; const g = root.children.find(x => x.name === t.dataset.esc); st.escala = v; if (g) { g.userData.plan.inner.scale.setScalar(v); rescale2d(g); relink(); } save2d(); render2dList(); }
+});
+$('p2dList').addEventListener('click', e => {
+  const d = e.target.dataset.delarea; if (!d) return; const [f, id] = d.split('|'), st = plans2d.get(f); if (!st) return;
+  st.areas = st.areas.filter(a => a.id !== id); save2d(); const g = root.children.find(x => x.name === f); if (g) { rebuildAreas(g); relink(); } render2dList();
+});
+$('p2dClose').onclick = () => $('p2dDlg').close();
+$('f2d').onchange = e => { handle(e.target.files); e.target.value = ''; };
+if (isDesktop) $('f2d').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir desenho 2D', 'Desenho 2D', ['dxf', 'pdf', 'png', 'jpg', 'jpeg'], true)); };
+Object.assign(CMD, { open2d: () => $('f2d').click(), view2d: view2dTop, area2d: () => start2d('area'), scale2d: () => start2d('escala'), areas2d: () => { render2dList(); $('p2dDlg').showModal(); } });
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();

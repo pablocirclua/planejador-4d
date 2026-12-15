@@ -36,7 +36,7 @@ export function createBatcher(scene, root) {
     return k;
   }
 
-  const eligibleGroup = g => g.isGroup !== false && !g.userData.obj && !g.userData.prim && g.userData.mpu;
+  const eligibleGroup = g => (!g.userData.obj || g.userData.flat2d) && !g.userData.prim && g.userData.mpu;
   const meshOk = o => o.isMesh && !o.isBatchedMesh && !o.isInstancedMesh && !o.isSkinnedMesh && !Array.isArray(o.material) &&
     o.geometry && o.geometry.attributes.position && o.geometry.attributes.normal && !o.geometry.attributes.position.isInterleavedBufferAttribute &&
     !o.geometry.attributes.normal.isInterleavedBufferAttribute && o.geometry.attributes.position.itemSize === 3;
@@ -108,7 +108,7 @@ export function createBatcher(scene, root) {
 
   // Antes de desenhar: atualiza os lotes e esconde as malhas que eles desenham.
   function begin(full = true) {
-    if (!full && enabled && hidden.length && root.children.length === lastKids) { for (const m of hidden) m.visible = false; return; }
+    if (!full && enabled && hidden.length && root.children.length === lastKids && ![...groups].some(([g, gs]) => { if (g.userData.obj) g.updateMatrixWorld(); return !gs.mw.equals(g.matrixWorld); })) { for (const m of hidden) m.visible = false; return; }
     lastKids = root.children.length;
     hidden.length = 0;
     for (const [g, gs] of groups) if (g.parent !== root || !enabled) { dispose(gs); groups.delete(g); }
