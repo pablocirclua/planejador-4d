@@ -29,6 +29,10 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 
 - v0.10: perfis de aparência editáveis (`src/profiles.js`): antes / durante / depois, cor, transparência, mudança de cor e de transparência ao longo da atividade e crescimento da peça numa direção (plano de corte local). Perfis guardados no projeto (`perfisDef`). Importa a curva ABC e a planilha de CAPEX (escolhe a aba com melhor cabeçalho; total em R$ manda). O orçamento detalhado fica no FV CAPEX / FV Custos: aqui só custo por atividade, curva S e custo na simulação.
 
+## Fase 4 (extras 4D)
+
+- v0.11: objetos de canteiro em glTF/GLB e OBJ (cada nó de primeiro nível vira uma peça; escala do primeiro modelo aberto), Posicionar por clique e Girar 90° (Vista 3D), posições salvas no projeto (`posicoes`). Conflitos espaço-tempo (`src/clash.js`, aba Conflitos): temporários × peças presentes e frentes de trabalho simultâneas no mesmo espaço, pelas caixas das peças, com folga em metros. No 1300: 1 conflito real (C-65 concreto × M-10 estrutura, jul–set/2027), 51 ms.
+
 ## Rodar
 
 ```

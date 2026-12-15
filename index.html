@@ -118,7 +118,9 @@ button.pri:hover{background:#c80076!important}
 #hwrap{display:none;flex:1;min-height:0;grid-template-columns:270px minmax(0,1fr)}
 #paneGantt[data-tab=histo] #hwrap{display:grid}
 #qwrap,#owrap{display:none;flex:1;min-height:0;flex-direction:column}
-#paneGantt[data-tab=qto] #qwrap,#paneGantt[data-tab=orc] #owrap{display:flex}
+#paneGantt[data-tab=qto] #qwrap,#paneGantt[data-tab=orc] #owrap,#paneGantt[data-tab=conf] #cwrap2{display:flex}
+#cwrap2{display:none;flex:1;min-height:0;flex-direction:column}
+.xbar input[type=number]{width:64px;border:1px solid var(--linha2);border-radius:4px;padding:2px 6px}
 .xbar{display:flex;align-items:center;gap:10px;padding:5px 10px;border-bottom:1px solid var(--linha);font-size:12px;color:var(--suave);flex:none;flex-wrap:wrap}
 .xbar select,.xbar input[type=search]{border:1px solid var(--linha2);border-radius:4px;padding:2px 6px;background:#fff}
 .xbar button{border:1px solid var(--linha2);background:#fff;border-radius:4px;padding:2px 9px;color:var(--grafite);font-size:12px}
@@ -306,7 +308,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.10</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.11</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -406,6 +408,10 @@ body.dragging .tn{cursor:grabbing}
     </div>
     <div class="rb-pane" data-pane="vista">
       <div class="grp"><div class="its">
+        <button class="rb" data-cmd="place" data-needobj><svg viewBox="0 0 24 24"><path d="M12 22s7-6.5 7-12a7 7 0 10-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>Posicionar</button>
+        <button class="rb" data-cmd="rotObj" data-needobj><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-3-6.2"/><path d="M20 3v5h-5"/></svg>Girar 90°</button>
+      </div><div class="col" style="max-width:200px;color:var(--suave);font-size:12px;white-space:normal">Guindastes, andaimes e equipamentos em glTF, GLB ou OBJ (Arquivo › Modelos 3D). Selecione o objeto e clique em Posicionar.</div><div class="cap">Objetos do canteiro</div></div>
+      <div class="grp"><div class="its">
         <button class="rb" data-cmd="isolate" data-needsel><svg viewBox="0 0 24 24"><path d="M12 3l7 4v8l-7 4-7-4V7z"/><path d="M2 4l3 2M22 4l-3 2M2 20l3-2M22 20l-3-2" stroke-dasharray="1 2"/></svg>Isolar</button>
         <button class="rb" data-cmd="hide" data-needsel><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg>Ocultar</button>
         <button class="rb" data-cmd="showAll"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Mostrar tudo</button>
@@ -446,6 +452,9 @@ body.dragging .tn{cursor:grabbing}
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="video"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
       </div><div class="cap">Vídeo</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="clashTab"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="10" height="10"/><rect x="10" y="4" width="10" height="10"/><path d="M10 8h3v6h-3z" fill="currentColor"/></svg>Conflitos espaço-tempo</button>
+      </div><div class="cap">Verificação</div></div>
     </div>
     <div class="rb-pane" data-pane="exibir">
       <div class="grp"><div class="its">
@@ -468,7 +477,7 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">FV Planner 4D</div></div>
     </div>
   </div>
-  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc" multiple>
+  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc,.glb,.gltf,.obj" multiple>
   <input id="fXer" class="hide-input" type="file" accept=".xer,.xml">
   <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
   <input id="fRepl" class="hide-input" type="file" accept=".fbx,.ifc">
@@ -498,7 +507,7 @@ body.dragging .tn{cursor:grabbing}
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
   <section class="pane" id="paneGantt" aria-label="Gantt" data-tab="gantt">
-    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
+    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Conflitos</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
         <button data-cmd="zoomOut" title="Afastar">−</button><button data-cmd="zoomIn" title="Aproximar">+</button><button data-cmd="zoomFit" title="Mostrar tudo">Tudo</button></div>
     </div>
@@ -533,6 +542,13 @@ body.dragging .tn{cursor:grabbing}
         <button data-cmd="budgetSelAll" title="Marca todos os itens que aparecem na lista (use a busca antes)">Marcar os listados</button><button data-cmd="budgetLink" id="oLink" disabled>Ligar à atividade selecionada</button><button data-cmd="budgetUnlink" id="oUnlink" disabled>Desligar</button>
         <label><input type="checkbox" id="oFree"> Só itens sem atividade</label><span class="sum" id="osum"></span></div>
       <div class="xtab" id="otab"></div>
+    </div>
+    <div id="cwrap2">
+      <div class="xbar"><label>Verificar <select id="cMode" aria-label="Tipo de conflito"><option value="temp">temporários × peças presentes</option><option value="frentes">frentes de trabalho no mesmo lugar e período</option></select></label>
+        <label>Folga <input id="cGap" type="number" min="0" step="0.5" value="0" aria-label="Folga em metros"> m</label>
+        <button class="pri" data-cmd="clash">Verificar conflitos</button>
+        <span title="Comparação pelas caixas das peças (envelopes); a folga aumenta a caixa em todas as direções.">Pelas caixas das peças</span><span class="sum" id="csum2"></span></div>
+      <div class="xtab" id="ctab2"></div>
     </div>
   </section>
 </main>
@@ -608,7 +624,7 @@ body.dragging .tn{cursor:grabbing}
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
-  <p><b>FV Planner 4D</b> versão 0.10: planejamento e simulação 4D de obras.</p>
+  <p><b>FV Planner 4D</b> versão 0.11: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
   <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>

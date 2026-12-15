@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { findClashes } from './clash.js';
 import { readFbxMeta } from './fbxmeta.js';
 import { loadIfc as readIfc } from './ifc.js';
 import { readXer } from './xer.js';
@@ -73,6 +76,7 @@ let xer = null, elements = [], tasksLinked = [], t0 = 0, t1 = 0, cur = 0, playin
 let loaded = { schedule: null, models: [] }; // arquivos abertos (nome e, no desktop, caminho)
 let selWbs = null, showCrit = false;
 let hidden = new Set(), isolated = null; // peças ocultas / isoladas pelo usuário (só visualização)
+let placements = new Map(jget('p4d-place-v1', [])), placing = null; // arquivo glTF/OBJ -> {p: posição, r: giro em graus}
 let budget = jget('p4d-budget-v1', null), taskCost = new Map(), oSel = new Set(), bottomTab = 'gantt', qtyCache = new Map();
 let histoOn = false, hVer = 0, hSel = jget('p4d-hsel-v1', null), hTree = null, hTreeOf = null, hCache = null, hKey = '', hHover = -1, hFind = () => -1;
 let selTask = null, onlyModel = true, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
@@ -178,6 +182,50 @@ async function loadFbx(file) {
   files.push(file.name);
   fit();
   relink();
+}
+
+// glTF/GLB e OBJ: objetos de canteiro (guindaste, andaime, contêiner). Cada objeto de primeiro nível vira uma peça.
+async function loadMesh(file) {
+  status(`Lendo ${file.name}…`); await tick();
+  const buf = await file.arrayBuffer();
+  let scene;
+  if (/\.obj$/i.test(file.name)) scene = new OBJLoader().parse(new TextDecoder().decode(buf));
+  else scene = (await new GLTFLoader().parseAsync(buf, '')).scene;
+  const group = new THREE.Group(); group.name = file.name; group.add(scene);
+  // fica na mesma unidade do primeiro modelo aberto (o FBX do Navisworks é em cm)
+  const ref = root.children.find(g => g.userData.mpu)?.userData.mpu || 1;
+  group.scale.setScalar(1 / ref); group.userData.mpu = ref; group.userData.obj = true; // glTF é em metros; OBJ sem unidade: tratado como metros
+  const parts = scene.isMesh ? [scene] : scene.children; // um objeto por nó de primeiro nível (um guindaste = uma peça)
+  const base = file.name.replace(/\.[^.]+$/, '');
+  parts.forEach((part, i) => {
+    const meshes = []; part.traverse(o => { if (o.isMesh) meshes.push(o); });
+    if (!meshes.length) return;
+    const props = { _name: part.name || (parts.length > 1 ? `${base} ${i + 1}` : base), _generic: true, 'Item - Name': part.name || base, 'Item - Source File': file.name, ...Object.fromEntries(Object.entries(part.userData || {}).filter(([, v]) => typeof v !== 'object')) };
+    const el = { info: elementInfo(props), meshes, file: file.name, props, path: part.name || String(i) };
+    for (const m of meshes) { m.material = shareMat(m.material); m.userData.orig = m.material; m.userData.el = el; }
+    elements.push(el);
+  });
+  root.add(group);
+  files.push(file.name);
+  const pl = placements.get(file.name);
+  if (pl) { group.position.fromArray(pl.p); group.rotation.y = (pl.r || 0) * Math.PI / 180; }
+  else if (coreBox) { // ao lado da obra, no nível do chão
+    group.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(group), c = b.getCenter(new THREE.Vector3());
+    root.updateMatrixWorld(true); const lo = root.worldToLocal(b.min.clone()), cl = root.worldToLocal(c.clone());
+    group.position.add(new THREE.Vector3(coreBox.max.x - cl.x + (b.max.x - b.min.x) * 0.6, coreBox.min.y - lo.y, (coreBox.min.z + coreBox.max.z) / 2 - cl.z));
+    savePlace(group);
+  }
+  if (!coreBox) fit(); else dirty = true;
+  relink();
+}
+function savePlace(group) { placements.set(group.name, { p: group.position.toArray(), r: Math.round(group.rotation.y * 180 / Math.PI) }); jset('p4d-place-v1', [...placements]); }
+const objGroupOf = el => { if (!el) return null; let o = el.meshes[0]; while (o && o.parent !== root) o = o.parent; return o?.userData.obj ? o : null; };
+function placeAt(group, pWorld) {
+  group.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(group), bottom = new THREE.Vector3((b.min.x + b.max.x) / 2, b.min.y, (b.min.z + b.max.z) / 2);
+  root.updateMatrixWorld(true);
+  group.position.add(root.worldToLocal(pWorld.clone()).sub(root.worldToLocal(bottom)));
+  savePlace(group); dirty = true; paint();
 }
 
 async function loadIfc(file) {
@@ -583,6 +631,7 @@ function showInfo() {
   $('rbTag').disabled = !(els.length === 1 && els[0].info.tag);
   $('rbSelTask').disabled = !(selTask && linkCount.get(selTask)?.length);
   document.querySelectorAll('[data-needsel]').forEach(b => { b.disabled = !els.length; });
+  document.querySelectorAll('[data-needobj]').forEach(b => { b.disabled = !(els.length && objGroupOf(els[0])); });
   $('oLink').disabled = !(oSel.size && selTask);
   renderTree();
 }
@@ -609,6 +658,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   const hits = ray.intersectObject(root, true).filter(h => h.object.visible && h.object.isMesh && !clipped(h.point));
   const hit = hits.find(h => h.object.material !== M.ghost) || hits[0]; // peças ainda não construídas também podem ser escolhidas
   if (measuring) { if (hit) addMeasurePoint(hit); return; }
+  if (placing) { const g = placing; if (hit && objGroupOf(hit.object.userData.el) !== g) { placeAt(g, hit.point); placing = null; view.classList.remove('measuring'); status(`${g.name} posicionado`); } else status('Clique num ponto da obra (fora do próprio objeto)'); return; }
   const el = hit && hit.object.userData.el;
   if (e.shiftKey || e.ctrlKey || e.metaKey) { if (el) { selected.has(el) ? selected.delete(el) : selected.add(el); select([...selected]); } return; }
   select(el ? [el] : []);
@@ -629,9 +679,9 @@ async function handle(list) {
     try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
     updBaseUi();
   }
-  for (const f of arr.filter(f => /\.(fbx|ifc)$/i.test(f.name))) {
+  for (const f of arr.filter(f => /\.(fbx|ifc|glb|gltf|obj)$/i.test(f.name))) {
     if (files.includes(f.name)) { status(`${f.name} já está aberto`); continue; }
-    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
+    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj)$/i.test(f.name) ? loadMesh(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
   }
   relink();
   status(`${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}`);
@@ -639,7 +689,7 @@ async function handle(list) {
 $('fFbx').onchange = e => handle(e.target.files);
 if (isDesktop) { // no desktop usa a janela nativa, que dá o caminho do arquivo (para reabrir o projeto depois)
   document.body.classList.add('desktop');
-  $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc'], true)); };
+  $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc', 'glb', 'gltf', 'obj'], true)); };
   $('fXer').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir cronograma', 'Cronograma', ['xer', 'xml'], false)); };
   $('fPrj').onclick = async e => { e.preventDefault(); const [f] = await pickFiles('Abrir projeto', 'Projeto FV Planner 4D', ['p4d', 'json'], false); if (f) openProject(f); };
 }
@@ -652,7 +702,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -679,6 +729,7 @@ async function openProject(file) {
   if (Array.isArray(p.regras)) { rules = p.regras; saveRules(); }
   progEdits = new Map(p.avanco || []); statusDate = p.dataStatus || ''; baselines = p.linhasDeBase || []; baseSel = p.linhaDeBaseAtiva || ''; saveProg(); updBaseUi();
   if (p.orcamento !== undefined) { budget = p.orcamento; saveBudget(); }
+  if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
   look = { ...LOOK0, ...(p.aparencia || {}) }; profDefs = normalizeProfiles(p.perfisDef || null, look); applyLook();
   if (file.path) projPath = file.path;
   const want = [p.cronograma, ...(p.modelos || [])].filter(Boolean);
@@ -742,7 +793,7 @@ $('onlyModel').onchange = e => { onlyModel = e.target.checked; renderGantt(); pa
 $('q').oninput = e => { query = e.target.value.trim(); renderGantt(); paint(); };
 addEventListener('keydown', e => {
   if (e.target.matches('input,select,textarea')) return;
-  if (e.key === 'Escape') { if (measuring) setMeasuring(false); else clearSel(); }
+  if (e.key === 'Escape') { if (placing) { placing = null; view.classList.remove('measuring'); status('Posicionamento cancelado'); } else if (measuring) setMeasuring(false); else clearSel(); }
   else if (e.key === 'h' || e.key === 'H') hideSel();
   else if (e.key === 'i' || e.key === 'I') isolateSel();
   else if (e.key === 'f' || e.key === 'F') selected.size ? fitSel() : elements.length && fit();
@@ -1289,6 +1340,9 @@ const CMD = {
   selTask: () => { if (selTask) { selected = new Set(linkCount.get(selTask) || []); paint(); showInfo(); } },
   tglProps: b => { document.body.classList.toggle('noprops'); b.classList.toggle('on', !document.body.classList.contains('noprops')); },
   histo: () => setHisto(true),
+  place: () => { const g = objGroupOf([...selected][0]); if (!g) { status('Selecione um objeto glTF/GLB/OBJ'); return; } placing = g; view.classList.add('measuring'); status('Clique no ponto da obra onde o objeto deve ficar (Esc cancela)'); },
+  rotObj: () => { const g = objGroupOf([...selected][0]); if (!g) return; g.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(g), c0 = root.worldToLocal(b.getCenter(new THREE.Vector3())); g.rotation.y += Math.PI / 2; g.updateMatrixWorld(true); const c1 = root.worldToLocal(new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3())); g.position.add(c0.sub(c1)); savePlace(g); dirty = true; paint(); },
+  clash: () => runClash(), clashTab: () => setBottom('conf'),
   qto: () => setBottom('qto'), qtoCsv: exportQto, budget: () => setBottom('orc'),
   budgetSelAll: () => { if (!budget) return; oSel = new Set(budgetList().filter(i => !i.grupo).map(i => i.id)); renderBudget(); status(`${oSel.size} itens marcados`); },
   budgetOpen: openBudget, budgetLink: () => linkItems(true), budgetUnlink: () => linkItems(false),
@@ -1336,7 +1390,7 @@ function setBottom(tab) {
   bottomTab = tab; histoOn = tab === 'histo';
   $('paneGantt').dataset.tab = tab;
   document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === tab));
-  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else renderGantt();
+  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else renderGantt();
 }
 const setHisto = on => setBottom(on ? 'histo' : 'gantt');
 document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setBottom(b.dataset.btab));
@@ -1562,6 +1616,41 @@ $('otab').addEventListener('change', e => {
   it.fonte = s.value; saveBudget(); applyBudget(); renderBudget(); showInfo(); paint();
 });
 $('oq').addEventListener('input', renderBudget); $('oFree').addEventListener('change', renderBudget);
+// ---------- conflitos espaço-tempo ----------
+let clashes = null, clashSel = -1;
+function runClash() {
+  if (!elements.length || !xer) { status('Abra o modelo e o cronograma antes'); return; }
+  const t = performance.now(), mode = $('cMode').value, gap = Math.max(0, +$('cGap').value || 0), b = new THREE.Box3(), bb = new THREE.Box3();
+  const items = [];
+  for (const el of elements) {
+    if (hidden.has(el)) continue;
+    b.makeEmpty();
+    for (const m of el.meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); bb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); b.union(bb); }
+    if (b.isEmpty()) continue;
+    const g = gap / elMpu(el); b.expandByScalar(g);
+    const code = el.task?.code || el.tasksAll?.[0]?.code || '', pf = el.start ? profDef(profOf(el)) : null;
+    items.push({ el, box: { min: b.min.clone(), max: b.max.clone() }, s: el.start ? +el.start : null, e: el.end ? +el.end : null, act: code, temp: !!pf && (pf.tipo === 'temporario' || pf.id === 'temp') });
+  }
+  if (mode === 'temp' && !items.some(i => i.temp)) { clashes = []; renderClash('Nenhuma peça com perfil Temporária. Ligue o andaime, o guindaste ou o escoramento a uma atividade e dê a ela um perfil do tipo Temporário.'); return; }
+  clashes = findClashes(items, mode); clashSel = -1;
+  renderClash();
+  status(`${clashes.length} conflito(s) em ${Math.round(performance.now() - t)} ms`);
+}
+function renderClash(msg) {
+  const box = $('ctab2');
+  if (!clashes) { box.innerHTML = '<p class="vazio">Procura peças que ocupam o mesmo espaço no mesmo período. “Temporários × peças presentes” confere andaimes, guindastes e escoramentos (atividades com perfil do tipo Temporário) contra o que já está construído ou em execução. “Frentes de trabalho” mostra atividades diferentes acontecendo ao mesmo tempo no mesmo lugar; use a folga para pedir um espaço livre em volta.</p>'; $('csum2').textContent = ''; return; }
+  if (msg || !clashes.length) { box.innerHTML = `<p class="vazio">${esc(msg || 'Nenhum conflito encontrado.')}</p>`; $('csum2').textContent = ''; return; }
+  const nm = c => { const t = c ? taskByCode(c) : null; return t ? `<b>${esc(c)}</b> ${esc(t.name)}` : '<i>peça sem atividade (existente)</i>'; };
+  box.innerHTML = '<table><thead><tr><th>#</th><th>Atividade A</th><th>Atividade B</th><th>De</th><th>Até</th><th class="n">Pares de peças</th><th class="n">Peças</th></tr></thead><tbody>' +
+    clashes.map((c, i) => `<tr data-i="${i}" class="${i === clashSel ? 'sel' : ''}"><td>${i + 1}</td><td>${nm(c.a)}</td><td>${nm(c.b)}</td><td>${fmt(new Date(c.s))}</td><td>${fmt(new Date(c.e))}</td><td class="n">${c.pares}</td><td class="n">${c.els.size}</td></tr>`).join('') + '</tbody></table>';
+  $('csum2').innerHTML = `<b>${clashes.length}</b> conflito(s) entre atividades`;
+}
+$('ctab2').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-i]'); if (!tr || !clashes) return;
+  const c = clashes[clashSel = +tr.dataset.i];
+  selTask = c.a ? taskByCode(c.a) : c.b ? taskByCode(c.b) : null; selWbs = null;
+  selected = new Set(c.els); setCur(c.s + 1); fitSel(); paint(); showInfo(); renderClash();
+});
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();
