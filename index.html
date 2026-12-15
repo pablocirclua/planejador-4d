@@ -15,18 +15,26 @@ button{cursor:pointer}
 :focus-visible{outline:2px solid var(--magenta);outline-offset:1px}
 
 /* ---------- faixa de comandos ---------- */
-.ribbon{background:#fff;border-bottom:3px solid var(--magenta)}
-.rb-top{display:flex;align-items:center;gap:14px;padding:6px 14px 0}
-.rb-top img{height:40px;display:block}
+.ribbon{background:#fff;border-bottom:3px solid var(--magenta);position:relative;z-index:30}
+.rb-top{display:flex;align-items:center;gap:12px;padding:5px 14px 5px}
+.rb-top img{height:24px;display:block;flex:none}
 .rb-title{font-size:15px;font-weight:600;color:var(--grafite);white-space:nowrap}
 .rb-title small{font-weight:400;color:var(--suave);font-size:12px}
 #proj{color:var(--suave);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
-.rb-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--linha)}
+.rb-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--linha);align-items:flex-end}
+.rb-tabs .rb-pin{margin-left:auto;align-self:center;border:1px solid transparent;border-radius:4px;padding:2px 6px;color:var(--suave);display:flex;align-items:center;gap:4px;font-size:12px;font-weight:400}
+.rb-tabs .rb-pin:hover{border-color:var(--linha2);color:var(--magenta)}
+.rb-pin svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ribbon.rbcol .rb-tabs{border-bottom:0}
+.ribbon.rbcol .rb-tabs button[aria-selected=true]:not(.arq){border-bottom-color:transparent;font-weight:500;color:var(--suave)}
+.ribbon.rbcol.rbopen .rb-tabs button[aria-selected=true]:not(.arq){border-bottom-color:var(--magenta);color:var(--magenta);font-weight:600}
+.ribbon.rbcol .rb-body{display:none;position:absolute;left:0;right:0;top:100%;background:#fff;border-bottom:3px solid var(--magenta);box-shadow:0 8px 18px rgba(0,0,0,.18)}
+.ribbon.rbcol.rbopen .rb-body{display:flex}
 .rb-tabs button{border:0;background:none;padding:7px 14px 6px;border-bottom:3px solid transparent;color:var(--suave);font-weight:500}
 .rb-tabs button:hover{color:var(--magenta)}
 .rb-tabs button[aria-selected=true]{color:var(--magenta);border-bottom-color:var(--magenta);font-weight:600}
 .rb-tabs button.arq{color:#fff;background:var(--magenta);border-radius:4px 4px 0 0;border-bottom-color:var(--magenta)}
-.rb-body{display:flex;align-items:stretch;min-height:84px;padding:4px 6px;overflow-x:auto}
+.rb-body{display:flex;align-items:stretch;min-height:72px;padding:3px 6px;overflow-x:auto}
 .rb-pane{display:none;align-items:stretch}
 .rb-pane.on{display:flex}
 .grp{display:flex;flex-direction:column;padding:0 8px;border-right:1px solid var(--linha)}
@@ -34,7 +42,7 @@ button{cursor:pointer}
 .grp .its{display:flex;gap:2px;align-items:flex-start;flex:1}
 .grp .cap{font-size:11px;color:var(--suave);text-align:center;padding-top:2px;white-space:nowrap}
 .rb{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid transparent;background:none;border-radius:6px;padding:4px 6px;min-width:62px;max-width:92px;font-size:12px;color:var(--grafite);text-align:center;line-height:1.15}
-.rb svg{width:26px;height:26px;stroke:var(--grafite);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.rb svg{width:22px;height:22px;stroke:var(--grafite);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .rb:hover:not(:disabled){background:var(--sel);border-color:#f6b9da}
 .rb:hover:not(:disabled) svg{stroke:var(--magenta)}
 .rb:disabled{opacity:.4;cursor:default}
@@ -115,7 +123,9 @@ button.pri:hover{background:#c80076!important}
 #gwrap{flex:1;display:grid;grid-template-columns:var(--gtw,min(780px,52%)) 5px minmax(0,1fr);min-height:0}
 #gwrap>.split{cursor:col-resize}
 /* histograma de recursos */
-.btabs{display:flex;align-items:stretch;height:28px;margin-left:-10px}
+.btabs{display:flex;align-items:stretch;height:28px;margin-left:-10px;flex:none}
+#gTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
+.btabs button{white-space:nowrap}
 .btabs button{border:0;background:none;padding:0 12px;border-bottom:3px solid transparent;color:var(--suave);font-weight:600;font-size:12.5px;border-radius:0}
 .btabs button[aria-selected=true]{color:var(--magenta);border-bottom-color:var(--magenta)}
 #paneGantt:not([data-tab=gantt]) #gwrap,#paneGantt:not([data-tab=gantt]) .gtools,#paneGantt:not([data-tab=gantt]) #gTitle{display:none}
@@ -174,6 +184,12 @@ button.pri:hover{background:#c80076!important}
 #info table.rs td{padding:2px 4px;border-bottom:1px solid #f1f1f3}
 #info table.rs td.n,#info table.rs th.n{text-align:right;white-space:nowrap}
 .gt,.gc{display:grid;grid-template-rows:38px minmax(0,1fr);min-height:0;min-width:0}
+.gt{overflow-x:auto;overflow-y:hidden}
+.gt .gth,.gt .gtb{min-width:100%}
+.gth div{position:relative;overflow:hidden;white-space:normal;line-height:1.15;text-transform:none;letter-spacing:0;font-size:11.5px}
+.gth div.n{text-align:right}
+.gth .rz{position:absolute;right:-3px;top:0;bottom:0;width:7px;cursor:col-resize;z-index:1}
+.gth .rz:hover{background:var(--magenta);opacity:.35}
 .gth{display:grid;border-bottom:1px solid var(--linha2);background:#fafafb;font-size:11.5px;color:var(--suave);font-weight:600;text-transform:uppercase;letter-spacing:.02em}
 .gth div{display:flex;align-items:flex-end;padding:0 6px 5px;border-right:1px solid var(--linha)}
 .gth div.n{justify-content:flex-end}
@@ -307,6 +323,34 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
 .ctab td{border-bottom:1px solid #f0f0f2;padding:3px 6px;vertical-align:top}
 .cwrap{max-height:300px;overflow:auto;border:1px solid var(--linha);border-radius:6px}
 .csum{background:#fbf3f8;border-left:4px solid var(--magenta);border-radius:4px;padding:7px 9px;color:var(--grafite);margin:6px 0}
+#filtDlg{max-width:min(860px,96vw);width:860px}
+.flwrap{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;min-height:320px}
+.flside{display:flex;flex-direction:column;gap:6px;min-height:0}
+#flList{flex:1;max-height:52vh;overflow:auto}
+#flList button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #f0f0f2;background:none;padding:5px 8px;font-size:12.5px;color:var(--grafite)}
+#flList button[aria-selected=true]{background:var(--sel);color:var(--magenta);font-weight:600}
+#flList button:hover{background:#faf5f8}
+#flList h4{margin:8px 4px 2px;font-size:11.5px;color:var(--suave);text-transform:uppercase}
+#flList small{color:var(--suave);font-size:10.5px}
+.flform label{margin:6px 0}
+.flform input,.flform select{border:1px solid var(--linha2);border-radius:5px;padding:4px 6px;background:#fff}
+.flform .inl{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.frs{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.fr{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) 28px;gap:6px;align-items:center}
+.fr button{border:1px solid var(--linha2);background:#fff;border-radius:5px;padding:2px 0}
+.fr button:hover,#flAddC:hover{border-color:var(--magenta);color:var(--magenta)}
+#flAddC{border:1px dashed var(--linha2);background:#fff;border-radius:5px;padding:3px 10px}
+.fnote{margin:0 0 6px;padding:6px 9px;background:#fbf3f8;border-left:4px solid var(--magenta);border-radius:4px;color:var(--grafite)}
+.fprev{color:var(--grafite);font-weight:600;margin:10px 0 0}
+#colDlg{width:440px}
+.collist{max-height:56vh;overflow:auto;border:1px solid var(--linha);border-radius:6px;margin-top:10px}
+.collist .cl{display:flex;align-items:center;gap:4px;padding:2px 6px;border-bottom:1px solid #f1f1f3}
+.collist .cl label{flex:1;display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;color:var(--grafite);font-size:12.5px}
+.collist .cl button{border:1px solid transparent;background:none;border-radius:4px;padding:0 6px;color:var(--suave);font-size:10px}
+.collist .cl button:hover{border-color:var(--linha2);color:var(--magenta)}
+#fAtiv,#fPeca{max-width:240px}
+.gtools select{border:1px solid var(--linha2);border-radius:4px;padding:1px 4px;background:#fff;max-width:200px}
+.gtools select.on{border-color:var(--magenta);background:var(--sel);color:#9d0a62}
 #concDlg,#replDlg,#riskDlg{max-width:min(760px,96vw);width:760px}
 #riskBody .kp{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:4px 0 12px}#riskBody .kp div{border:1px solid var(--linha);border-radius:8px;padding:6px 10px}#riskBody .kp b{display:block;font-size:15px;color:var(--grafite)}#riskBody .kp span{font-size:11px;color:var(--suave);text-transform:uppercase}#riskBody table{border-collapse:collapse;width:100%;font-size:12px}#riskBody th,#riskBody td{padding:4px 6px;border-bottom:1px solid var(--linha);text-align:left}#riskBody td.n,#riskBody th.n{text-align:right;white-space:nowrap}#riskBody .tw{max-height:300px;overflow:auto}
 .tbar label{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--grafite);white-space:nowrap}
@@ -326,7 +370,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.16</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.17</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -334,12 +378,14 @@ body.dragging .tn{cursor:grabbing}
     <button role="tab" data-tab="inicio" aria-selected="true">Início</button>
     <button role="tab" data-tab="vinculo" aria-selected="false">Vínculo 4D</button>
     <button role="tab" data-tab="plan" aria-selected="false">Planejamento</button>
+    <button role="tab" data-tab="filtros" aria-selected="false">Filtros</button>
     <button role="tab" data-tab="vista" aria-selected="false">Vista 3D</button>
     <button role="tab" data-tab="objetos" aria-selected="false">Objetos</button>
     <button role="tab" data-tab="custos" aria-selected="false">Custos 5D</button>
     <button role="tab" data-tab="sim" aria-selected="false">Simulação</button>
     <button role="tab" data-tab="exibir" aria-selected="false">Exibir</button>
     <button role="tab" data-tab="ajuda" aria-selected="false">Ajuda</button>
+    <button id="rbPin" class="rb-pin" type="button" title="Recolher a faixa de comandos (Ctrl+F1)"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg><span>Recolher</span></button>
   </div>
   <div class="rb-body">
     <div class="rb-pane" data-pane="arquivo">
@@ -514,6 +560,25 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="clashTab"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="10" height="10"/><rect x="10" y="4" width="10" height="10"/><path d="M10 8h3v6h-3z" fill="currentColor"/></svg>Conflitos espaço-tempo</button>
       </div><div class="cap">Verificação</div></div>
     </div>
+    <div class="rb-pane" data-pane="filtros">
+      <div class="grp"><div class="col">
+        <label>Filtro <select id="fAtiv" aria-label="Filtro de atividades"></select></label>
+        <label title="Esconde no 3D as peças cujas atividades não passam no filtro"><input id="fAtiv3d" type="checkbox"> Aplicar também ao 3D</label>
+      </div><div class="cap">Atividades (Gantt)</div></div>
+      <div class="grp"><div class="its"><div class="col">
+        <label>Filtro <select id="fPeca" aria-label="Filtro 3D"></select></label>
+        <label>Ação <select id="fPecaAcao" aria-label="O que fazer com as peças do filtro"><option value="mostrar">mostrar só as que atendem</option><option value="ocultar">ocultar as que atendem</option><option value="transp">esmaecer as outras</option></select></label>
+      </div>
+        <button class="rb" data-cmd="fSel"><svg viewBox="0 0 24 24"><path d="M4 4h6M4 4v6M20 4h-6M20 4v6M4 20h6M4 20v-6M20 20h-6M20 20v-6"/><circle cx="12" cy="12" r="3"/></svg>Selecionar peças</button>
+      </div><div class="cap">Peças (3D)</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="filtros"><svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>Gerenciar filtros</button>
+        <button class="rb" data-cmd="fLimpar"><svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/><path d="M16 16l5 5M21 16l-5 5"/></svg>Limpar filtros</button>
+      </div><div class="cap">Personalizados</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="colunas"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M9 4v16M15 4v16"/></svg>Colunas</button>
+      </div><div class="cap">Gantt</div></div>
+    </div>
     <div class="rb-pane" data-pane="exibir">
       <div class="grp"><div class="its">
         <button class="rb on" data-cmd="tglProps" data-toggle="props"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M15 3v18"/></svg>Propriedades</button>
@@ -577,6 +642,8 @@ body.dragging .tn{cursor:grabbing}
   <section class="pane" id="paneGantt" aria-label="Gantt" data-tab="gantt">
     <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Conflitos</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
+        <select id="gFiltro" aria-label="Filtro de atividades" title="Filtro de atividades"></select>
+        <button data-cmd="filtros" title="Criar e editar filtros">Filtros…</button><button data-cmd="colunas" title="Escolher as colunas do Gantt">Colunas…</button>
         <button data-cmd="zoomOut" title="Afastar">−</button><button data-cmd="zoomIn" title="Aproximar">+</button><button data-cmd="zoomFit" title="Mostrar tudo">Tudo</button></div>
     </div>
     <div id="gwrap">
@@ -662,6 +729,21 @@ body.dragging .tn{cursor:grabbing}
   <label>Modelo que vai ser substituído <select id="replModel"></select></label>
   <p id="replMsg" role="status" style="color:var(--suave)"></p>
   <div class="acts"><button id="replPick" class="pri">Escolher a revisão…</button><button id="replClose">Fechar</button></div>
+</dialog>
+<dialog id="colDlg" aria-labelledby="colH">
+  <h2 id="colH">Colunas do Gantt</h2>
+  <p style="margin:0;color:var(--grafite)">Marque as colunas que aparecem e use ▲ ▼ para mudar a ordem. A largura muda arrastando a borda do título da coluna no Gantt.</p>
+  <div id="colList" class="collist"></div>
+  <div class="acts"><button id="colClose" class="pri">Fechar</button><button id="colDef">Restaurar as colunas padrão</button></div>
+</dialog>
+<dialog id="filtDlg" aria-labelledby="filtH">
+  <h2 id="filtH">Filtros</h2>
+  <div class="flwrap">
+    <div class="flside"><div id="flList" class="pflist" role="listbox" aria-label="Filtros"></div>
+      <div class="pfbtns"><button id="flNew">Novo</button><button id="flDup">Duplicar</button><button id="flDel">Excluir</button></div></div>
+    <form id="flForm" class="flform" onsubmit="return false"></form>
+  </div>
+  <div class="acts"><button id="flApply" class="pri">Aplicar este filtro</button><button id="flClose">Fechar</button></div>
 </dialog>
 <dialog id="riskDlg" aria-labelledby="riskH">
   <h2 id="riskH">Resultado do FV Riscos</h2>

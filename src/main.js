@@ -25,6 +25,7 @@ import { parseBudget, itemQtd, itemTotal, brl } from './budget.js';
 import { normalizeProfiles, defaultProfiles, TIPOS, MODOS_FORA, MODOS_DURANTE, CRESC, legendColor, mix } from './profiles.js';
 import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv } from './histo.js';
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
+import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import logoUrl from './assets/logo-fv.png';
 import conchaUrl from './assets/concha.png';
 
@@ -136,7 +137,7 @@ function runCpm() {
   const start = toMin(statusDate || xer.dataDate) ?? Math.min(...items.map(i => i.ref.start ? toMin(i.ref.start.toISOString().slice(0, 16)) : Infinity));
   cpmStart = start;
   const r = schedule(items, { start, lagCal: xer.lagCal });
-  for (const i of items) { const t = i.ref; t._cal = i.cal; t._es = i.es; t._ef = i.ef; t._dur = i.dur; t.edited = progEdits.has(t.code); t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.done = !!i.done; t.active = !!i.active; t.critical = !i.done && i.tf <= 0; t.calDay = 480; }
+  for (const i of items) { const t = i.ref; t._cal = i.cal; t._as = i.actStart; t._ae = i.actEnd; t._es = i.es; t._ef = i.ef; t._dur = i.dur; t.edited = progEdits.has(t.code); t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.done = !!i.done; t.active = !!i.active; t.critical = !i.done && i.tf <= 0; t.calDay = 480; }
   hVer++; if (histoOn) renderHList();
   if (!cpmInfo) cpmInfo = { finish0: r.finish };
   cpmInfo.finish = r.finish; cpmInfo.loops = r.loops;
@@ -708,7 +709,8 @@ function applyMode(mode) {
     else if (st === 'unlinked' && el?.prim) mat = m.userData.orig; // objeto criado ainda sem atividade: fica com a cor dele
     else if (st === 'unlinked' || (!el && xer)) mat = M.unlinked;
     else if (el && el.start && st !== 'orig') [mat, vis] = lookAt(el, m, profDef(profOf(el)), st);
-    if (hidden.has(el) || (isolated && !isolated.has(el))) vis = false;
+    if (hidden.has(el) || (isolated && !isolated.has(el)) || fHide.has(el)) vis = false;
+    else if (fGhost.has(el) && !selected.has(el)) { mat = M.ghost; vis = $('ghost').checked; }
     if (el?._pp) mat = partMat(el, mat);
     if (m.material !== mat) m.material = mat;
     m.visible = vis;
@@ -721,6 +723,7 @@ function hudStats(mode) {
 }
 function paint() {
   dirty = true;
+  if (actFilt.peca || (actFilt.ativ3d && actFilt.ativ)) computeFilterMask(); else if (fHide.size || fGhost.size) { fHide = new Set(); fGhost = new Set(); }
   applyObjMotion(); updPartPlanes();
   if (histoOn) drawHistoNow();
   needApply = true;
@@ -757,6 +760,7 @@ function computeAgg() {
 function ganttRows() {
   if (!xer) return [];
   const out = [], d = m => m === undefined ? undefined : m / 480;
+  const at = actTest(), ok = t => (!onlyModel || linkCount.has(t)) && (!at || at(t));
   const taskRow = (t, depth) => {
     const n = linkCount.get(t)?.length || 0;
     const bd = curBase()?.datas[t.code];
@@ -766,25 +770,26 @@ function ganttRows() {
       crit: t.critical, edited: durEdits.has(t.code), mile: /Mile/.test(t.type || ''), dim: !n && !onlyModel });
   };
   if (showCrit) { // só o caminho crítico, em ordem de início
-    xer.tasks.filter(t => t.critical).sort((a, b) => a.start - b.start).forEach(t => taskRow(t, 0));
+    xer.tasks.filter(t => t.critical && (!at || at(t))).sort((a, b) => a.start - b.start).forEach(t => taskRow(t, 0));
     return out;
   }
   if (query) {
     const ql = query.toLowerCase();
-    xer.tasks.filter(t => (t.code + ' ' + t.name).toLowerCase().includes(ql) && (!onlyModel || linkCount.has(t))).slice(0, 2000).forEach(t => taskRow(t, 0));
+    xer.tasks.filter(t => (t.code + ' ' + t.name).toLowerCase().includes(ql) && ok(t)).slice(0, 2000).forEach(t => taskRow(t, 0));
     return out;
   }
+  const has = new Map(), hasOk = w => { if (has.has(w)) return has.get(w); const v = w.tasks.some(ok) || w.kids.map(hasOk).some(Boolean); has.set(w, v); return v; };
   const node = (w, depth) => {
-    const a = agg.get(w); if (!a || !a.tk || (onlyModel && !a.n)) return;
+    const a = agg.get(w); if (!a || !a.tk || !hasOk(w)) return;
     const open = expanded.has(w.id);
     out.push({ kind: 'wbs', key: 'w:' + w.id, ref: w, depth, code: w.short && !w.name.startsWith(w.short) ? w.short : '', name: w.name,
       start: isFinite(a.st) ? new Date(a.st) : null, end: isFinite(a.en) ? new Date(a.en) : null, n: a.n, open });
     if (!open) return;
-    for (const t of [...w.tasks].sort((p, q) => p.start - q.start)) if (!onlyModel || linkCount.has(t)) taskRow(t, depth + 1);
+    for (const t of [...w.tasks].sort((p, q) => p.start - q.start)) if (ok(t)) taskRow(t, depth + 1);
     for (const k of w.kids) node(k, depth + 1);
   };
   for (const w of xer.wbs.values()) if (!xer.wbs.has(w.parent)) node(w, 0);
-  if (!xer.wbs.size) xer.tasks.filter(t => !onlyModel || linkCount.has(t)).forEach(t => taskRow(t, 0));
+  if (!xer.wbs.size) xer.tasks.filter(ok).forEach(t => taskRow(t, 0));
   return out;
 }
 let gantt = null;
@@ -798,12 +803,216 @@ function renderGantt() {
     onToggle: r => { expanded.has(r.ref.id) ? expanded.delete(r.ref.id) : expanded.add(r.ref.id); renderGantt(); },
     onSetDate: t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); },
     getCur: () => xer && t1 > t0 ? cur : 0,
-    getDataDate: () => xer && cpmStart ? +fromMin(cpmStart) : 0
+    getDataDate: () => xer && cpmStart ? +fromMin(cpmStart) : 0,
+    getCell: (r, id) => { const f = fieldById(id); if (!f || (r.kind === 'wbs' && !f.wbs)) return ''; return fmtField(f, f.get(r.ref, fctx())); },
+    onColResize: (id, w) => { const c = ganttCols.find(x => x.id === id); if (c) { c.w = w; saveCols(); } },
+    onHeadMenu: () => openCols()
   });
+  if (gantt._cols !== xer) { gantt._cols = xer; applyCols(); }
   const sel = selTask ? 't:' + selTask.id : selWbs ? 'w:' + selWbs.id : null;
-  gantt.render(ganttRows(), sel, xer ? (query ? 'Nenhuma atividade encontrada.' : onlyModel ? 'Nenhuma atividade com peças. Desmarque “Só atividades com peças” (aba Exibir) para ver o cronograma todo.' : '') : 'Abra o cronograma (XER do Primavera P6 ou XML do MS Project).');
-  $('gTitle').textContent = 'Gantt · ' + (showCrit ? 'caminho crítico' : query ? 'resultado da busca' : onlyModel ? 'atividades com peças do modelo' : 'cronograma completo');
+  fctxCache = null;
+  gantt.render(ganttRows(), sel, xer ? (query || actFilt.ativ ? 'Nenhuma atividade atende à busca ou ao filtro.' : onlyModel ? 'Nenhuma atividade com peças. Desmarque “Só atividades com peças” (aba Exibir) para ver o cronograma todo.' : '') : 'Abra o cronograma (XER do Primavera P6 ou XML do MS Project).');
+  const fa = actFilt.ativ && filterById(actFilt.ativ);
+  $('gTitle').textContent = 'Gantt · ' + (showCrit ? 'caminho crítico' : query ? 'resultado da busca' : onlyModel ? 'atividades com peças do modelo' : 'cronograma completo') + (fa ? ' · filtro: ' + fa.nome : '');
 }
+
+// ---------- colunas do Gantt e filtros (atividades, 3D e personalizados) ----------
+let ganttCols = jget('p4d-cols-v1', null) || DEFAULT_COLS.map(id => ({ id }));
+let userFilters = jget('p4d-filt-v1', []); // filtros personalizados
+let actFilt = { ativ: '', ativ3d: false, peca: '', acao: 'mostrar', ...jget('p4d-filtsel-v1', {}) };
+let fctxCache = null, succMap = null, succOfXer = null, fHide = new Set(), fGhost = new Set(), fVer = 0;
+const saveCols = () => jset('p4d-cols-v1', ganttCols);
+const saveFilters = () => { jset('p4d-filt-v1', userFilters); jset('p4d-filtsel-v1', actFilt); };
+const taskFieldsNow = () => taskFieldList(xer);
+const fieldById = id => taskFieldsNow().find(f => f.id === id);
+function fctx() {
+  if (fctxCache) return fctxCache;
+  if (succOfXer !== xer) { // sucessoras de cada atividade
+    succOfXer = xer; succMap = new Map();
+    const byId = new Map((xer?.tasks || []).map(t => [t.id, t]));
+    for (const t of xer?.tasks || []) for (const p of t.preds || []) { const a = byId.get(p.id); if (a) { if (!succMap.has(a)) succMap.set(a, []); succMap.get(a).push([t, p]); } }
+    fctx.byId = byId;
+  }
+  const b = curBase();
+  fctxCache = fieldCtx({
+    xer, fromMin, succOf: t => succMap.get(t), codeOf: id => fctx.byId?.get(id)?.code || '',
+    base: t => { const d = b?.datas[t.code]; return d ? [fromMin(d[0]), fromMin(d[1])] : null; },
+    calName: t => { const c = xer?.calendars?.get(t.clndr || xer.defaultCal); return c?.clndr_name || c?.name || (t.clndr ? String(t.clndr) : ''); },
+    pieces: t => linkCount.get(t)?.length || 0, cost: t => taskCost.get(t.code), prob: (t, k) => probMap?.get(t.code)?.[k]?.[1],
+    profile: t => profDef(profiles.get(t.code) || 'build')?.nome || '',
+    cur: () => cur, statusDate: dataStatus, stateOf: e => { const k = vm; vm = simMode; const s = stateOf(e); vm = k; return s; }
+  });
+  return fctxCache;
+}
+function applyCols() {
+  const all = taskFieldsNow();
+  const cols = ganttCols.map(c => { const f = all.find(x => x.id === c.id); return f && { id: f.id, label: f.label, w: c.w || f.w, num: f.type === 'num' || f.type === 'date' }; }).filter(Boolean);
+  gantt?.setColumns(cols.length ? cols : DEFAULT_COLS.map(id => all.find(f => f.id === id)).map(f => ({ id: f.id, label: f.label, w: f.w, num: f.type !== 'text' })));
+}
+function openCols() {
+  const all = taskFieldsNow(), on = new Set(ganttCols.map(c => c.id));
+  const order = [...ganttCols.map(c => all.find(f => f.id === c.id)).filter(Boolean), ...all.filter(f => !on.has(f.id))];
+  $('colList').innerHTML = order.map(f => `<div class="cl" data-id="${esc(f.id)}"><label><input type="checkbox" ${on.has(f.id) ? 'checked' : ''} ${f.id === 'name' ? 'disabled' : ''}> ${esc(f.label)}</label><button data-mv="-1" title="Subir">▲</button><button data-mv="1" title="Descer">▼</button></div>`).join('');
+  if (!$('colDlg').open) $('colDlg').showModal();
+}
+function readColList() {
+  const all = taskFieldsNow();
+  ganttCols = [...$('colList').children].filter(d => d.querySelector('input').checked).map(d => { const id = d.dataset.id, o = ganttCols.find(c => c.id === id); return { id, ...(o?.w ? { w: o.w } : {}) }; });
+  if (!ganttCols.some(c => c.id === 'name')) ganttCols.splice(1, 0, { id: 'name' });
+  void all; saveCols(); applyCols();
+}
+$('colList').addEventListener('change', readColList);
+$('colList').addEventListener('click', e => {
+  const b = e.target.closest('[data-mv]'); if (!b) return;
+  const row = b.closest('.cl'), mv = +b.dataset.mv, sib = mv < 0 ? row.previousElementSibling : row.nextElementSibling;
+  if (!sib) return; mv < 0 ? sib.before(row) : sib.after(row); readColList(); b.focus();
+});
+$('colDef').onclick = () => { ganttCols = DEFAULT_COLS.map(id => ({ id })); saveCols(); applyCols(); openCols(); };
+$('colClose').onclick = () => $('colDlg').close();
+
+// filtros
+const allFilters = () => [...PRESETS, ...userFilters];
+const filterById = id => allFilters().find(f => f.id === id);
+function actTest() {
+  const f = actFilt.ativ && filterById(actFilt.ativ); if (!f || !xer) return null;
+  return compileFilter(f, taskFieldsNow(), fctx());
+}
+let pieceFieldsCache = null, pieceFieldsOf = null;
+function pieceFields() {
+  if (pieceFieldsOf !== elements.length) { pieceFieldsOf = elements.length; pieceFieldsCache = pieceFieldList(propNames(elements).slice(0, 300), { stateOf: e => fctx().stateOf(e) }); }
+  return pieceFieldsCache;
+}
+// peças escondidas / esmaecidas pelos filtros (refeito a cada pintura, pois a situação na data muda)
+function computeFilterMask() {
+  fHide = new Set(); fGhost = new Set();
+  const pf = actFilt.peca && filterById(actFilt.peca);
+  const at = actFilt.ativ3d && actFilt.ativ ? actTest() : null;
+  if (!pf && !at) return;
+  fctxCache = null;
+  const pt = pf ? compileFilter(pf, pieceFields(), fctx()) : null;
+  for (const e of elements) {
+    if (at && !(e.tasksAll || (e.task ? [e.task] : [])).some(at)) { fHide.add(e); continue; }
+    if (!pt) continue;
+    const m = pt(e);
+    if (actFilt.acao === 'ocultar' ? m : actFilt.acao === 'mostrar' ? !m : false) fHide.add(e);
+    else if (actFilt.acao === 'transp' && !m) fGhost.add(e);
+  }
+}
+function fillFilterSelects() {
+  const opt = (alvo, sel) => '<option value="">(nenhum)</option>' +
+    ['Prontos', 'Personalizados'].map((g, i) => { const l = allFilters().filter(f => f.alvo === alvo && !!f.pronto === !i); return l.length ? `<optgroup label="${g}">${l.map(f => `<option value="${esc(f.id)}" ${f.id === sel ? 'selected' : ''}>${esc(f.nome)}</option>`).join('')}</optgroup>` : ''; }).join('');
+  $('fAtiv').innerHTML = $('gFiltro').innerHTML = opt('ativ', actFilt.ativ);
+  $('fPeca').innerHTML = opt('peca', actFilt.peca);
+  $('fAtiv').value = $('gFiltro').value = actFilt.ativ; $('fPeca').value = actFilt.peca;
+  $('fAtiv3d').checked = actFilt.ativ3d; $('fPecaAcao').value = actFilt.acao;
+  $('gFiltro').classList.toggle('on', !!actFilt.ativ);
+}
+function setFilters(ch) {
+  Object.assign(actFilt, ch);
+  if (actFilt.ativ && !filterById(actFilt.ativ)) actFilt.ativ = '';
+  if (actFilt.peca && !filterById(actFilt.peca)) actFilt.peca = '';
+  if (ch.ativ && xer) { // abre a EAP até as atividades que passam no filtro
+    fctxCache = null; const at = actTest();
+    if (at) for (const t of xer.tasks) if ((!onlyModel || linkCount.has(t)) && at(t)) { let w = xer.wbs.get(t.wbs), g = 0; while (w && g++ < 60) { expanded.add(w.id); w = xer.wbs.get(w.parent); } }
+  }
+  saveFilters(); fillFilterSelects(); renderGantt(); paint();
+  const fa = filterById(actFilt.ativ), fp = filterById(actFilt.peca);
+  status(fa || fp ? 'Filtros: ' + [fa && 'atividades = ' + fa.nome, fp && '3D = ' + fp.nome].filter(Boolean).join(' · ') : 'Sem filtros');
+}
+$('fAtiv').onchange = e => setFilters({ ativ: e.target.value });
+$('gFiltro').onchange = e => setFilters({ ativ: e.target.value });
+$('fAtiv3d').onchange = e => setFilters({ ativ3d: e.target.checked });
+$('fPeca').onchange = e => setFilters({ peca: e.target.value });
+$('fPecaAcao').onchange = e => setFilters({ acao: e.target.value });
+function selectByPieceFilter() {
+  const pf = filterById(actFilt.peca); if (!pf) { status('Escolha um filtro 3D'); return; }
+  fctxCache = null; const pt = compileFilter(pf, pieceFields(), fctx());
+  selected = new Set(elements.filter(pt)); paint(); showInfo(); status(`${selected.size} peça(s) selecionada(s) pelo filtro ${pf.nome}`);
+}
+
+// editor de filtros personalizados
+let fEdit = null; // id do filtro aberto no editor
+function openFilters(id) {
+  fEdit = id || fEdit || actFilt.ativ || allFilters()[0].id;
+  renderFilterList(); renderFilterForm();
+  if (!$('filtDlg').open) $('filtDlg').showModal();
+}
+function renderFilterList() {
+  const grp = (alvo, t) => `<h4>${t}</h4>` + allFilters().filter(f => f.alvo === alvo).map(f => `<button type="button" role="option" data-id="${esc(f.id)}" aria-selected="${f.id === fEdit}">${esc(f.nome)}${f.pronto ? ' <small>pronto</small>' : ''}</button>`).join('');
+  $('flList').innerHTML = grp('ativ', 'Atividades (Gantt)') + grp('peca', 'Peças (3D)');
+}
+function renderFilterForm() {
+  const f = filterById(fEdit); if (!f) { $('flForm').innerHTML = ''; return; }
+  const ro = f.pronto ? 'disabled' : '';
+  const fields = f.alvo === 'ativ' ? taskFieldsNow() : pieceFields();
+  const row = (r, i) => {
+    const fd = fields.find(x => x.id === r.campo) || fields[0], ops = OPS_OF[fd?.type || 'text'];
+    const noVal = ['vazio', 'nvazio', 'sim', 'nao'].includes(r.op);
+    return `<div class="fr" data-i="${i}"><select data-k="campo" ${ro}>${fields.map(x => `<option value="${esc(x.id)}" ${x.id === fd?.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>` +
+      `<select data-k="op" ${ro}>${ops.map(o => `<option value="${o}" ${o === r.op ? 'selected' : ''}>${OPS[o]}</option>`).join('')}</select>` +
+      `<input data-k="valor" value="${esc(r.valor ?? '')}" ${ro} ${noVal ? 'hidden' : ''} placeholder="${fd?.type === 'date' ? 'dd/mm/aaaa, data, hoje+30' : fd?.type === 'num' ? 'número' : 'texto (a|b = a ou b)'}">` +
+      (ro ? '' : `<button type="button" data-del="${i}" title="Tirar a condição">×</button>`) + '</div>';
+  };
+  $('flForm').innerHTML =
+    (f.pronto ? '<p class="fnote">Filtro pronto: não pode ser alterado. Use Duplicar para criar um personalizado a partir dele.</p>' : '') +
+    `<label>Nome <input id="flNome" value="${esc(f.nome)}" ${ro}></label>` +
+    `<div class="inl"><label>Vale para <select id="flAlvo" ${ro}><option value="ativ" ${f.alvo === 'ativ' ? 'selected' : ''}>atividades (Gantt)</option><option value="peca" ${f.alvo === 'peca' ? 'selected' : ''}>peças (3D)</option></select></label>` +
+    `<label>Mostrar quando <select id="flModo" ${ro}><option value="e" ${f.modo !== 'ou' ? 'selected' : ''}>todas as condições valem (E)</option><option value="ou" ${f.modo === 'ou' ? 'selected' : ''}>qualquer condição vale (OU)</option></select></label></div>` +
+    `<div class="frs">${(f.regras || []).map(row).join('')}</div>` + (ro ? '' : '<button type="button" id="flAddC">+ Condição</button>') +
+    `<p class="fprev" id="flPrev"></p>`;
+  previewFilter();
+}
+function previewFilter() {
+  const f = filterById(fEdit); if (!f || !$('flPrev')) return;
+  fctxCache = null;
+  if (f.alvo === 'ativ') { if (!xer) { $('flPrev').textContent = 'Abra o cronograma para ver quantas atividades atendem.'; return; } const t = compileFilter(f, taskFieldsNow(), fctx()); $('flPrev').textContent = `${xer.tasks.filter(t).length} de ${xer.tasks.length} atividades atendem ao filtro.`; }
+  else { if (!elements.length) { $('flPrev').textContent = 'Abra um modelo para ver quantas peças atendem.'; return; } const t = compileFilter(f, pieceFields(), fctx()); $('flPrev').textContent = `${elements.filter(t).length} de ${elements.length} peças atendem ao filtro.`; }
+}
+function editFilter(fn) {
+  const f = userFilters.find(x => x.id === fEdit); if (!f) return;
+  fn(f); saveFilters(); fillFilterSelects();
+  if (actFilt.ativ === f.id || actFilt.peca === f.id) { renderGantt(); paint(); }
+}
+$('flForm').addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'flNome') { editFilter(f => f.nome = t.value || 'Filtro sem nome'); renderFilterList(); return; }
+  if (t.dataset.k === 'valor') { const i = +t.closest('.fr').dataset.i; editFilter(f => f.regras[i].valor = t.value); previewFilter(); }
+});
+$('flForm').addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'flAlvo') { editFilter(f => { f.alvo = t.value; f.regras = [{ campo: t.value === 'ativ' ? 'name' : '@tag', op: 'contem', valor: '' }]; if (actFilt.ativ === f.id) actFilt.ativ = ''; if (actFilt.peca === f.id) actFilt.peca = ''; }); renderFilterList(); renderFilterForm(); return; }
+  if (t.id === 'flModo') { editFilter(f => f.modo = t.value); previewFilter(); return; }
+  const k = t.dataset.k; if (!k || k === 'valor') return;
+  const i = +t.closest('.fr').dataset.i;
+  editFilter(f => {
+    const r = f.regras[i]; r[k] = t.value;
+    if (k === 'campo') { const fd = (f.alvo === 'ativ' ? taskFieldsNow() : pieceFields()).find(x => x.id === t.value); const ops = OPS_OF[fd?.type || 'text']; if (!ops.includes(r.op)) r.op = ops[0]; }
+  });
+  renderFilterForm();
+});
+$('flForm').addEventListener('click', e => {
+  if (e.target.id === 'flAddC') { editFilter(f => { const l = f.regras.at(-1); f.regras.push({ campo: l?.campo || (f.alvo === 'ativ' ? 'name' : '@tag'), op: l?.op || 'contem', valor: '' }); }); renderFilterForm(); }
+  const d = e.target.closest('[data-del]'); if (d) { editFilter(f => f.regras.splice(+d.dataset.del, 1)); renderFilterForm(); }
+});
+$('flList').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (!b) return; fEdit = b.dataset.id; renderFilterList(); renderFilterForm(); });
+const newFid = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+$('flNew').onclick = () => {
+  const cur0 = filterById(fEdit), alvo = cur0?.alvo || 'ativ';
+  const f = { id: newFid(), nome: 'Novo filtro', alvo, modo: 'e', regras: [{ campo: alvo === 'ativ' ? 'name' : '@tag', op: 'contem', valor: '' }] };
+  userFilters.push(f); saveFilters(); fEdit = f.id; fillFilterSelects(); renderFilterList(); renderFilterForm(); $('flNome')?.select();
+};
+$('flDup').onclick = () => {
+  const o = filterById(fEdit); if (!o) return;
+  const f = { id: newFid(), nome: o.nome + ' (cópia)', alvo: o.alvo, modo: o.modo || 'e', regras: JSON.parse(JSON.stringify(o.regras || [])) };
+  userFilters.push(f); saveFilters(); fEdit = f.id; fillFilterSelects(); renderFilterList(); renderFilterForm();
+};
+$('flDel').onclick = () => {
+  const i = userFilters.findIndex(x => x.id === fEdit); if (i < 0) { status('Filtros prontos não podem ser excluídos'); return; }
+  userFilters.splice(i, 1); fEdit = null; setFilters({}); fEdit = allFilters()[0].id; renderFilterList(); renderFilterForm();
+};
+$('flApply').onclick = () => { const f = filterById(fEdit); if (!f) return; setFilters(f.alvo === 'ativ' ? { ativ: f.id } : { peca: f.id }); $('filtDlg').close(); };
+$('flClose').onclick = () => $('filtDlg').close();
+fillFilterSelects();
 
 function setManual(els, code) {
   for (const el of els) {
@@ -1008,7 +1217,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1037,6 +1246,10 @@ async function openProject(file) {
   if (p.orcamento !== undefined) { budget = p.orcamento; saveBudget(); }
   if (p.objetosCriados) { for (const id of prims.keys()) { const g = root.children.find(x => x.name === 'obj:' + id); if (g) { root.remove(g); const el = elements.find(e => e.file === g.name); if (el) elements.splice(elements.indexOf(el), 1); } } prims = new Map(p.objetosCriados); savePrims(); }
   if (p.animacao) { anim = { keys: p.animacao.keys || [] }; saveAnim(); animSel = -1; }
+  if (Array.isArray(p.colunas)) { ganttCols = p.colunas; saveCols(); applyCols(); }
+  if (Array.isArray(p.filtros)) userFilters = p.filtros;
+  if (p.filtrosAtivos) actFilt = { ativ: '', ativ3d: false, peca: '', acao: 'mostrar', ...p.filtrosAtivos };
+  if (p.filtros || p.filtrosAtivos) { saveFilters(); fillFilterSelects(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
   if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
   splits = new Map(p.divisoes || []); jset('p4d-split-v1', [...splits]);
@@ -1798,13 +2011,43 @@ function delBaseline() {
 }
 
 // ---------- faixa de comandos ----------
-document.querySelectorAll('.rb-tabs button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('.rb-tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
+const ribbon = document.querySelector('.ribbon');
+let rbTimer = 0;
+const selTab = b => {
+  document.querySelectorAll('.rb-tabs button[data-tab]').forEach(x => x.setAttribute('aria-selected', x === b));
   document.querySelectorAll('.rb-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === b.dataset.tab));
+};
+const rbOpen = on => { clearTimeout(rbTimer); ribbon.classList.toggle('rbopen', !!on); };
+function setRibbonCollapsed(on) {
+  ribbon.classList.toggle('rbcol', on); rbOpen(false);
+  localStorage.setItem('p4d-rbcol-v1', on ? '1' : '0');
+  $('rbPin').title = on ? 'Fixar a faixa de comandos aberta (Ctrl+F1)' : 'Recolher a faixa de comandos (Ctrl+F1)';
+  $('rbPin').querySelector('span').textContent = on ? 'Fixar' : 'Recolher';
+  $('rbPin').querySelector('path').setAttribute('d', on ? 'M6 9l6 6 6-6' : 'M6 15l6-6 6 6');
+}
+document.querySelectorAll('.rb-tabs button[data-tab]').forEach(b => {
+  b.onclick = () => { const col = ribbon.classList.contains('rbcol'); if (col && ribbon.classList.contains('rbopen') && b.getAttribute('aria-selected') === 'true') rbOpen(false); else { selTab(b); if (col) rbOpen(true); } };
+  b.ondblclick = () => setRibbonCollapsed(!ribbon.classList.contains('rbcol'));
+  b.onmouseenter = () => { if (!ribbon.classList.contains('rbcol')) return; clearTimeout(rbTimer); rbTimer = setTimeout(() => { selTab(b); rbOpen(true); }, ribbon.classList.contains('rbopen') ? 0 : 120); };
 });
+$('rbPin').onclick = () => setRibbonCollapsed(!ribbon.classList.contains('rbcol'));
+ribbon.addEventListener('mouseenter', () => { if (ribbon.classList.contains('rbopen')) clearTimeout(rbTimer); });
+ribbon.addEventListener('mouseleave', () => {
+  if (!ribbon.classList.contains('rbcol')) return;
+  clearTimeout(rbTimer);
+  rbTimer = setTimeout(() => { const a = document.activeElement; if (a && ribbon.contains(a) && a.matches('input,select')) return; rbOpen(false); }, 400);
+});
+document.querySelector('.rb-body').addEventListener('click', e => { // comando executado: a faixa recolhida fecha
+  const b = e.target.closest('button.rb'); if (b && ribbon.classList.contains('rbcol')) setTimeout(() => rbOpen(false), 150);
+});
+document.querySelector('.rb-body').addEventListener('change', e => { if (ribbon.classList.contains('rbcol') && !ribbon.matches(':hover')) rbOpen(false); });
+document.addEventListener('pointerdown', e => { if (ribbon.classList.contains('rbopen') && !ribbon.contains(e.target)) rbOpen(false); });
+addEventListener('keydown', e => { if (e.key === 'F1' && e.ctrlKey) { e.preventDefault(); setRibbonCollapsed(!ribbon.classList.contains('rbcol')); } });
+setRibbonCollapsed(localStorage.getItem('p4d-rbcol-v1') === '1');
 const CMD = {
   openPrj: () => $('fPrj').click(), savePrj: () => saveProject(), openModels: () => $('fFbx').click(), openSched: () => $('fXer').click(),
-  delObj: delPrim, video: () => openVideo(), animTab: () => setBottom('anim'), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
+  delObj: delPrim, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
+  fLimpar: () => { setFilters({ ativ: '', peca: '' }); if (query) { query = ''; $('q').value = ''; renderGantt(); } }, video: () => openVideo(), animTab: () => setBottom('anim'), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
   fit: () => { if (elements.length) fit(); }, clearSel: () => clearSel(),
   crit: () => { showCrit = !showCrit; document.querySelectorAll('[data-toggle=crit]').forEach(b => b.classList.toggle('on', showCrit)); renderGantt(); },
   link: () => { const els = [...selected]; if (selTask && els.length) setManual(els, selTask.code); },

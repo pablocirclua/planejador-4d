@@ -1,21 +1,21 @@
 // Gantt com tabela e escala de tempo. Só desenha as linhas visíveis (aguenta milhares de atividades).
 // Linhas: { kind:'wbs'|'task', key, depth, code, name, start, end (ms), dur, tf (dias), n (peças), crit, edited, open, dim }
 const RH = 24, DAY = 864e5;
-const COLS = [
-  ['Código', 150, 'code'], ['Nome', 290, 'name'], ['Início', 84, 'ini', 1], ['Término', 84, 'fim', 1],
-  ['Dur. (d)', 58, 'dur', 1], ['Folga (d)', 64, 'tf', 1], ['Peças', 54, 'n', 1]
-];
 const C = { bar: '#4f6bed', barDim: '#b9c2e6', crit: '#c81e1e', critDim: '#e7a3a3', wbs: '#4D4D4F', mile: '#26262a', now: '#EC008B', grid: '#eeeef1', gridMaj: '#dcdce2', sel: '#fde3f1', txt: '#6D6E71', wbsBg: '#f7f7f9', pc: '#EC008B', base: '#a9adb8', done: '#1f3aa8', doneCrit: '#8a0f0f', data: '#26262a', prob: '#e07b00' };
-const fmtD = d => d ? d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '';
-const num = (v, k = 1) => v === undefined || v === null || !isFinite(v) ? '' : (Math.round(v * k) / k + 0).toLocaleString('pt-BR');
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
-export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate = () => 0 }) {
+// colunas: [{ id, label, w, num }]; getCell(linha, id) -> texto da célula (código e nome são desenhados aqui)
+export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate = () => 0, getCell = () => '', onColResize = () => {}, onHeadMenu = () => {} }) {
   const $ = id => document.getElementById(id);
   const gth = $('gth'), gtb = $('gtb'), grows = $('grows'), gch = $('gch'), gcb = $('gcb'), head = $('gcHead'), body = $('gcBody'), sp = $('gsp');
-  const tpl = COLS.map(c => c[1] + 'px').join(' ');
-  gth.style.gridTemplateColumns = tpl;
-  gth.innerHTML = COLS.map(c => `<div class="${c[3] ? 'n' : ''}">${c[0]}</div>`).join('');
+  let cols = [], tpl = '';
+  function setColumns(c) {
+    cols = c; tpl = cols.map(x => x.w + 'px').join(' ');
+    const tw = cols.reduce((a, x) => a + x.w, 0) + 'px';
+    gth.style.gridTemplateColumns = tpl; gth.style.width = gtb.style.width = grows.style.width = tw;
+    gth.innerHTML = cols.map((x, i) => `<div class="${x.num ? 'n' : ''}" title="${esc(x.label)} (clique com o botão direito para escolher as colunas)">${esc(x.label)}<span class="rz" data-i="${i}"></span></div>`).join('');
+    draw();
+  }
   let rows = [], d0 = 0, d1 = 1, ppm = 1e-7, fitMode = true, selKey = null, empty = '';
 
   const domain = () => {
@@ -146,12 +146,14 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate
       const cls = 'gr ' + r.kind + (r.key === selKey ? ' sel' : '') + (r.dim ? ' dim' : '') + (r.crit ? ' crit' : '');
       const tog = r.kind === 'wbs' ? `<span class="tg">${r.open ? '▾' : '▸'}</span>` : '<span class="tg"></span>';
       const nm = (r.crit && r.kind === 'task' ? '● ' : '') + (r.edited ? '✎ ' : '') + esc(r.name);
-      html += `<div class="${cls}" data-i="${i}" style="top:${i * RH}px;height:${RH}px;grid-template-columns:${tpl}">` +
-        `<div title="${esc(r.code || '')}">${esc(r.code || '')}</div>` +
-        `<div class="nm" style="padding-left:${6 + r.depth * 14}px" title="${esc(r.name)}">${tog}${nm}</div>` +
-        `<div class="n">${fmtD(r.start)}</div><div class="n">${fmtD(r.end)}</div>` +
-        `<div class="n">${num(r.dur, 10)}</div><div class="n">${num(r.tf, 10)}</div>` +
-        `<div class="n">${r.n ? `<span class="pc">${r.n}</span>` : ''}</div></div>`;
+      html += `<div class="${cls}" data-i="${i}" style="top:${i * RH}px;height:${RH}px;grid-template-columns:${tpl}">`;
+      for (const c of cols) {
+        if (c.id === 'code') html += `<div title="${esc(r.code || '')}">${esc(r.code || '')}</div>`;
+        else if (c.id === 'name') html += `<div class="nm" style="padding-left:${6 + r.depth * 14}px" title="${esc(r.name)}">${tog}${nm}</div>`;
+        else if (c.id === 'n') html += `<div class="n">${r.n ? `<span class="pc">${r.n}</span>` : ''}</div>`;
+        else { const v = getCell(r, c.id); html += `<div class="${c.num ? 'n' : ''}" title="${esc(v)}">${esc(v)}</div>`; }
+      }
+      html += '</div>';
     }
     grows.innerHTML = html || (empty ? `<div class="gempty">${esc(empty)}</div>` : '');
   }
@@ -166,7 +168,15 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate
 
   // eventos
   gcb.addEventListener('scroll', draw);
-  gtb.addEventListener('wheel', e => { gcb.scrollTop += e.deltaY; e.preventDefault(); }, { passive: false });
+  gth.addEventListener('contextmenu', e => { e.preventDefault(); onHeadMenu(e); });
+  gth.addEventListener('pointerdown', e => { // arrastar a borda do título muda a largura da coluna
+    const h = e.target.closest('.rz'); if (!h) return;
+    e.preventDefault(); const i = +h.dataset.i, x0 = e.clientX, w0 = cols[i].w;
+    const mv = ev => { cols[i] = { ...cols[i], w: Math.max(36, Math.round(w0 + ev.clientX - x0)) }; setColumns(cols); };
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); onColResize(cols[i].id, cols[i].w); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  });
+  gtb.addEventListener('wheel', e => { if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; gcb.scrollTop += e.deltaY; e.preventDefault(); }, { passive: false });
   grows.addEventListener('click', e => {
     const el = e.target.closest('.gr'); if (!el) return;
     const r = rows[+el.dataset.i];
@@ -206,6 +216,7 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate
       layout(); draw();
     },
     redraw: draw,
+    setColumns,
     // linha sob o ponteiro (tabela ou gráfico) e sua faixa na tela, para arrastar peças até uma atividade
     rowAtPoint(y) {
       const rect = gcb.getBoundingClientRect(); if (y < rect.top || y > rect.bottom) return null;
