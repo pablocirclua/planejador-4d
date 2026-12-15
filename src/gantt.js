@@ -5,7 +5,7 @@ const C = { bar: '#4f6bed', barDim: '#b9c2e6', crit: '#c81e1e', critDim: '#e7a3a
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
 // colunas: [{ id, label, w, num }]; getCell(linha, id) -> texto da célula (código e nome são desenhados aqui)
-export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate = () => 0, getCell = () => '', onColResize = () => {}, onHeadMenu = () => {} }) {
+export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate = () => 0, getCell = () => '', onColResize = () => {}, onHeadMenu = () => {}, onRowMenu = () => {} }) {
   const $ = id => document.getElementById(id);
   const gth = $('gth'), gtb = $('gtb'), grows = $('grows'), gch = $('gch'), gcb = $('gcb'), head = $('gcHead'), body = $('gcBody'), sp = $('gsp');
   let cols = [], tpl = '';
@@ -182,6 +182,8 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate
     const r = rows[+el.dataset.i];
     if (r.kind === 'wbs' && (e.target.classList.contains('tg') || e.detail === 2)) onToggle(r); else onSelect(r);
   });
+  grows.addEventListener('contextmenu', e => { const el = e.target.closest('.gr'); if (!el) return; e.preventDefault(); onRowMenu(rows[+el.dataset.i], e); });
+  body.addEventListener('contextmenu', e => { e.preventDefault(); const rect = body.getBoundingClientRect(), i = Math.floor((e.clientY - rect.top + gcb.scrollTop) / RH); onRowMenu(rows[i] || null, e); });
   grows.addEventListener('dblclick', e => { const el = e.target.closest('.gr'); if (el && rows[+el.dataset.i].kind === 'wbs') onToggle(rows[+el.dataset.i]); });
   body.addEventListener('click', e => {
     const rect = body.getBoundingClientRect(), i = Math.floor((e.clientY - rect.top + gcb.scrollTop) / RH);

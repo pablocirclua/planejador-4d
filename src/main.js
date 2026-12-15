@@ -840,21 +840,24 @@ function ganttRows() {
   if (!xer.wbs.size) xer.tasks.filter(ok).forEach(t => taskRow(t, 0));
   return out;
 }
+function ganttSelect(r) {
+  if (r.kind === 'task' && pick3d.size) { selTask = r.ref; selWbs = null; selected = new Set(pick3d); status(`Atividade ${r.ref.code} selecionada; ${pick3d.size} peça(s) do modelo continuam selecionadas. Clique com o botão direito › Associar`); }
+  else if (r.kind === 'task') { selTask = r.ref; selWbs = null; selected = new Set(linkCount.get(r.ref) || []); }
+  else { pick3d = new Set(); selWbs = r.ref; selTask = null; const s = new Set(); const walk = w => { for (const t of w.tasks) for (const e of linkCount.get(t) || []) s.add(e); w.kids.forEach(walk); }; walk(r.ref); selected = s; }
+  renderGantt(); paint(); showInfo();
+}
 let gantt = null;
 function renderGantt() {
   if (!gantt) gantt = createGantt({
-    onSelect: r => {
-      if (r.kind === 'task') { selTask = r.ref; selWbs = null; selected = new Set(linkCount.get(r.ref) || []); }
-      else { selWbs = r.ref; selTask = null; const s = new Set(); const walk = w => { for (const t of w.tasks) for (const e of linkCount.get(t) || []) s.add(e); w.kids.forEach(walk); }; walk(r.ref); selected = s; }
-      renderGantt(); paint(); showInfo();
-    },
+    onSelect: r => ganttSelect(r),
     onToggle: r => { expanded.has(r.ref.id) ? expanded.delete(r.ref.id) : expanded.add(r.ref.id); renderGantt(); },
     onSetDate: t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); },
     getCur: () => xer && t1 > t0 ? cur : 0,
     getDataDate: () => xer && cpmStart ? +fromMin(cpmStart) : 0,
     getCell: (r, id) => { const f = fieldById(id); if (!f || (r.kind === 'wbs' && !f.wbs)) return ''; return fmtField(f, f.get(r.ref, fctx())); },
     onColResize: (id, w) => { const c = ganttCols.find(x => x.id === id); if (c) { c.w = w; saveCols(); } },
-    onHeadMenu: () => openCols()
+    onHeadMenu: () => openCols(),
+    onRowMenu: (r, e) => { if (r && r.kind === 'task' && r.ref !== selTask) ganttSelect(r); ctxMenu(e.clientX, e.clientY); }
   });
   if (gantt._cols !== xer) { gantt._cols = xer; applyCols(); }
   const sel = selTask ? 't:' + selTask.id : selWbs ? 'w:' + selWbs.id : null;
@@ -1271,11 +1274,11 @@ function setDur(t, mins) {
   mins === null ? durEdits.delete(t.code) : durEdits.set(t.code, mins);
   durStore.set(durEdits); runCpm(); relink(); showInfo();
 }
-function clearSel() { if (clashView) { clashView = null; $('ctExit').hidden = true; updLegend(); } selTask = null; selWbs = null; selected = new Set(); renderGantt(); paint(); showInfo(); }
+function clearSel() { pick3d = new Set(); if (clashView) { clashView = null; $('ctExit').hidden = true; updLegend(); } selTask = null; selWbs = null; selected = new Set(); renderGantt(); paint(); showInfo(); }
 function select(els) { selected = new Set(els); paint(); showInfo(); }
 
 // seleção por clique no modelo
-const ray = new THREE.Raycaster(); let down = null;
+const ray = new THREE.Raycaster(); let down = null, pick3d = new Set(); // pick3d: peças escolhidas no modelo (vista 3D ou árvore), mantidas ao clicar numa atividade
 renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || tc.dragging || tc.axis) return;
@@ -1290,9 +1293,11 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (pathing) { const g = pathing; if (hit && objGroupOf(hit.object.userData.el) !== g) { addPathPoint(g, hit.point); status(`${g.name}: ${g.userData.path.length} ponto(s) no caminho. Clique o próximo ou Esc para terminar`); } else status('Clique num ponto da obra (fora do próprio objeto)'); return; }
   if (placing) { const g = placing; if (hit && objGroupOf(hit.object.userData.el) !== g) { placeAt(g, hit.point); placing = null; view.classList.remove('measuring'); status(`${g.name} posicionado`); } else status('Clique num ponto da obra (fora do próprio objeto)'); return; }
   const el = hit && hit.object.userData.el;
-  if (e.shiftKey || e.ctrlKey || e.metaKey) { if (el) { selected.has(el) ? selected.delete(el) : selected.add(el); select([...selected]); } return; }
-  select(el ? [el] : []);
+  if (e.button === 2) { if (el && !selected.has(el)) { pick3d = new Set([el]); select([el]); } ctxMenu(e.clientX, e.clientY); return; }
+  if (e.shiftKey || e.ctrlKey || e.metaKey) { if (el) { selected.has(el) ? selected.delete(el) : selected.add(el); pick3d = new Set(selected); select([...selected]); } return; }
+  pick3d = new Set(el ? [el] : []); select(el ? [el] : []);
 });
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 
 // arquivos
 async function handle(list) {
@@ -1833,8 +1838,8 @@ $('tlist').addEventListener('click', e => {
   }
   if (e.target.closest('.tg') && row.node) { treeOpen.has(row.node.id) ? treeOpen.delete(row.node.id) : treeOpen.add(row.node.id); renderTree(); return; }
   if (e.shiftKey || e.ctrlKey || e.metaKey) { const s = new Set(selected); const all = row.els.every(x => s.has(x)); for (const x of row.els) all ? s.delete(x) : s.add(x); selected = s; }
-  else { selected = new Set(row.els); selTask = null; selWbs = null; renderGantt(); }
-  paint(); showInfo();
+  else { selected = new Set(row.els); selWbs = null; renderGantt(); }
+  pick3d = new Set(selected); paint(); showInfo();
 });
 $('tlist').addEventListener('dblclick', e => { if (e.target.closest('.tn .lb')) fitSel(); });
 $('tq').oninput = e => { tq = e.target.value.trim(); renderTree(); };
@@ -3878,6 +3883,41 @@ const assistant = createAssistant({ base: buildKb(asCtx), ir: asGo, ola: {
   texto: '<p>Olá! Sou o assistente do FV Planner 4D. Pergunte como fazer algo no programa ou peça para eu explicar um resultado: término, caminho crítico, atrasos, cores do 4D, custos e riscos. Selecione uma atividade ou peça e pergunte “explique”.</p>',
   sugestoes: ['comecar', 'status', 'atividade', 'q_lista'] } });
 CMD.assist = () => assistant.abre(!assistant.aberto);
+// ---------- menu do botão direito (vista 3D, Gantt, árvore do modelo) ----------
+const cmEl = document.createElement('div'); cmEl.id = 'ctxMenu'; cmEl.setAttribute('role', 'menu'); cmEl.hidden = true; document.body.appendChild(cmEl);
+let cmAcoes = [];
+function ctxMenu(x, y) {
+  const els = [...selected], n = els.length, t = selTask, nm = t ? `${t.code} ${String(t.name || '').slice(0, 38)}` : '';
+  const pecas = `${n} peça${n === 1 ? '' : 's'}`;
+  const it = [];
+  it.push({ txt: t && n ? `Associar ${n === 1 ? 'a peça selecionada' : `as ${pecas} selecionadas`} à atividade <b>${esc(nm)}</b>` : t ? 'Associar à atividade: selecione também peças no modelo' : n ? 'Associar à atividade: selecione também uma atividade no Gantt' : 'Associar: selecione uma atividade e peças do modelo',
+    ok: !!(t && n), principal: true, fn: () => { setManual(els, t.code); pick3d = new Set(); selected = new Set(els); renderGantt(); paint(); showInfo(); status(`${pecas} ligada(s) à atividade ${t.code}`); } });
+  it.push({ txt: 'Desvincular as peças selecionadas', ok: n > 0, fn: () => { setManual(els, ''); status(`${pecas} sem atividade`); } });
+  it.push({ txt: 'Voltar à regra de vínculo', ok: n > 0 && els.some(e => manual.has(keyOf(e))), fn: () => { setManual(els, undefined); status('Vínculo manual desfeito; vale a regra'); } });
+  it.push({ txt: 'Selecionar as peças da atividade', ok: !!t, fn: () => { pick3d = new Set(); selected = new Set(linkCount.get(t) || []); paint(); showInfo(); } });
+  it.push(null);
+  it.push({ txt: 'Isolar', ok: n > 0, fn: () => isolateSel() }, { txt: 'Ocultar', ok: n > 0, fn: () => hideSel() }, { txt: 'Mostrar tudo', ok: true, fn: () => showAll() }, { txt: 'Enquadrar seleção', ok: n > 0, fn: () => fitSel() });
+  it.push(null);
+  it.push({ txt: n ? 'Explicar esta peça (assistente)' : 'Explicar esta atividade (assistente)', ok: !!(n || t), fn: () => { assistant.abre(true); assistant.pergunta(n ? 'Explique a peça selecionada' : 'Explique a atividade selecionada'); } });
+  it.push({ txt: 'Limpar seleção', ok: !!(n || t), fn: () => clearSel() });
+  cmAcoes = it;
+  cmEl.innerHTML = it.map((a, i) => a ? `<button type="button" role="menuitem" data-i="${i}"${a.ok ? '' : ' disabled'}${a.principal ? ' class="cmPri"' : ''}>${a.txt}</button>` : '<hr>').join('');
+  cmEl.hidden = false;
+  const w = cmEl.offsetWidth, h = cmEl.offsetHeight;
+  cmEl.style.left = Math.max(4, Math.min(x, innerWidth - w - 6)) + 'px'; cmEl.style.top = Math.max(4, Math.min(y, innerHeight - h - 6)) + 'px';
+}
+const cmClose = () => { cmEl.hidden = true; };
+cmEl.addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (!b || b.disabled) return; cmClose(); cmAcoes[+b.dataset.i].fn(); });
+cmEl.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('pointerdown', e => { if (!cmEl.hidden && !cmEl.contains(e.target)) cmClose(); }, true);
+addEventListener('keydown', e => { if (e.key === 'Escape' && !cmEl.hidden) { cmClose(); e.stopImmediatePropagation(); } }, true);
+addEventListener('blur', cmClose); addEventListener('resize', cmClose);
+$('tlist').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const d = e.target.closest('.tn'); const row = d && treeRows[+d.dataset.i];
+  if (row && !row.els.every(x => selected.has(x))) { selected = new Set(row.els); pick3d = new Set(selected); paint(); showInfo(); }
+  ctxMenu(e.clientX, e.clientY);
+});
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();

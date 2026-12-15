@@ -6,7 +6,7 @@
 <title>FV Planner 4D</title>
 <meta name="claude:search" content="FV Planner 4D, da Future Vision Project Control: programa de planejamento e simulação 4D de obras. Abre modelos 3D em FBX ou IFC e cronogramas do Primavera P6 (XER) ou do MS Project (XML); vincula as peças às atividades por código ou à mão, calcula o caminho crítico com os calendários do cronograma, permite editar durações, mostra o Gantt com escala de tempo, reproduz a construção ao longo do tempo com perfis de aparência (construção, demolição, temporária), tem árvore de peças, ocultar e isolar, caixa de corte, medição de distância, salva o projeto e exporta imagem PNG e vídeo MP4.">
 <style>
-:root{--magenta:#EC008B;--rosa:#FB2597;--verm:#EE3342;--grafite:#4D4D4F;--cinza:#6D6E71;--bg:#f6f6f7;--card:#fff;--linha:#e3e3e6;--linha2:#cfcfd4;--texto:#26262a;--suave:#6D6E71;--sel:#fde3f1;--crit:#c81e1e;--azul:#2563eb;--zona:#eef0f4}
+:root{color-scheme:light;--magenta:#EC008B;--rosa:#FB2597;--verm:#EE3342;--grafite:#4D4D4F;--cinza:#6D6E71;--bg:#f6f6f7;--card:#fff;--linha:#e3e3e6;--linha2:#cfcfd4;--texto:#26262a;--suave:#6D6E71;--sel:#fde3f1;--crit:#c81e1e;--azul:#2563eb;--zona:#eef0f4}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
 body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);color:var(--texto);font:13px/1.4 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;overflow:hidden}
@@ -461,13 +461,23 @@ body.dragging .tn{cursor:grabbing}
 @keyframes asPulse{0%,100%{box-shadow:0 0 0 0 rgba(236,0,139,0)}50%{box-shadow:0 0 0 4px rgba(236,0,139,.55)}}
 .asFlash{animation:asPulse .65s ease-in-out 4;background:#fdf2f8!important;border-radius:6px}
 @media print{#asBtn,#asPainel{display:none!important}}
+
+#ctxMenu{position:fixed;z-index:80;min-width:250px;max-width:440px;background:#fff;color:#26262a;border:1px solid #d6d6db;border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.2);padding:4px;display:flex;flex-direction:column}
+#ctxMenu[hidden]{display:none}
+#ctxMenu button{all:unset;box-sizing:border-box;padding:6px 12px;border-radius:5px;font-size:12.5px;cursor:pointer;color:#26262a;white-space:normal}
+#ctxMenu button:hover:not([disabled]){background:#fdf2f8;color:#9d0a62}
+#ctxMenu button[disabled]{color:#a3a3ab;cursor:default}
+#ctxMenu button.cmPri:not([disabled]){font-weight:600;color:#9d0a62}
+#ctxMenu hr{border:0;border-top:1px solid #ececef;margin:4px 6px}
+#asIn{background:#fff;color:#26262a}#asIn::placeholder{color:#8a8a92}
+#asPainel,#asMsgs,.asBot{color:#26262a}
 </style>
 </head>
 <body>
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.30</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.31</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
