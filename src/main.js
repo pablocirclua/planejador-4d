@@ -6,6 +6,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { findClashes } from './clash.js';
 import { clashGeometry } from './clashd.js';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { readFbxMeta } from './fbxmeta.js';
 import { loadIfc as readIfc } from './ifc.js';
 import { readXer } from './xer.js';
@@ -2131,7 +2132,7 @@ addEventListener('keydown', e => { if (e.key === 'F1' && e.ctrlKey) { e.preventD
 setRibbonCollapsed(localStorage.getItem('p4d-rbcol-v1') === '1');
 const CMD = {
   openPrj: () => $('fPrj').click(), savePrj: () => saveProject(), openModels: () => $('fFbx').click(), openSched: () => $('fXer').click(),
-  delObj: delPrim, revTab: () => setBottom('rev'), vpSave: () => { if (!elements.length) { status('Abra um modelo antes'); return; } const v = newVp(); saveVps(); vpSel = v.id; setBottom('vp'); status(`${v.nome} salvo`); }, redline: () => redl ? endRedline() : startRedline(), vpTab: () => setBottom('vp'), cprof: () => openCprof(), cprofTgl: () => { cprof.on = !cprof.on; cpApply(); }, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
+  delObj: delPrim, walk: () => walk ? endWalk() : startWalk(), revTab: () => setBottom('rev'), vpSave: () => { if (!elements.length) { status('Abra um modelo antes'); return; } const v = newVp(); saveVps(); vpSel = v.id; setBottom('vp'); status(`${v.nome} salvo`); }, redline: () => redl ? endRedline() : startRedline(), vpTab: () => setBottom('vp'), cprof: () => openCprof(), cprofTgl: () => { cprof.on = !cprof.on; cpApply(); }, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
   fLimpar: () => { setFilters({ ativ: '', peca: '' }); if (query) { query = ''; $('q').value = ''; renderGantt(); } }, video: () => openVideo(), animTab: () => setBottom('anim'), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
   fit: () => { if (elements.length) fit(); }, clearSel: () => clearSel(),
   crit: () => { showCrit = !showCrit; document.querySelectorAll('[data-toggle=crit]').forEach(b => b.classList.toggle('on', showCrit)); renderGantt(); },
@@ -2196,7 +2197,7 @@ function loop(now) {
     $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint();
   }
   last = now;
-  controls.update();
+  if (walk) walkStep(now); else controls.update();
   if (dirty || playing) { dirty = false; renderFrame(); updMarks(); }
   
   requestAnimationFrame(loop);
@@ -3179,6 +3180,97 @@ function revMat(el) {
   if (!revShow.has(c)) return c === 'removido' ? [null, false] : [M.ghost, true];
   return [revMats[c], true];
 }
+// ---------- caminhar pelo modelo (como o Walk do Navisworks): gravidade, colisão e boneco ----------
+THREE.Mesh.prototype.raycast = acceleratedRaycast; // raios rápidos com BVH (as malhas ganham BVH ao caminhar ou nas interferências)
+let walk = null; // { yaw, pitch, pos (olho), vy, keys, last, mpu }
+const wRay = new THREE.Raycaster(), _wv = new THREE.Vector3(), _wd = new THREE.Vector3();
+const DOWN = new THREE.Vector3(0, -1, 0);
+let avatar = null;
+function makeAvatar(u) { // boneco de 1,75 m (u = unidades do mundo por metro)
+  const g = new THREE.Group(), mat = new THREE.MeshLambertMaterial({ color: 0xEC008B }), mat2 = new THREE.MeshLambertMaterial({ color: 0x4D4D4F });
+  const add = (geo, m, y, x = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x * u, y * u, 0); o.raycast = () => {}; g.add(o); return o; };
+  add(new THREE.CylinderGeometry(0.17 * u, 0.15 * u, 0.62 * u, 16), mat, 1.12); // tronco
+  add(new THREE.SphereGeometry(0.12 * u, 16, 12), mat2, 1.62); // cabeça
+  add(new THREE.CylinderGeometry(0.2 * u, 0.2 * u, 0.06 * u, 16), new THREE.MeshLambertMaterial({ color: 0xffd400 }), 1.74); // capacete
+  add(new THREE.CylinderGeometry(0.07 * u, 0.06 * u, 0.82 * u, 10), mat2, 0.41, -0.09); add(new THREE.CylinderGeometry(0.07 * u, 0.06 * u, 0.82 * u, 10), mat2, 0.41, 0.09); // pernas
+  add(new THREE.CylinderGeometry(0.05 * u, 0.045 * u, 0.6 * u, 10), mat, 1.12, -0.23); add(new THREE.CylinderGeometry(0.05 * u, 0.045 * u, 0.6 * u, 10), mat, 1.12, 0.23); // braços
+  g.traverse(o => { o.renderOrder = 2; });
+  return g;
+}
+function walkTargets() { const out = []; for (const g of root.children) g.traverse(o => { if (o.isMesh && o.visible && o.material !== M.ghost && o.material?.opacity !== 0) out.push(o); }); return out; }
+async function startWalk() {
+  if (!elements.length) { status('Abra um modelo antes'); return; }
+  status('Preparando a caminhada (índice espacial das peças)…'); await tick();
+  let n = 0; for (const g of root.children) g.traverse(o => { if (o.isMesh && o.geometry?.attributes?.position && !o.geometry.boundsTree) { o.geometry.boundsTree = new MeshBVH(o.geometry, { indirect: true }); n++; } });
+  const mpu = elMpu(elements[0]) || 1, u = 1 / mpu, dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+  const yaw = Math.atan2(-dir.x, -dir.z);
+  // começa no ponto que a câmera está mirando, no chão
+  const tg = controls.target.clone(); root.updateMatrixWorld(true); let floor = coreBox ? root.localToWorld(coreBox.min.clone()).y : tg.y;
+  wRay.set(new THREE.Vector3(tg.x, floor + 1.2 * u, tg.z), DOWN); wRay.far = 3 * u; // no nível do chão da obra
+  const h = wRay.intersectObjects(walkTargets(), false)[0]; if (h) floor = h.point.y;
+  walk = { yaw, pitch: 0, pos: new THREE.Vector3(tg.x, floor + 1.7 * u, tg.z), vy: 0, keys: new Set(), last: performance.now(), u, keep: { p: camera.position.clone(), t: controls.target.clone(), near: camera.near } };
+  controls.enabled = false; camera.near = Math.max(0.05 * u, 1e-3); camera.updateProjectionMatrix();
+  view.classList.add('walking'); $('walkBar').hidden = false; $('walkBtn').classList.add('on');
+  if (!avatar) { avatar = makeAvatar(u); scene.add(avatar); } avatar.visible = $('wAv').checked;
+  status(`Caminhando · ${n} malhas preparadas`); dirty = true;
+}
+function endWalk() {
+  if (!walk) return;
+  const d = new THREE.Vector3(); camera.getWorldDirection(d);
+  controls.target.copy(camera.position).addScaledVector(d, 5 * walk.u);
+  camera.near = walk.keep.near; camera.updateProjectionMatrix();
+  walk = null; controls.enabled = true; controls.update();
+  view.classList.remove('walking'); $('walkBar').hidden = true; $('walkBtn').classList.remove('on'); if (avatar) avatar.visible = false; dirty = true; status('Caminhada encerrada');
+}
+// um passo da caminhada (chamado no laço de desenho)
+function walkStep(now) {
+  const w = walk, dt = Math.min(0.1, (now - w.last) / 1000); w.last = now;
+  const u = w.u, k = w.keys, run = k.has('shift') ? 2.5 : 1, sp = +$('wVel').value * run * u * dt;
+  const fw = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0);
+  const sd = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
+  const grav = $('wGrav').checked, col = $('wCol').checked;
+  const targets = (fw || sd || grav) ? walkTargets() : null;
+  if (fw || sd) {
+    _wd.set(-Math.sin(w.yaw) * fw + Math.cos(w.yaw) * sd, 0, -Math.cos(w.yaw) * fw - Math.sin(w.yaw) * sd).normalize();
+    let step = sp;
+    if (col) { // colisão: raios na altura do joelho e do peito
+      for (const hgt of [0.5, 1.3]) {
+        wRay.set(_wv.copy(w.pos).setY(w.pos.y - (1.7 - hgt) * u), _wd); wRay.far = step + 0.3 * u;
+        const h = wRay.intersectObjects(targets, false)[0]; if (h) step = Math.min(step, Math.max(0, h.distance - 0.3 * u));
+      }
+    }
+    w.pos.addScaledVector(_wd, step);
+  }
+  if (!grav) { const up = (k.has('e') || k.has('pageup') ? 1 : 0) - (k.has('q') || k.has('pagedown') ? 1 : 0); w.pos.y += up * sp; w.vy = 0; }
+  else { // gravidade: cai até o piso; sobe degraus de até 0,45 m
+    wRay.set(_wv.copy(w.pos).setY(w.pos.y - 1.25 * u), DOWN); wRay.far = 200 * u;
+    const h = targets.length ? wRay.intersectObjects(targets, false)[0] : null;
+    const gnd = coreBox ? coreBox.min.y + root.position.y : -Infinity, floor = h ? h.point.y : Math.max(gnd, w.pos.y - 1.7 * u - 50 * u), eye = floor + 1.7 * u;
+    if (w.pos.y > eye + 0.01 * u) { w.vy -= 9.8 * u * dt; w.pos.y = Math.max(eye, w.pos.y + w.vy * dt); } else { w.pos.y = eye; w.vy = 0; }
+  }
+  // câmera: primeira pessoa no olho, ou atrás do boneco
+  const look = new THREE.Vector3(-Math.sin(w.yaw) * Math.cos(w.pitch), Math.sin(w.pitch), -Math.cos(w.yaw) * Math.cos(w.pitch));
+  if ($('wAv').checked && avatar) {
+    avatar.visible = true; avatar.position.set(w.pos.x, w.pos.y - 1.7 * u, w.pos.z); avatar.rotation.y = w.yaw;
+    camera.position.copy(w.pos).addScaledVector(look, -3.2 * u).add(new THREE.Vector3(0, 0.6 * u, 0));
+    camera.lookAt(_wv.copy(w.pos).addScaledVector(look, 2 * u));
+  } else { if (avatar) avatar.visible = false; camera.position.copy(w.pos); camera.lookAt(_wv.copy(w.pos).add(look)); }
+  dirty = true;
+}
+addEventListener('keydown', e => {
+  if (!walk || e.target.matches('input,select,textarea')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'escape') { endWalk(); e.stopImmediatePropagation(); return; }
+  if (['w', 'a', 's', 'd', 'q', 'e', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'pageup', 'pagedown'].includes(k)) { walk.keys.add(k); e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+addEventListener('keyup', e => { if (walk) walk.keys.delete(e.key.toLowerCase()); }, true);
+addEventListener('blur', () => walk?.keys.clear());
+let wDrag = null;
+view.addEventListener('pointerdown', e => { if (!walk || e.button !== 0 || e.target.closest('#walkBar')) return; wDrag = { x: e.clientX, y: e.clientY, yaw: walk.yaw, pitch: walk.pitch }; view.setPointerCapture(e.pointerId); e.stopImmediatePropagation(); }, true);
+view.addEventListener('pointermove', e => { if (!walk || !wDrag) return; walk.yaw = wDrag.yaw - (e.clientX - wDrag.x) * 0.005; walk.pitch = Math.max(-1.4, Math.min(1.4, wDrag.pitch - (e.clientY - wDrag.y) * 0.005)); dirty = true; });
+view.addEventListener('pointerup', () => { wDrag = null; });
+$('walkExit').onclick = endWalk;
+$('wAv').onchange = () => { dirty = true; };
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();
