@@ -336,6 +336,14 @@ export function buildKb(c) {
       k: ['2d', 'dxf', 'dwg', 'planta', 'calibrar'], aba: 'arquivo', cmd: 'open2d', abaTxt: 'Desenho 2D',
       r: () => '<p>Arquivo › <b>Desenho 2D</b> abre DXF, PDF, PNG ou JPG. No DXF, blocos com atributos TAG, DISCIPLINA e TIPO ligam pelas regras como peças do modelo. No PDF/imagem, use Vista 3D › <b>Calibrar escala</b> (clique dois pontos de medida conhecida) e <b>Desenhar área</b> para criar regiões que você liga às atividades. DWG não é lido: salve como DXF.</p>',
       s: ['ligar', 'quantitativos'] },
+    { id: 'sequencia', q: 'Como verificar a sequência construtiva?', p: ['construtibilidade', 'verificar sequencia', 'sequencia construtiva', 'estrutura antes da fundacao', 'peca apoiada', 'sequencia impossivel', 'ordem de montagem', 'erros de sequencia', 'problemas de sequencia'],
+      k: ['construtibilidade', 'sequencia', 'apoio', 'apoiada', 'montagem'], aba: 'sim', cmd: 'seqTab', abaTxt: 'Sequência construtiva',
+      r: () => {
+        let h = '<p>Simulação › <b>Sequência construtiva</b>. O programa procura, pela geometria, peças apoiadas sobre outras (estrutura sobre fundação, equipamento sobre suporte) e confere se a atividade da peça de cima só começa depois que a da peça de apoio termina. Cada problema mostra quantos dias de conflito, as duas atividades e a ligação que existe hoje.</p><p><b>Criar ligação TI</b> adiciona a predecessora término-início que falta e recalcula o cronograma; <b>Ignorar</b> tira da lista um caso aceito (por exemplo, montagem que pode começar com a fundação parcial).</p>';
+        const r = c.seqRes?.();
+        if (r) { const ab = r.grupos.filter(g => !c.seqIgn().has(g.k)); h += `<p>Última verificação: <b>${ab.length}</b> problema(s) em ${r.pecas} peças${ab[0] ? `; o pior: ${esc(ab[0].cima)} começa ${Math.round(ab[0].dias)} dias antes de ${esc(ab[0].apoio)} terminar` : ''}.</p>`; }
+        return h;
+      }, s: ['logica', 'interferencias', 'critico'] },
     { id: 'pesado', q: 'O programa aguenta modelos pesados?', p: ['modelo pesado', 'modelo grande', 'lento', 'travando', 'desempenho', 'placa de video', 'desenho rapido', 'demora para abrir'],
       k: ['pesado', 'lento', 'travando', 'desempenho', 'performance'], aba: 'sim', abaTxt: 'Abrir Simulação › Opções',
       r: () => '<p>Sim. Testado com 6 modelos e 5,7 milhões de triângulos e com cronograma de 29 mil atividades. O <b>Desenho rápido</b> (Simulação › Opções) agrupa milhares de peças em poucas chamadas da placa de vídeo; deixe ligado. Abrir um FBX de 100–300 MB leva de 10 a 30 s.</p><p>Se a vista 3D aparecer com defeito, desligue o Desenho rápido. Um computador com placa de vídeo dedicada ajuda bastante.</p>',
@@ -344,7 +352,7 @@ export function buildKb(c) {
       k: ['contato', 'suporte', 'whatsapp', 'licenca', 'comprar'], aba: 'ajuda', cmd: 'about', abaTxt: 'Sobre',
       r: () => '<p>O FV Planner 4D é da <b>Future Vision Project Control</b>, consultoria em project controls que também desenvolve o FV Riscos, FV CAPEX e FV Custos, e oferece treinamentos.</p><p>WhatsApp <a href="https://wa.me/5521988613314" target="_blank" rel="noopener">(21) 98861-3314</a> · <a href="mailto:contatofuturevision@gmail.com">contatofuturevision@gmail.com</a></p>' },
   ];
-  const LISTA = ['status', 'termino', 'critico', 'atrasadas', 'atividade', 'selecao', 'cores', 'custo_res', 'riscos_res', 'comecar', 'ligar', 'regras', 'simular', 'janelas', 'video', 'logica', 'posicao_modelo', 'interferencias', 'relatorio', 'salvar'];
+  const LISTA = ['status', 'termino', 'critico', 'sequencia', 'atrasadas', 'atividade', 'selecao', 'cores', 'custo_res', 'riscos_res', 'comecar', 'ligar', 'regras', 'simular', 'janelas', 'video', 'logica', 'posicao_modelo', 'interferencias', 'relatorio', 'salvar'];
   base.push({ id: 'q_lista', q: 'Quais perguntas posso fazer?', p: ['quais perguntas posso fazer', 'perguntas frequentes', 'o que posso perguntar', 'lista de perguntas', 'menu', 'opcoes'],
     k: ['perguntas', 'frequentes'], r: () => `<p>As perguntas mais comuns. Clique em uma:</p><div class="asLista">${LISTA.map(id => base.find(e => e.id === id)).map(e => `<button type="button" class="asChip" data-id="${e.id}" data-q="${esc(e.q)}">${esc(e.q)}</button>`).join('')}</div>` });
   return base;

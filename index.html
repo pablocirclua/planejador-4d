@@ -140,6 +140,11 @@ button.pri:hover{background:#c80076!important}
 #vwrap{display:none;flex:1;min-height:0;flex-direction:column}
 #paneGantt[data-tab=vp] #vwrap{display:flex}
 #rwrap{display:none;flex:1;min-height:0;flex-direction:column}
+#swrap{display:none;flex:1;min-height:0;flex-direction:column}
+#paneGantt[data-tab=seq] #swrap{display:flex}
+#stab td.dias{font-weight:700;color:var(--crit);text-align:right}
+#stab td.acao button{margin-right:4px}
+#stab tr.ign td{color:#9a9aa2}
 #paneGantt[data-tab=rev] #rwrap{display:flex}
 #revCats label{display:inline-flex;align-items:center;gap:4px;margin-right:8px;font-size:12px}
 #revCats i{display:inline-block;width:11px;height:11px;border-radius:3px}
@@ -477,7 +482,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.31</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.32</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -694,6 +699,7 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="video"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
       </div><div class="cap">Vídeo</div></div>
       <div class="grp"><div class="its">
+        <button class="rb" data-cmd="seqTab" title="Aponta peças que começam antes de a peça que as apoia terminar (ex.: estrutura metálica antes da fundação) e sugere a ligação que falta"><svg viewBox="0 0 24 24"><rect x="4" y="15" width="16" height="5"/><rect x="8" y="6" width="8" height="9"/><path d="M12 2v3M10 4l2 1.5L14 4" /><path d="M18 4l3 3M21 4l-3 3" stroke="#c81e1e"/></svg>Sequência construtiva</button>
         <button class="rb" data-cmd="clashTab"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="10" height="10"/><rect x="10" y="4" width="10" height="10"/><path d="M10 8h3v6h-3z" fill="currentColor"/></svg>Interferências (Clash)</button>
       </div><div class="cap">Verificação</div></div>
     </div>
@@ -796,7 +802,7 @@ body.dragging .tn{cursor:grabbing}
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
   <section class="pane" id="paneGantt" aria-label="Gantt" data-tab="gantt">
-    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Interferências</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button><button role="tab" data-btab="vp" aria-selected="false">Pontos de vista</button><button role="tab" data-btab="rev" aria-selected="false">Revisões</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
+    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Interferências</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button><button role="tab" data-btab="vp" aria-selected="false">Pontos de vista</button><button role="tab" data-btab="rev" aria-selected="false">Revisões</button><button role="tab" data-btab="seq" aria-selected="false">Sequência construtiva</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
         <select id="gFiltro" aria-label="Filtro de atividades" title="Filtro de atividades"></select>
         <button data-cmd="filtros" title="Criar e editar filtros">Filtros…</button><button data-cmd="colunas" title="Escolher as colunas do Gantt">Colunas…</button>
@@ -849,6 +855,15 @@ body.dragging .tn{cursor:grabbing}
       <div class="xbar"><button class="pri" data-cmd="vpSave">+ Salvar a vista atual</button><button data-cmd="redline">Marcação</button>
         <span class="sep"></span><button id="vpPdf">Relatório PDF dos pontos de vista</button><span class="sum" id="vsum"></span></div>
       <div class="vpgrid"><div id="vpList" class="vplist"></div><div id="vpDet" class="vpdet"></div></div>
+    </div>
+    <div id="swrap">
+      <div class="xbar"><button class="pri" id="seqRun">Verificar sequência</button>
+        <label title="Quanto uma peça pode começar antes da peça de apoio terminar sem ser apontada">Tolerância <input id="seqDias" type="number" min="0" step="1" value="0" style="width:52px" aria-label="Tolerância em dias"> dias</label>
+        <label title="Distância máxima entre a base da peça de cima e o topo da peça de apoio">Contato <input id="seqTol" type="number" min="0" step="1" value="5" style="width:52px" aria-label="Distância de contato em centímetros"> cm</label>
+        <label><input type="checkbox" id="seqIgn"> Mostrar ignorados</label>
+        <span class="sep"></span><button id="seqFixAll" disabled title="Cria a ligação término-início (apoio → peça de cima) em todos os problemas listados">Corrigir todos</button><button id="seqXls" disabled>Excel</button>
+        <span class="sum" id="ssum"></span></div>
+      <div class="xtab" id="stab"></div>
     </div>
     <div id="rwrap">
       <div class="xbar"><label>Modelo atual <select id="revOld" aria-label="Modelo a comparar"></select></label>

@@ -30,6 +30,7 @@ import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, preview
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import { createBatcher } from './batch.js';
 import { createAssistant } from './assist.js';
+import { checkSequence } from './seq.js';
 import { buildKb } from './assistkb.js';
 import { patchXer, encode1252 } from './xerw.js';
 import { parseDxf, dxfPieces, coreExtent, fillGeometry, lineGeometry, polyArea } from './plan2d.js';
@@ -1340,7 +1341,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1380,6 +1381,7 @@ async function openProject(file) {
   if (p.cenarios?.lista) { scen = p.cenarios; saveScen(); fillScen(); }
   if (p.nivelamento) { lev = { on: false, limites: {}, ...p.nivelamento }; jset('p4d-lev-v1', lev); }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
+  if (Array.isArray(p.sequenciaIgnorar)) { seqIgn = new Set(p.sequenciaIgnorar); jset('p4d-seqign-v1', [...seqIgn]); seqRes = null; }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
   if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
@@ -2406,7 +2408,7 @@ function setBottom(tab) {
   bottomTab = tab; histoOn = tab === 'histo';
   $('paneGantt').dataset.tab = tab;
   document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === tab));
-  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else if (tab === 'rev') renderRev(); else renderGantt();
+  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else if (tab === 'rev') renderRev(); else if (tab === 'seq') renderSeq(); else renderGantt();
 }
 const setHisto = on => setBottom(on ? 'histo' : 'gantt');
 document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setBottom(b.dataset.btab));
@@ -3863,6 +3865,91 @@ function resetModelPos() {
 $('unlLook').value = unlinkedLook;
 $('unlLook').onchange = e => { unlinkedLook = e.target.value; jset('p4d-unl-v1', unlinkedLook); updLegend?.(); paint(); };
 Object.assign(CMD, { alignModel, moveModel, resetModelPos, fitModel: () => { const g = modelGroupOf([...selected][0]); if (g) fitBoxView(boxOfGroup(g)); } });
+
+// ---------- verificação de construtibilidade (sequência física x cronograma) ----------
+const DISC_ORD = { C: 0, S: 1, E: 1, M: 2 }; // C civil, S/E estrutura, M mecânica
+let seqRes = null, seqRow = -1, seqIgn = new Set(jget('p4d-seqign-v1', []));
+const saveSeqIgn = () => jset('p4d-seqign-v1', [...seqIgn]);
+function runSeq() {
+  if (!xer || !elements.length) { status('Abra o cronograma e os modelos antes de verificar a sequência'); seqRes = null; renderSeq(); return; }
+  for (const o of root.children) o.updateMatrixWorld(true);
+  const mpu = unitRef(), tol = Math.max(0, +$('seqTol').value || 0) / 100 / mpu, folgaDias = Math.max(0, +$('seqDias').value || 0) + 0.5;
+  const bx = new THREE.Box3(), itens = [];
+  elements.forEach((el, i) => {
+    if (!el.task || !el.start || isHid(el)) return; // peça com várias atividades (faixa) fica fora
+    const pd = profDef(profOf(el)); if (pd && pd.tipo && pd.tipo !== 'instalar') return; // só construção
+    worldBox(el, bx); if (bx.isEmpty()) return;
+    itens.push({ b: [bx.min.x, bx.min.y, bx.min.z, bx.max.x, bx.max.y, bx.max.z], s: +el.start, e: +el.end, t: el.task.code, ref: i, r: DISC_ORD[String(el.info.disc || '').toUpperCase()[0]] });
+  });
+  const rb = new THREE.Box3(), inv = new THREE.Matrix4(), cache = new Map();
+  const toca = (el, reg) => el.meshes.some(m => {
+    const g = m.geometry; if (!g?.attributes?.position) return false;
+    if (!g.boundsTree) g.boundsTree = new MeshBVH(g, { indirect: true });
+    rb.min.set(reg[0], reg[1], reg[2]); rb.max.set(reg[3], reg[4], reg[5]);
+    return g.boundsTree.intersectsBox(rb, inv.copy(m.matrixWorld).invert());
+  });
+  const confirma = (a, b, reg) => { const k = a.ref + '|' + b.ref; if (!cache.has(k)) cache.set(k, toca(elements[b.ref], reg) && toca(elements[a.ref], reg)); return cache.get(k); };
+  const t0 = performance.now(), r = checkSequence(itens, { tol, folgaDias, confirma });
+  const byCode = c => taskByCode(c);
+  for (const g of r.grupos) {
+    g.k = g.cima + '>' + g.apoio;
+    const tc = byCode(g.cima), ta = byCode(g.apoio);
+    g.lig = (tc?.preds || []).find(p => p.id === ta?.id) || null;
+  }
+  const ks = new Set(r.grupos.map(g => g.k)); for (const g of r.grupos) g.mutuo = ks.has(g.apoio + '>' + g.cima);
+  seqRes = { ...r, ms: Math.round(performance.now() - t0), quando: Date.now() };
+  seqRow = -1; renderSeq();
+  const n = seqRes.grupos.filter(g => !seqIgn.has(g.k)).length;
+  status(n ? `Sequência construtiva: ${n} problema(s) entre atividades (${seqRes.pares} pares de peças) em ${seqRes.pecas} peças verificadas` : `Sequência construtiva: nenhum problema em ${seqRes.pecas} peças verificadas`);
+}
+const TIPO_TXT = { FS: 'TI', SS: 'II', FF: 'TT', SF: 'IT', PR_FS: 'TI', PR_SS: 'II', PR_FF: 'TT', PR_SF: 'IT' };
+function renderSeq() {
+  if (bottomTab !== 'seq') return;
+  const showIgn = $('seqIgn').checked;
+  if (!seqRes) { $('stab').innerHTML = '<p class="vazio">Clique em “Verificar sequência”. O programa procura peças apoiadas sobre outras (pela geometria) e confere se a atividade da peça de cima só começa depois que a da peça de apoio termina. Ex.: estrutura metálica sobre a fundação, equipamento sobre o suporte.</p>'; $('ssum').textContent = ''; $('seqFixAll').disabled = $('seqXls').disabled = true; return; }
+  const list = seqRes.grupos.map((g, i) => ({ g, i })).filter(({ g }) => showIgn || !seqIgn.has(g.k));
+  const abertos = seqRes.grupos.filter(g => !seqIgn.has(g.k));
+  $('ssum').textContent = `${abertos.length} problema(s) · ${seqRes.pecas} peças verificadas · ${seqRes.ms} ms`;
+  $('seqFixAll').disabled = !abertos.some(g => !g.mutuo); $('seqXls').disabled = !seqRes.grupos.length;
+  if (!list.length) { $('stab').innerHTML = '<p class="vazio">Nenhum problema de sequência: toda peça apoiada começa depois que a peça de apoio termina.</p>'; return; }
+  const nm = c => { const t = taskByCode(c); return `<b>${esc(c)}</b> ${esc(String(t?.name || '').slice(0, 46))}`; };
+  $('stab').innerHTML = '<table><thead><tr><th>Dias</th><th>Atividade da peça de cima (começa)</th><th>Atividade da peça de apoio (termina)</th><th>Peças</th><th>Ligação hoje</th><th>Ação</th></tr></thead><tbody>' +
+    list.map(({ g, i }) => `<tr data-i="${i}" class="${i === seqRow ? 'sel' : ''}${seqIgn.has(g.k) ? ' ign' : ''}"><td class="dias">${Math.round(g.dias)}</td><td>${nm(g.cima)}<br><small>começa ${dd(new Date(g.sCima))}</small></td><td>${nm(g.apoio)}<br><small>termina ${dd(new Date(g.eApoio))}</small></td><td>${g.pecasCima.size} sobre ${g.pecasApoio.size}${g.antes ? '<br><small style="color:var(--crit)">termina antes do apoio começar</small>' : ''}</td><td>${g.lig ? `${TIPO_TXT[g.lig.type] || g.lig.type}${g.lig.lag ? ' ' + dn(g.lig.lag) + 'd' : ''}` : '<small>nenhuma</small>'}</td><td class="acao">${g.mutuo ? '<small title="As duas atividades têm peças apoiadas uma na outra (montagem intercalada, ex.: concreto e aço por andar). Uma ligação término-início criaria um ciclo: divida as peças em partes (Vínculo 4D › Dividir em partes) e ligue cada parte à sua etapa, ou ignore.">intercaladas: dividir em partes</small> ' : `<button data-fix="${i}" title="Cria a ligação término-início ${esc(g.apoio)} → ${esc(g.cima)} e recalcula o cronograma">Criar ligação TI</button>`}<button data-ign="${i}">${seqIgn.has(g.k) ? 'Reativar' : 'Ignorar'}</button></td></tr>`).join('') + '</tbody></table>';
+}
+function seqFix(gs) {
+  const novos = gs.filter(g => !g.mutuo && taskByCode(g.cima) && taskByCode(g.apoio));
+  if (!novos.length) return;
+  for (const g of novos) addPred(g.apoio, g.cima, 'FS', 0);
+  const f0 = cpmInfo?.finish;
+  logicChanged(`${novos.length} ligação(ões) término-início criada(s) pela verificação de sequência`);
+  if (cpmInfo?.loops) { for (const g of novos) delPred(g.apoio, g.cima); logicChanged(); runSeq(); status('As ligações criariam um ciclo no cronograma e foram desfeitas. Confira a lógica dessas atividades'); return; }
+  const f1 = cpmInfo?.finish;
+  runSeq();
+  status(`${novos.length} ligação(ões) TI criada(s) (Propriedades › Lógica mostra e desfaz).${f0 != null && f1 != null && f1 !== f0 ? ` Término do projeto: ${fmt(fromMin(f0))} → ${fmt(fromMin(f1))}` : ' O término do projeto não mudou'}`);
+}
+$('seqRun').onclick = runSeq;
+$('seqIgn').onchange = renderSeq;
+$('seqFixAll').onclick = () => seqFix(seqRes.grupos.filter(g => !seqIgn.has(g.k)));
+$('stab').addEventListener('click', e => {
+  if (!seqRes) return;
+  const f = e.target.closest('[data-fix]'); if (f) { seqFix([seqRes.grupos[+f.dataset.fix]]); return; }
+  const ig = e.target.closest('[data-ign]'); if (ig) { const g = seqRes.grupos[+ig.dataset.ign]; seqIgn.has(g.k) ? seqIgn.delete(g.k) : seqIgn.add(g.k); saveSeqIgn(); renderSeq(); return; }
+  const tr = e.target.closest('tr[data-i]'); if (!tr) return;
+  const g = seqRes.grupos[seqRow = +tr.dataset.i];
+  const els = [...g.pecasCima, ...g.pecasApoio].map(i => elements[i]).filter(Boolean);
+  pick3d = new Set(); selTask = taskByCode(g.cima); selWbs = null; selected = new Set(els);
+  cur = Math.min(Math.max(g.sCima + DAY, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000;
+  fitSel(); paint(); showInfo(); renderSeq();
+  status(`${g.pecasCima.size} peça(s) de ${g.cima} sobre ${g.pecasApoio.size} de ${g.apoio}; a simulação foi para ${dd(new Date(cur))}, quando a de cima começa e a de apoio ainda não terminou`);
+});
+$('seqXls').onclick = async () => {
+  if (!seqRes) return;
+  const nmT = c => taskByCode(c)?.name || '';
+  const sheet = { name: 'Sequência construtiva', cols: [{ h: 'Dias', w: 8 }, { h: 'Atividade de cima', w: 18 }, { h: 'Nome', w: 40 }, { h: 'Começa', w: 12 }, { h: 'Atividade de apoio', w: 18 }, { h: 'Nome', w: 40 }, { h: 'Termina', w: 12 }, { h: 'Peças de cima', w: 10 }, { h: 'Peças de apoio', w: 10 }, { h: 'Ligação hoje', w: 12 }, { h: 'Situação', w: 12 }],
+    rows: seqRes.grupos.map(g => [Math.round(g.dias), g.cima, nmT(g.cima), dd(new Date(g.sCima)), g.apoio, nmT(g.apoio), dd(new Date(g.eApoio)), g.pecasCima.size, g.pecasApoio.size, g.lig ? (TIPO_TXT[g.lig.type] || g.lig.type) : '', seqIgn.has(g.k) ? 'ignorado' : 'aberto']) };
+  try { const path = await saveBytes('sequencia-construtiva.xlsx', writeXlsx([sheet]), 'Planilha Excel', ['xlsx']); status(path ? 'Planilha salva: ' + path.split(/[\\/]/).pop() : 'Cancelado'); } catch (err) { status('Erro ao salvar: ' + err.message); }
+};
+CMD.seqTab = () => { setBottom('seq'); if (!seqRes && xer && elements.length) runSeq(); };
 // ---------- assistente (base de respostas local, como no FV Riscos / FV Custos / FV Change) ----------
 const asLink = (aba, cmd, txt) => `<a href="#" class="asIr" data-ir="${aba}"${cmd ? ` data-alvo="${cmd}"` : ''}>${txt} ›</a>`;
 function asGo(aba, cmd) {
@@ -3876,7 +3963,7 @@ const asCtx = {
   link: asLink, xer: () => xer, els: () => elements, linkCount: () => linkCount, selTask: () => selTask, selected: () => selected,
   cur: () => cur, cpmInfo: () => cpmInfo, base: () => curBase(), fromMin, fmt, brlK, taskCost: () => taskCost, costAt: () => (elements.length || xer) ? costAt() : '',
   probRes: () => probRes, probMap: () => { if (probRes && !probMap) buildProbMap(); return probMap; }, ctests: () => ctests, levInfo: () => levInfo,
-  dataStatus, loaded: () => loaded, stAt, isManual: e => manual.has(keyOf(e)),
+  dataStatus, loaded: () => loaded, stAt, seqRes: () => seqRes, seqIgn: () => seqIgn, isManual: e => manual.has(keyOf(e)),
   taskById: () => new Map((xer?.tasks || []).map(t => [t.id, t])),
 };
 const assistant = createAssistant({ base: buildKb(asCtx), ir: asGo, ola: {
