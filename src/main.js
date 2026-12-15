@@ -11,6 +11,9 @@ import { elementInfo, buildLinker } from './link.js';
 import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './platform.js';
 import { exportVideo } from './video.js';
 import { createGantt } from './gantt.js';
+import { elementQty, sumQty, QTY } from './qto.js';
+import { readCsv, readXlsx } from './sheet.js';
+import { parseBudget, itemQtd, itemTotal, brl } from './budget.js';
 import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv } from './histo.js';
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import logoUrl from './assets/logo-fv.png';
@@ -67,6 +70,7 @@ let xer = null, elements = [], tasksLinked = [], t0 = 0, t1 = 0, cur = 0, playin
 let loaded = { schedule: null, models: [] }; // arquivos abertos (nome e, no desktop, caminho)
 let selWbs = null, showCrit = false;
 let hidden = new Set(), isolated = null; // peças ocultas / isoladas pelo usuário (só visualização)
+let budget = jget('p4d-budget-v1', null), taskCost = new Map(), oSel = new Set(), bottomTab = 'gantt', qtyCache = new Map();
 let histoOn = false, hVer = 0, hSel = jget('p4d-hsel-v1', null), hTree = null, hTreeOf = null, hCache = null, hKey = '', hHover = -1, hFind = () => -1;
 let selTask = null, onlyModel = true, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
 // identidade da peça, que sobrevive à reexportação e à troca do nome do arquivo:
@@ -265,7 +269,7 @@ function relink() {
   for (const el of linked) for (const t of el.tasksAll) { const r = tm.get(t) || { t, els: [] }; r.els.push(el); tm.set(t, r); }
   tasksLinked = [...tm.values()].sort((a, b) => a.t.start - b.t.start);
   linkCount = new Map(tasksLinked.map(r => [r.t, r.els]));
-  computeAgg(); computeBaseEls();
+  computeAgg(); computeBaseEls(); applyBudget();
   if (linked.length) {
     t0 = Math.min(...linked.map(e => +e.start)); t1 = Math.max(...linked.map(e => +e.end));
     for (const e of linked) if (e.bStart) { t0 = Math.min(t0, +e.bStart); t1 = Math.max(t1, +e.bEnd); }
@@ -343,7 +347,8 @@ function paint() {
   $('date').textContent = xer && lk.length ? fmt(new Date(cur)) : '—';
   $('hud').hidden = !(xer && lk.length);
   $('hudDate').textContent = $('date').textContent;
-  $('hudPc').textContent = lk.length ? `${Math.round(done / lk.length * 100)}% construído · ${lk.filter(e => cur >= e.start && cur <= e.end).length} peças em execução` : '';
+  $('hudPc').textContent = lk.length ? `${Math.round(done / lk.length * 100)}% construído · ${lk.filter(e => cur >= e.start && cur <= e.end).length} peças em execução` + costAt() : '';
+  if (bottomTab === 'qto' && $('qScope').value === 'done') renderQto();
   gantt?.redraw();
 }
 
@@ -469,6 +474,18 @@ function showInfo() {
       }
       info.append(tb);
     }
+    if (budget && taskCost.has(t.code)) { // orçamento da atividade
+      info.append(el('h3', '', 'Orçamento'));
+      const tb = el('table', 'rs'), q = code => qtyOfCode(code);
+      tb.innerHTML = '<tr><th>Item</th><th class="n">Quantidade</th><th class="n">Total</th></tr>';
+      for (const it of budget.itens) if (it.ativ === t.code && !it.grupo) {
+        const tr = tb.insertRow(); tr.insertCell().textContent = (it.codigo ? it.codigo + ' ' : '') + it.desc; tr.title = it.desc;
+        const c1 = tr.insertCell(), c2 = tr.insertCell(); c1.className = c2.className = 'n';
+        c1.textContent = itemQtd(it, q).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' ' + it.un + (it.fonte !== 'planilha' ? ' (modelo)' : ''); c2.textContent = brl(itemTotal(it, q));
+      }
+      const tr = tb.insertRow(); tr.insertCell().innerHTML = '<b>Total da atividade</b>'; tr.insertCell(); const c = tr.insertCell(); c.className = 'n'; c.innerHTML = '<b>' + brl(taskCost.get(t.code)) + '</b>';
+      info.append(tb);
+    }
     if (t.dur !== undefined && !/Mile/.test(t.type) && !t.done) {
       const row = el('div', 'durrow');
       const lab = el('label', '', t.active ? 'Duração restante (dias de 8 h)' : 'Nova duração (dias de 8 h)');
@@ -499,10 +516,14 @@ function showInfo() {
     info.append(el('h3', '', 'Peça do modelo'), el('b', 'tt', i.desc || i.name || i.tag || 'Peça'));
     info.append(dlOf([['Tag', i.tag], ['Disciplina', (DISC[i.disc] || [i.disc])[0]], ['Tipo', i.type], ['Classe', i.ifc], ['GUID', i.guid], ['CWP', i.cwp], ['Arquivo', e.file],
       ['Atividade', e.start ? e.tasksAll.map(t => t.code + ' ' + t.name).join(' | ') : (xer ? 'nenhuma' : 'abra o cronograma')], ['Vínculo', e.link?.rule], ['Período', e.start ? fmt(e.start) + ' a ' + fmt(e.end) : '']]));
+    const q = elementQty(e, mpuOf(e.meshes[0])), n2 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+    info.append(dlOf([['Volume', n2(q.vol) + ' m³'], ['Área de superfície', n2(q.area) + ' m²'], ['Maior dimensão', n2(q.len) + ' m']]));
   } else if (els.length > 1) {
     const tags = [...new Set(els.map(e => e.info.tag).filter(Boolean))];
     info.append(el('h3', '', 'Peças selecionadas'), el('b', 'tt', els.length + ' peças'));
-    info.append(dlOf([['Tags', tags.slice(0, 6).join(', ') + (tags.length > 6 ? '…' : '')], ['Vinculadas', String(els.filter(e => e.start).length)], ['Vínculo manual', String(els.filter(e => e.manual).length)]]));
+    const q = els.length <= 3000 ? sumQty(els, e => mpuOf(e.meshes[0])) : null, n2 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+    info.append(dlOf([['Tags', tags.slice(0, 6).join(', ') + (tags.length > 6 ? '…' : '')], ['Vinculadas', String(els.filter(e => e.start).length)], ['Vínculo manual', String(els.filter(e => e.manual).length)],
+      ['Volume', q ? n2(q.vol) + ' m³' : ''], ['Área de superfície', q ? n2(q.area) + ' m²' : '']]));
   }
   const acts = el('div', 'acts');
   if (els.length) {
@@ -518,6 +539,7 @@ function showInfo() {
   $('rbTag').disabled = !(els.length === 1 && els[0].info.tag);
   $('rbSelTask').disabled = !(selTask && linkCount.get(selTask)?.length);
   document.querySelectorAll('[data-needsel]').forEach(b => { b.disabled = !els.length; });
+  $('oLink').disabled = !(oSel.size && selTask);
   renderTree();
 }
 function setProg(t, v) {
@@ -586,7 +608,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -612,6 +634,7 @@ async function openProject(file) {
   profiles = new Map(p.perfis || []); jset('p4d-prof-v1', [...profiles]);
   if (Array.isArray(p.regras)) { rules = p.regras; saveRules(); }
   progEdits = new Map(p.avanco || []); statusDate = p.dataStatus || ''; baselines = p.linhasDeBase || []; baseSel = p.linhaDeBaseAtiva || ''; saveProg(); updBaseUi();
+  if (p.orcamento !== undefined) { budget = p.orcamento; saveBudget(); }
   look = { ...LOOK0, ...(p.aparencia || {}) }; applyLook();
   if (file.path) projPath = file.path;
   const want = [p.cronograma, ...(p.modelos || [])].filter(Boolean);
@@ -1170,7 +1193,10 @@ const CMD = {
   selTag: () => { const [e] = selected; if (e?.info.tag) { selected = new Set(elements.filter(x => x.info.tag === e.info.tag)); paint(); showInfo(); } },
   selTask: () => { if (selTask) { selected = new Set(linkCount.get(selTask) || []); paint(); showInfo(); } },
   tglProps: b => { document.body.classList.toggle('noprops'); b.classList.toggle('on', !document.body.classList.contains('noprops')); },
-  histo: () => { if (document.body.classList.contains('nogantt')) CMD.tglGantt(document.querySelector('[data-cmd=tglGantt]')); setHisto(true); },
+  histo: () => setHisto(true),
+  qto: () => setBottom('qto'), qtoCsv: exportQto, budget: () => setBottom('orc'),
+  budgetOpen: openBudget, budgetLink: () => linkItems(true), budgetUnlink: () => linkItems(false),
+  costCurve: () => { if (!budget) { status('Importe o orçamento antes (aba Custos 5D)'); return; } hSel = '@custo'; jset('p4d-hsel-v1', hSel); setHisto(true); },
   histoCsv: exportHisto,
   tglGantt: b => { document.body.classList.toggle('nogantt'); b.classList.toggle('on', !document.body.classList.contains('nogantt')); },
   zoomIn: () => gantt?.zoomIn(), zoomOut: () => gantt?.zoomOut(), zoomFit: () => gantt?.zoomFit(), goToday: () => gantt?.scrollToDate(cur),
@@ -1209,13 +1235,15 @@ function loop(now) {
 }
 // ---------- histograma de recursos ----------
 const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
-function setHisto(on) {
-  histoOn = on;
-  $('paneGantt').classList.toggle('histo', on);
-  document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', (b.dataset.btab === 'histo') === on));
-  if (on) { renderHList(); drawHistoNow(); } else renderGantt();
+function setBottom(tab) {
+  if (document.body.classList.contains('nogantt')) CMD.tglGantt(document.querySelector('[data-cmd=tglGantt]'));
+  bottomTab = tab; histoOn = tab === 'histo';
+  $('paneGantt').dataset.tab = tab;
+  document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === tab));
+  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else renderGantt();
 }
-document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setHisto(b.dataset.btab === 'histo'));
+const setHisto = on => setBottom(on ? 'histo' : 'gantt');
+document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setBottom(b.dataset.btab));
 function hNodes() {
   if (!xer?.resources?.size) return null;
   if (hTreeOf !== xer) { hTree = resourceTree(xer.resources, xer.tasks); hTreeOf = xer; }
@@ -1270,7 +1298,7 @@ function drawHistoNow() {
   const leg = $('hleg');
   if (H) {
     const tot = H.tot.act + H.tot.rem;
-    leg.innerHTML = `<span><b>${esc(H.name)}</b> · total ${nf(tot)} ${esc(H.unit)}</span><span><i style="background:#4D4D4F"></i>Realizado ${nf(H.tot.act)} (${tot ? Math.round(H.tot.act / tot * 100) : 0}%)</span><span><i style="background:#EC008B"></i>Previsto ${nf(H.tot.rem)}</span>` +
+    leg.innerHTML = `<span><b>${esc(H.name)}</b> · total ${H.unit === 'R$' ? 'R$ ' + nf(tot) : nf(tot) + ' ' + esc(H.unit)}</span><span><i style="background:#4D4D4F"></i>Realizado ${nf(H.tot.act)} (${tot ? Math.round(H.tot.act / tot * 100) : 0}%)</span><span><i style="background:#EC008B"></i>Previsto ${nf(H.tot.rem)}</span>` +
       ($('hBase').checked && H.tot.base ? `<span><i style="background:#26262a;height:2px;vertical-align:3px;border-radius:0"></i>Linha de base ${nf(H.tot.base)}</span>` : $('hBase').checked && !curBase() ? '<span style="color:var(--suave)">Sem linha de base ativa (aba Planejamento)</span>' : '');
   } else leg.textContent = '';
   hFind = drawHisto(cv, H, { kind, unit: H?.unit || '', curMin: xer && t1 > t0 ? minOfMs(cur) : null, statusMin: cpmStart, showCum: $('hCum').checked, showBase: $('hBase').checked, hover: hHover });
@@ -1288,6 +1316,152 @@ async function exportHisto() {
   try { const path = await saveBytes(nome, bytes, 'Planilha CSV', ['csv']); status(path ? `Histograma salvo: ${path.split(/[\\/]/).pop()}` : 'Exportação cancelada'); }
   catch (err) { status('Erro ao exportar: ' + err.message); }
 }
+// ---------- custos 5D: quantitativos do modelo e orçamento ----------
+let codeMap = null, codeMapOf = null;
+const taskByCode = code => { if (!xer) return null; if (codeMapOf !== xer) { codeMap = new Map(xer.tasks.map(t => [t.code, t])); codeMapOf = xer; } return codeMap.get(code) || null; };
+const elMpu = e => mpuOf(e.meshes[0]);
+function qtyOfCode(code) { // quantitativo das peças ligadas à atividade (cache até o próximo vínculo)
+  if (qtyCache.ver !== hVer) { qtyCache = new Map(); qtyCache.ver = hVer; }
+  if (qtyCache.has(code)) return qtyCache.get(code);
+  const t = taskByCode(code), els = t ? linkCount.get(t) || [] : [];
+  const q = els.length ? sumQty(els, elMpu) : null; qtyCache.set(code, q); return q;
+}
+function saveBudget() { try { jset('p4d-budget-v1', budget); } catch { status('Orçamento grande demais para guardar no navegador; salve o projeto (.p4d)'); } }
+function applyBudget() {
+  taskCost = new Map();
+  if (!xer) return;
+  xer.resources ||= new Map(); xer.resources.delete('@custo');
+  for (const t of xer.tasks) if (t.rsrc) t.rsrc = t.rsrc.filter(a => a.r !== '@custo');
+  if (budget) {
+    for (const it of budget.itens) if (!it.grupo && it.ativ && taskByCode(it.ativ)) taskCost.set(it.ativ, (taskCost.get(it.ativ) || 0) + itemTotal(it, qtyOfCode));
+    xer.resources.set('@custo', { id: '@custo', name: 'Custo do orçamento', short: 'R$', parent: '', type: 'cost', unit: 'R$' });
+    for (const [code, c] of taskCost) { const t = taskByCode(code); if (c) (t.rsrc ||= []).push({ r: '@custo', plan: c, act: 0, rem: c }); }
+  }
+  hTreeOf = null; hCache = null;
+}
+const fracAt = (t, m) => m <= t._es ? 0 : m >= t._ef ? 1 : (t._cal.work(t._es, m) / (t._cal.work(t._es, t._ef) || 1));
+const brlK = v => v >= 1e6 ? 'R$ ' + (v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' mi' : v >= 1e4 ? 'R$ ' + (v / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : brl(v);
+function costAt() {
+  if (!taskCost.size || !(t1 > t0)) return '';
+  const m = minOfMs(cur); let done = 0, tot = 0;
+  for (const [code, c] of taskCost) { const t = taskByCode(code); if (!t || t._es == null) continue; tot += c; done += c * fracAt(t, m); }
+  return tot ? ` · custo ${brlK(done)} de ${brlK(tot)} (${Math.round(done / tot * 100)}%)` : '';
+}
+// quantitativos
+function qtoGroups() {
+  const by = $('qBy').value, scope = $('qScope').value;
+  let els = elements;
+  if (scope === 'sel') els = [...selected].filter(Boolean);
+  else if (scope === 'done') els = elements.filter(e => e.start && cur > +e.end);
+  const key = e => by === 'ativ' ? (e.tasksAll?.[0] ? e.tasksAll[0].code : '') : by === 'disc' ? (DISC[e.info.disc] || [e.info.disc || ''])[0] : by === 'tipo' ? (e.info.type || e.info.ifc || '') : by === 'tag' ? (e.info.tag || '') : e.file;
+  const g = new Map();
+  for (const e of els) { const k = key(e); let r = g.get(k); if (!r) g.set(k, r = { k, els: [] }); r.els.push(e); }
+  const rows = [...g.values()].map(r => ({ ...r, q: sumQty(r.els, elMpu), nome: by === 'ativ' ? (r.k ? (taskByCode(r.k)?.name || '') : '') : '', custo: by === 'ativ' && r.k ? taskCost.get(r.k) : undefined }));
+  rows.sort((a, b) => (a.k === '') - (b.k === '') || String(a.k).localeCompare(String(b.k), 'pt-BR', { numeric: true }));
+  return { rows, by };
+}
+function renderQto() {
+  const box = $('qtab');
+  if (!elements.length) { box.innerHTML = '<p class="vazio">Abra um modelo (FBX ou IFC) para tirar os quantitativos.</p>'; $('qsum').textContent = ''; return; }
+  const t = performance.now(), { rows, by } = qtoGroups(), n2 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const head = { ativ: 'Atividade', disc: 'Disciplina', tipo: 'Tipo de peça', tag: 'Tag', file: 'Arquivo' }[by];
+  const vazio = { ativ: '(sem atividade)', disc: '(sem disciplina)', tipo: '(sem tipo)', tag: '(sem tag)', file: '' }[by];
+  const showCost = by === 'ativ' && budget;
+  let h = `<table><thead><tr><th>${head}</th>${by === 'ativ' ? '<th>Nome</th>' : ''}<th class="n">Peças</th><th class="n">Volume (m³)</th><th class="n">Área (m²)</th><th class="n">Comprimento (m)</th>${showCost ? '<th class="n">Custo orçado</th>' : ''}</tr></thead><tbody>`;
+  const tot = { n: 0, vol: 0, area: 0, len: 0, c: 0 };
+  rows.forEach((r, i) => {
+    tot.n += r.els.length; tot.vol += r.q.vol; tot.area += r.q.area; tot.len += r.q.len; tot.c += r.custo || 0;
+    h += `<tr data-i="${i}"><td title="${esc(r.k)}">${esc(r.k || vazio)}</td>${by === 'ativ' ? `<td title="${esc(r.nome)}">${esc(r.nome)}</td>` : ''}<td class="n">${r.els.length}</td><td class="n">${n2(r.q.vol)}</td><td class="n">${n2(r.q.area)}</td><td class="n">${n2(r.q.len)}</td>${showCost ? `<td class="n">${r.custo ? brl(r.custo) : ''}</td>` : ''}</tr>`;
+  });
+  box.innerHTML = h + '</tbody></table>';
+  $('qsum').innerHTML = `<b>${tot.n}</b> peças · <b>${n2(tot.vol)}</b> m³ · <b>${n2(tot.area)}</b> m²` + (showCost && tot.c ? ` · <b>${brl(tot.c)}</b>` : '');
+  box.querySelector('tbody').onclick = e => {
+    const tr = e.target.closest('tr'); if (!tr) return; const r = rows[+tr.dataset.i];
+    box.querySelectorAll('tr.sel').forEach(x => x.classList.remove('sel')); tr.classList.add('sel');
+    if (by === 'ativ' && r.k) { selTask = taskByCode(r.k); selWbs = null; }
+    selected = new Set(r.els); paint(); showInfo();
+  };
+  if (performance.now() - t > 400) status(`Quantitativos de ${tot.n} peças calculados`);
+}
+['qBy', 'qScope'].forEach(id => $(id).addEventListener('change', renderQto));
+async function exportQto() {
+  if (!elements.length) { status('Abra um modelo antes'); return; }
+  const { rows, by } = qtoGroups(), n = v => (Math.round(v * 1000) / 1000).toString().replace('.', ',');
+  const head = { ativ: 'Atividade', disc: 'Disciplina', tipo: 'Tipo de peça', tag: 'Tag', file: 'Arquivo' }[by];
+  const lines = [[head, ...(by === 'ativ' ? ['Nome'] : []), 'Peças', 'Volume (m³)', 'Área (m²)', 'Comprimento (m)', ...(by === 'ativ' && budget ? ['Custo orçado (R$)'] : [])]];
+  for (const r of rows) lines.push([r.k, ...(by === 'ativ' ? [r.nome] : []), r.els.length, n(r.q.vol), n(r.q.area), n(r.q.len), ...(by === 'ativ' && budget ? [r.custo ? n(r.custo) : ''] : [])]);
+  const csv = '﻿' + lines.map(l => l.map(c => /[;"\n]/.test(String(c)) ? '"' + String(c).replace(/"/g, '""') + '"' : c).join(';')).join('\r\n');
+  try { const path = await saveBytes('quantitativos.csv', new TextEncoder().encode(csv), 'Planilha CSV', ['csv']); status(path ? `Quantitativos salvos: ${path.split(/[\\/]/).pop()}` : 'Exportação cancelada'); }
+  catch (err) { status('Erro ao exportar: ' + err.message); }
+}
+// orçamento
+async function importBudget(file) {
+  try {
+    const buf = await file.arrayBuffer();
+    let rows;
+    if (/\.xlsx$/i.test(file.name)) rows = await readXlsx(buf);
+    else { let txt; try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { txt = new TextDecoder('windows-1252').decode(buf); } rows = readCsv(txt); }
+    const nb = parseBudget(rows, file.name);
+    if (budget) { // reimportação: mantém os vínculos dos itens que continuam iguais
+      const old = new Map(budget.itens.map(i => [i.item + '|' + i.codigo + '|' + i.desc, i]));
+      for (const i of nb.itens) { const o = old.get(i.item + '|' + i.codigo + '|' + i.desc); if (o && !i.ativ) { i.ativ = o.ativ; i.fonte = o.fonte; } }
+    }
+    budget = nb; oSel = new Set(); saveBudget(); applyBudget();
+    const n = nb.itens.filter(i => !i.grupo).length, lig = nb.itens.filter(i => !i.grupo && i.ativ && taskByCode(i.ativ)).length;
+    status(`Orçamento ${file.name}: ${n} itens, ${lig} ligados a atividades`);
+    setBottom('orc'); showInfo(); paint();
+  } catch (err) { status(`Erro ao ler ${file.name}: ${err.message}`); }
+}
+async function openBudget() {
+  if (isDesktop) { const [f] = await pickFiles('Importar orçamento', 'Planilha', ['xlsx', 'csv'], false); if (f) importBudget(f); }
+  else $('fBudget').click();
+}
+$('fBudget').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBudget(f); };
+function linkItems(on) {
+  if (!budget || !oSel.size) { status('Escolha itens na aba Orçamento'); return; }
+  if (on && !selTask) { status('Escolha uma atividade no Gantt antes'); return; }
+  for (const it of budget.itens) if (oSel.has(it.id) && !it.grupo) { it.ativ = on ? selTask.code : ''; if (!on) it.fonte = 'planilha'; }
+  saveBudget(); applyBudget(); renderBudget(); showInfo(); paint();
+  status(on ? `${oSel.size} item(ns) ligado(s) a ${selTask.code}` : `${oSel.size} item(ns) desligado(s)`);
+}
+const FONTES = [['planilha', 'da planilha'], ['vol', 'volume do modelo'], ['area', 'área do modelo'], ['len', 'comprimento do modelo'], ['n', 'contagem de peças']];
+function renderBudget() {
+  const box = $('otab');
+  $('oLink').disabled = !(oSel.size && selTask); $('oUnlink').disabled = !oSel.size;
+  if (!budget) { box.innerHTML = '<p class="vazio">Importe a planilha do orçamento (Excel .xlsx ou CSV), por exemplo a do SINAPI ou a sua composição própria. Colunas reconhecidas: Item, Código, Descrição, Unidade, Quantidade, Preço unitário, Total e, se houver, Atividade (código da atividade no cronograma). Sem a coluna Atividade, ligue os itens aqui: escolha a atividade no Gantt, marque os itens e clique em “Ligar à atividade selecionada”.</p>'; $('osum').textContent = ''; return; }
+  const q = $('oq').value.trim().toLowerCase(), free = $('oFree').checked, n2 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  let tot = 0, lig = 0, sem = 0;
+  for (const it of budget.itens) if (!it.grupo) { const v = itemTotal(it, qtyOfCode); tot += v; if (it.ativ && taskByCode(it.ativ)) lig += v; else sem++; }
+  const list = budget.itens.filter(it => (!q || (it.codigo + ' ' + it.desc + ' ' + it.item + ' ' + it.ativ).toLowerCase().includes(q)) && (!free || (!it.grupo && !(it.ativ && taskByCode(it.ativ)))));
+  const MAX = 3000;
+  let h = '<table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un</th><th class="n">Quantidade</th><th>Origem da quantidade</th><th class="n">Preço unit.</th><th class="n">Total</th><th>Atividade</th></tr></thead><tbody>';
+  for (const it of list.slice(0, MAX)) {
+    if (it.grupo) { h += `<tr class="g"><td>${esc(it.item)}</td><td>${esc(it.codigo)}</td><td colspan="7" title="${esc(it.desc)}">${esc(it.desc)}</td></tr>`; continue; }
+    const t = it.ativ ? taskByCode(it.ativ) : null, qm = it.ativ ? qtyOfCode(it.ativ) : null;
+    const fonte = `<select data-f="${it.id}" ${t ? '' : 'disabled title="Ligue o item a uma atividade para usar a quantidade do modelo"'}>${FONTES.map(([k, n]) => `<option value="${k}" ${it.fonte === k ? 'selected' : ''} ${k !== 'planilha' && !qm ? 'disabled' : ''}>${n}</option>`).join('')}</select>`;
+    h += `<tr data-id="${it.id}" class="${oSel.has(it.id) ? 'sel' : ''}"><td>${esc(it.item)}</td><td>${esc(it.codigo)}</td><td title="${esc(it.desc)}">${esc(it.desc)}</td><td>${esc(it.un)}</td><td class="n">${n2(itemQtd(it, qtyOfCode))}</td><td>${fonte}</td><td class="n">${brl(it.pu)}</td><td class="n">${brl(itemTotal(it, qtyOfCode))}</td>` +
+      `<td class="${it.ativ && !t ? 'off' : ''}" title="${t ? esc(t.name) : it.ativ ? 'Não está no cronograma aberto' : ''}">${esc(it.ativ || '—')}</td></tr>`;
+  }
+  box.innerHTML = h + '</tbody></table>' + (list.length > MAX ? `<p class="vazio">Mostrando ${MAX} de ${list.length} linhas. Use a busca para achar o item.</p>` : '');
+  $('osum').innerHTML = `Total <b>${brl(tot)}</b> · ligado a atividades <b>${tot ? Math.round(lig / tot * 100) : 0}%</b> · ${sem} itens sem atividade`;
+}
+$('otab').addEventListener('click', e => {
+  if (e.target.closest('select')) return;
+  const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+  const id = tr.dataset.id, it = budget.itens.find(x => x.id === id);
+  if (e.ctrlKey || e.metaKey) oSel.has(id) ? oSel.delete(id) : oSel.add(id);
+  else if (e.shiftKey && oSel.size) { const ids = [...$('otab').querySelectorAll('tr[data-id]')].map(r => r.dataset.id), last = [...oSel].at(-1), a = ids.indexOf(last), b = ids.indexOf(id); ids.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => oSel.add(x)); }
+  else oSel = new Set([id]);
+  const t = it?.ativ ? taskByCode(it.ativ) : null; // item ligado: mostra a atividade e as peças
+  if (t && oSel.size === 1) { selTask = t; selWbs = null; selected = new Set(linkCount.get(t) || []); paint(); showInfo(); }
+  renderBudget();
+});
+$('otab').addEventListener('change', e => {
+  const s = e.target.closest('select[data-f]'); if (!s) return;
+  const it = budget.itens.find(x => x.id === s.dataset.f); if (!it) return;
+  it.fonte = s.value; saveBudget(); applyBudget(); renderBudget(); showInfo(); paint();
+});
+$('oq').addEventListener('input', renderBudget); $('oFree').addEventListener('change', renderBudget);
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();

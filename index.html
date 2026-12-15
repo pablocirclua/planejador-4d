@@ -114,9 +114,31 @@ button.pri:hover{background:#c80076!important}
 .btabs{display:flex;align-items:stretch;height:28px;margin-left:-10px}
 .btabs button{border:0;background:none;padding:0 12px;border-bottom:3px solid transparent;color:var(--suave);font-weight:600;font-size:12.5px;border-radius:0}
 .btabs button[aria-selected=true]{color:var(--magenta);border-bottom-color:var(--magenta)}
-#paneGantt.histo #gwrap,#paneGantt.histo .gtools,#paneGantt.histo #gTitle{display:none}
+#paneGantt:not([data-tab=gantt]) #gwrap,#paneGantt:not([data-tab=gantt]) .gtools,#paneGantt:not([data-tab=gantt]) #gTitle{display:none}
 #hwrap{display:none;flex:1;min-height:0;grid-template-columns:270px minmax(0,1fr)}
-#paneGantt.histo #hwrap{display:grid}
+#paneGantt[data-tab=histo] #hwrap{display:grid}
+#qwrap,#owrap{display:none;flex:1;min-height:0;flex-direction:column}
+#paneGantt[data-tab=qto] #qwrap,#paneGantt[data-tab=orc] #owrap{display:flex}
+.xbar{display:flex;align-items:center;gap:10px;padding:5px 10px;border-bottom:1px solid var(--linha);font-size:12px;color:var(--suave);flex:none;flex-wrap:wrap}
+.xbar select,.xbar input[type=search]{border:1px solid var(--linha2);border-radius:4px;padding:2px 6px;background:#fff}
+.xbar button{border:1px solid var(--linha2);background:#fff;border-radius:4px;padding:2px 9px;color:var(--grafite);font-size:12px}
+.xbar button.pri{background:var(--magenta);border-color:var(--magenta);color:#fff}
+.xbar button:hover:not(:disabled){border-color:var(--magenta)}
+.xbar button:disabled{opacity:.45}
+.xbar .sum{margin-left:auto;color:var(--grafite)}
+.xbar .sum b{font-weight:600}
+.xtab{overflow:auto;flex:1;min-height:0}
+.xtab table{border-collapse:collapse;width:100%;font-size:12px}
+.xtab th{position:sticky;top:0;background:#fafafb;text-align:left;color:var(--suave);font-weight:600;padding:4px 8px;border-bottom:1px solid var(--linha);white-space:nowrap;z-index:1}
+.xtab td{padding:3px 8px;border-bottom:1px solid #f1f1f3;white-space:nowrap;max-width:420px;overflow:hidden;text-overflow:ellipsis}
+.xtab td.n,.xtab th.n{text-align:right}
+.xtab tr.g td{font-weight:600;color:var(--grafite);background:#fbfbfc}
+.xtab tbody tr:not(.g){cursor:pointer}
+.xtab tbody tr:hover td{background:#faf5f8}
+.xtab tr.sel td{background:var(--sel)}
+.xtab td select{border:1px solid var(--linha2);border-radius:3px;font-size:11.5px;padding:0 2px;background:#fff}
+.xtab .vazio{padding:12px;color:var(--suave);white-space:normal}
+.xtab td.off{color:#b0b0b8}
 .hside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--linha)}
 .hopt{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px;padding:8px;border-bottom:1px solid var(--linha);font-size:12px;color:var(--suave)}
 .hopt label{display:grid;gap:2px}
@@ -261,7 +283,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.8</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.9</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -270,6 +292,7 @@ body.dragging .tn{cursor:grabbing}
     <button role="tab" data-tab="vinculo" aria-selected="false">Vínculo 4D</button>
     <button role="tab" data-tab="plan" aria-selected="false">Planejamento</button>
     <button role="tab" data-tab="vista" aria-selected="false">Vista 3D</button>
+    <button role="tab" data-tab="custos" aria-selected="false">Custos 5D</button>
     <button role="tab" data-tab="sim" aria-selected="false">Simulação</button>
     <button role="tab" data-tab="exibir" aria-selected="false">Exibir</button>
     <button role="tab" data-tab="ajuda" aria-selected="false">Ajuda</button>
@@ -344,6 +367,20 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="histoCsv"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5M9 13h8M9 17h8M12 10v10"/></svg>Exportar CSV</button>
       </div><div class="cap">Recursos</div></div>
     </div>
+    <div class="rb-pane" data-pane="custos">
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="budgetOpen"><svg viewBox="0 0 24 24"><path d="M4 3h11l5 5v13H4z"/><path d="M15 3v5h5M8 12h8M8 16h8M8 8h4"/></svg>Importar orçamento</button>
+        <button class="rb" data-cmd="budget"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9h18M9 9v11M15 9v11"/></svg>Orçamento</button>
+        <button class="rb" data-cmd="budgetLink" data-needitem><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/></svg>Ligar item à atividade</button>
+      </div><div class="cap">Orçamento (SINAPI ou próprio)</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="qto"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>Quantitativos</button>
+        <button class="rb" data-cmd="qtoCsv"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5M9 13h8M9 17h8M12 10v10"/></svg>Exportar quantitativos</button>
+      </div><div class="cap">Quantitativos do modelo</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="costCurve"><svg viewBox="0 0 24 24"><path d="M3 21h18M3 21V3"/><path d="M4 19c5-1 7-12 16-14"/><circle cx="17" cy="7" r="0"/></svg>Curva S financeira</button>
+      </div><div class="col" style="max-width:250px;color:var(--suave);font-size:12px;white-space:normal">O custo de cada atividade é distribuído pelos dias de trabalho dela. Na simulação, o quadro mostra o custo realizado até a data.</div><div class="cap">Custo no tempo</div></div>
+    </div>
     <div class="rb-pane" data-pane="vista">
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="isolate" data-needsel><svg viewBox="0 0 24 24"><path d="M12 3l7 4v8l-7 4-7-4V7z"/><path d="M2 4l3 2M22 4l-3 2M2 20l3-2M22 20l-3-2" stroke-dasharray="1 2"/></svg>Isolar</button>
@@ -412,6 +449,7 @@ body.dragging .tn{cursor:grabbing}
   <input id="fXer" class="hide-input" type="file" accept=".xer,.xml">
   <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
   <input id="fRepl" class="hide-input" type="file" accept=".fbx,.ifc">
+  <input id="fBudget" class="hide-input" type="file" accept=".xlsx,.csv,.txt">
 </header>
 
 <main id="ws">
@@ -436,8 +474,8 @@ body.dragging .tn{cursor:grabbing}
     <div id="tree"><div class="tbar"><input id="tq" type="search" placeholder="Buscar peça (tag, nome, GUID)" aria-label="Buscar peça"><label title="Mostrar só as peças que não têm atividade"><input id="tUnl" type="checkbox"> Sem vínculo</label><button data-cmd="showAll" title="Mostrar todas as peças">Mostrar tudo</button></div><div id="tlist"></div></div>
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
-  <section class="pane" id="paneGantt" aria-label="Gantt">
-    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
+  <section class="pane" id="paneGantt" aria-label="Gantt" data-tab="gantt">
+    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
         <button data-cmd="zoomOut" title="Afastar">−</button><button data-cmd="zoomIn" title="Aproximar">+</button><button data-cmd="zoomFit" title="Mostrar tudo">Tudo</button></div>
     </div>
@@ -458,6 +496,20 @@ body.dragging .tn{cursor:grabbing}
         <div id="hlist" role="listbox" aria-label="Recursos"></div>
       </div>
       <div class="hc"><div class="hleg" id="hleg"></div><canvas id="hcv" aria-label="Histograma de recursos"></canvas></div>
+    </div>
+    <div id="qwrap">
+      <div class="xbar"><label>Agrupar por <select id="qBy" aria-label="Agrupar quantitativos por"><option value="ativ">atividade</option><option value="disc">disciplina</option><option value="tipo">tipo de peça</option><option value="tag">tag</option><option value="file">arquivo</option></select></label>
+        <label>Peças <select id="qScope" aria-label="Peças do quantitativo"><option value="all">todas</option><option value="sel">selecionadas</option><option value="done">construídas na data da simulação</option></select></label>
+        <button data-cmd="qtoCsv">Exportar para Excel (CSV)</button>
+        <span title="Volume e área vêm da geometria do modelo. O volume só é exato em sólidos fechados.">Medido na geometria (m, m², m³)</span><span class="sum" id="qsum"></span></div>
+      <div class="xtab" id="qtab"></div>
+    </div>
+    <div id="owrap">
+      <div class="xbar"><button class="pri" data-cmd="budgetOpen">Importar planilha</button>
+        <input id="oq" type="search" placeholder="Buscar item (código ou descrição)" aria-label="Buscar item do orçamento">
+        <button data-cmd="budgetLink" id="oLink" disabled>Ligar à atividade selecionada</button><button data-cmd="budgetUnlink" id="oUnlink" disabled>Desligar</button>
+        <label><input type="checkbox" id="oFree"> Só itens sem atividade</label><span class="sum" id="osum"></span></div>
+      <div class="xtab" id="otab"></div>
     </div>
   </section>
 </main>
@@ -535,7 +587,7 @@ body.dragging .tn{cursor:grabbing}
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
-  <p><b>FV Planner 4D</b> versão 0.8: planejamento e simulação 4D de obras.</p>
+  <p><b>FV Planner 4D</b> versão 0.9: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
   <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>

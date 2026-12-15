@@ -22,6 +22,11 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - Conferido com XER do P6 com avanço (PN01, data 30/10/2026): 1635/1635 datas iguais. Predecessora concluída vale até a data de status (a defasagem conta das datas reais).
 - Recursos (v0.8): lê recursos e atribuições do XER (RSRC/TASKRSRC), PMXML e MSPDI. Aba *Histograma de recursos* ao lado do Gantt: semana ou mês, realizado x previsto, curva S, linha de base, filtro (todas, com peças, seleção do Gantt) e exportação CSV para Excel (`src/histo.js`). Quantidade real: a do arquivo, ou planejada × % físico.
 
+## Fase 3 (custos 5D)
+
+- v0.9: quantitativos tirados da geometria (volume de sólidos fechados, área de superfície, maior dimensão, contagem) por peça, atividade, disciplina, tipo, tag ou arquivo, com CSV (`src/qto.js`).
+- Orçamento importado de planilha XLSX ou CSV, sem biblioteca externa (`src/sheet.js`); reconhece Item, Código, Descrição, Unidade, Quantidade, Preço unitário, Total e Atividade (`src/budget.js`). Item ligado a uma atividade pode tirar a quantidade do modelo. Custo por atividade vira o recurso "Custo do orçamento" no histograma (curva S financeira) e o quadro da simulação mostra o custo realizado até a data. Guardado no projeto (`orcamento`).
+
 ## Rodar
 
 ```
@@ -32,7 +37,7 @@ npm run build    # gera dist/index.html (arquivo único)
 
 ## Próximos passos
 
-Fase 2 restante: relatórios PDF/Excel, MPP (via MPXJ), exportar para P6/MS Project, cenários. Depois, fase 3 (custos 5D).
+Fase 3: base SINAPI (preços por estado), medição e valor agregado (EVM), fluxo de caixa. Fase 2 restante: relatórios PDF/Excel, MPP (via MPXJ), exportar para P6/MS Project, cenários.
 
 Dados de obra (FBX, XER, IFC) ficam fora do repositório; veja `.gitignore`.
 

@@ -81,6 +81,7 @@ export function computeHisto({ tasks, ids, kind, statusMin, base, filter, from, 
 
 const C = { act: '#4D4D4F', rem: '#EC008B', base: '#6b6b73', grid: '#eeeef1', txt: '#6D6E71', now: '#EC008B', dd: '#26262a' };
 const nf = (v, d = 0) => v.toLocaleString('pt-BR', { maximumFractionDigits: d });
+const nu = (v, unit, d = 0) => unit === 'R$' ? 'R$ ' + nf(v, unit === 'R$' ? 0 : d) : nf(v, d) + ' ' + unit;
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 export const fmtPer = (p, kind) => { const d = new Date(p.s * 60000); return kind === 'month' ? MES[d.getUTCMonth()] + '/' + String(d.getUTCFullYear()).slice(2) : d.toISOString().slice(8, 10) + '/' + d.toISOString().slice(5, 7) + '/' + String(d.getUTCFullYear()).slice(2); };
 
@@ -143,9 +144,9 @@ export function drawHisto(cv, H, { kind, unit, curMin, statusMin, showCum, showB
   vline(curMin, C.now, [], '');
   // dica do período sob o mouse
   if (hover >= 0 && B[hover]) {
-    const p = B[hover], lines = [fmtPer(p, kind) + (kind === 'week' ? ' (semana)' : ''), 'Realizado: ' + nf(p.act, 1) + ' ' + unit, 'Previsto: ' + nf(p.rem, 1) + ' ' + unit];
-    if (showBase && H.tot.base) lines.push('Linha de base: ' + nf(p.base, 1) + ' ' + unit);
-    lines.push('Acumulado: ' + nf(p.cum, 0) + ' ' + unit + (showBase && H.tot.base ? ' (LB ' + nf(p.cumBase, 0) + ')' : ''));
+    const p = B[hover], lines = [fmtPer(p, kind) + (kind === 'week' ? ' (semana)' : ''), 'Realizado: ' + nu(p.act, unit, 1), 'Previsto: ' + nu(p.rem, unit, 1)];
+    if (showBase && H.tot.base) lines.push('Linha de base: ' + nu(p.base, unit, 1));
+    lines.push('Acumulado: ' + nu(p.cum, unit) + (showBase && H.tot.base ? ' (LB ' + nf(p.cumBase, 0) + ')' : ''));
     const tw = Math.max(...lines.map(s => g.measureText(s).width)) + 16, th = lines.length * 15 + 8;
     let tx = x0 + (hover + 1) * bw + 8; if (tx + tw > w - 4) tx = x0 + hover * bw - tw - 8;
     g.fillStyle = '#fffffff2'; g.strokeStyle = '#d8d8de'; g.fillRect(tx, T + 6, tw, th); g.strokeRect(tx + .5, T + 6.5, tw, th);
