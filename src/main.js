@@ -29,6 +29,8 @@ import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import { createBatcher } from './batch.js';
+import { createAssistant } from './assist.js';
+import { buildKb } from './assistkb.js';
 import { patchXer, encode1252 } from './xerw.js';
 import { parseDxf, dxfPieces, coreExtent, fillGeometry, lineGeometry, polyArea } from './plan2d.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -2390,7 +2392,7 @@ async function reportXlsx() {
   try { const path = await saveBytes(`fv-planner-4d-${d}.xlsx`, bytes, 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()} (${sheets.map(s => `${s.name} ${s.rows.length}`).join(', ')})` : 'Exportação cancelada'); }
   catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
 }
-if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, pickTask: code => { selTask = xer.tasks.find(t => t.code === code); selWbs = null; renderGantt(); showInfo(); return !!selTask; }, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; } };
+if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, pickTask: code => { selTask = xer.tasks.find(t => t.code === code); selWbs = null; renderGantt(); showInfo(); return !!selTask; }, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; }, selectEls: a => select(a), setCur: t => setCur(t) };
 $('giroObj').addEventListener('change', e => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.giro = +e.target.value || 0; savePlace(g, false); paint(); status(`${g.name}: gira ${g.userData.giro}° durante a atividade`); });
 // ---------- histograma de recursos ----------
 const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
@@ -3856,6 +3858,26 @@ function resetModelPos() {
 $('unlLook').value = unlinkedLook;
 $('unlLook').onchange = e => { unlinkedLook = e.target.value; jset('p4d-unl-v1', unlinkedLook); updLegend?.(); paint(); };
 Object.assign(CMD, { alignModel, moveModel, resetModelPos, fitModel: () => { const g = modelGroupOf([...selected][0]); if (g) fitBoxView(boxOfGroup(g)); } });
+// ---------- assistente (base de respostas local, como no FV Riscos / FV Custos / FV Change) ----------
+const asLink = (aba, cmd, txt) => `<a href="#" class="asIr" data-ir="${aba}"${cmd ? ` data-alvo="${cmd}"` : ''}>${txt} ›</a>`;
+function asGo(aba, cmd) {
+  const b = document.querySelector(`.rb-tabs button[data-tab="${aba}"]`); if (!b) return;
+  selTab(b); if (ribbon.classList.contains('rbcol')) rbOpen(true);
+  if (!cmd) return;
+  const t = document.querySelector(`.rb-pane[data-pane="${aba}"] [data-cmd="${cmd}"]`); if (!t) return;
+  t.classList.remove('asFlash'); void t.offsetWidth; t.classList.add('asFlash'); setTimeout(() => t.classList.remove('asFlash'), 2600);
+}
+const asCtx = {
+  link: asLink, xer: () => xer, els: () => elements, linkCount: () => linkCount, selTask: () => selTask, selected: () => selected,
+  cur: () => cur, cpmInfo: () => cpmInfo, base: () => curBase(), fromMin, fmt, brlK, taskCost: () => taskCost, costAt: () => (elements.length || xer) ? costAt() : '',
+  probRes: () => probRes, probMap: () => { if (probRes && !probMap) buildProbMap(); return probMap; }, ctests: () => ctests, levInfo: () => levInfo,
+  dataStatus, loaded: () => loaded, stAt, isManual: e => manual.has(keyOf(e)),
+  taskById: () => new Map((xer?.tasks || []).map(t => [t.id, t])),
+};
+const assistant = createAssistant({ base: buildKb(asCtx), ir: asGo, ola: {
+  texto: '<p>Olá! Sou o assistente do FV Planner 4D. Pergunte como fazer algo no programa ou peça para eu explicar um resultado: término, caminho crítico, atrasos, cores do 4D, custos e riscos. Selecione uma atividade ou peça e pergunte “explique”.</p>',
+  sugestoes: ['comecar', 'status', 'atividade', 'q_lista'] } });
+CMD.assist = () => assistant.abre(!assistant.aberto);
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();

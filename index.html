@@ -431,13 +431,43 @@ body.dragging .tn{cursor:grabbing}
 .lk .rowc{display:flex;gap:6px;align-items:center}
 #info select.prof{border:1px solid var(--linha2);border-radius:4px;padding:2px 4px;background:#fff}
 @media(max-width:900px){#ws{grid-template-columns:minmax(0,1fr) 0 0}#paneProps,#ws>.split.v{display:none}.rb-top img{height:26px}#gwrap{grid-template-columns:240px 5px minmax(0,1fr)}}
+
+/* assistente */
+#asBtn{position:fixed;right:18px;bottom:34px;width:48px;height:48px;border-radius:50%;border:0;background:var(--magenta);color:#fff;box-shadow:0 6px 18px rgba(236,0,139,.35);cursor:pointer;z-index:60;display:flex;align-items:center;justify-content:center;padding:0}
+#asBtn:hover{transform:scale(1.05)}
+#asBtn.aberto{background:var(--grafite);box-shadow:0 6px 18px rgba(0,0,0,.25)}
+#asPainel{position:fixed;right:18px;bottom:92px;width:400px;max-width:calc(100vw - 28px);height:min(580px,calc(100vh - 130px));background:#fff;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.22);z-index:60;display:none;flex-direction:column;overflow:hidden;border:1px solid #e3e3e6;font-family:inherit}
+#asPainel.aberto{display:flex}
+#asPainel .asTopo{display:flex;align-items:center;gap:10px;padding:11px 14px;background:var(--magenta);color:#fff}
+#asPainel .asTopo>div{flex:1}
+#asPainel .asSub{font-size:11.5px;opacity:.85}
+#asPainel .asTopo button{background:transparent;border:0;color:#fff;font-size:16px;cursor:pointer;padding:4px 8px}
+#asMsgs{position:relative;flex:1;overflow-y:auto;padding:12px;background:#f7f7f8;display:flex;flex-direction:column;gap:8px}
+#asSug{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 2px;background:#fff;max-height:96px;overflow-y:auto}
+#asSug:empty{display:none}
+#asForm{display:flex;gap:8px;padding:10px 12px;border-top:1px solid #e3e3e6;background:#fff}
+#asIn{flex:1;border:1px solid #cfcfd4;border-radius:20px;padding:8px 14px;font-size:13.5px;min-width:0;font-family:inherit}
+#asIn:focus{outline:2px solid var(--magenta);border-color:transparent}
+#asEnviar{border:0;border-radius:50%;width:36px;height:36px;padding:0;background:var(--magenta);color:#fff;cursor:pointer}
+.asMsg{max-width:92%;padding:9px 12px;border-radius:12px;font-size:13px;line-height:1.45;color:#333}
+.asMsg p{margin:0 0 6px}.asMsg p:last-child{margin:0}
+.asMsg ul,.asMsg ol{margin:4px 0 6px;padding-left:18px}.asMsg li{margin:2px 0}
+.asBot{background:#fff;border:1px solid #e3e3e6;align-self:flex-start;border-bottom-left-radius:4px}
+.asUser{background:var(--magenta);color:#fff;align-self:flex-end;border-bottom-right-radius:4px}
+.asIr{color:var(--magenta);font-weight:600;text-decoration:none}.asIr:hover{text-decoration:underline}
+.asChip{border:1px solid #e6b3d2;background:#fdf2f8;color:#9d0a62;border-radius:16px;padding:4px 10px;font-size:12px;cursor:pointer;text-align:left;font-family:inherit}
+.asChip:hover{background:#fbe1f0}
+.asLista{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+@keyframes asPulse{0%,100%{box-shadow:0 0 0 0 rgba(236,0,139,0)}50%{box-shadow:0 0 0 4px rgba(236,0,139,.55)}}
+.asFlash{animation:asPulse .65s ease-in-out 4;background:#fdf2f8!important;border-radius:6px}
+@media print{#asBtn,#asPainel{display:none!important}}
 </style>
 </head>
 <body>
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.29</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.30</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -697,6 +727,7 @@ body.dragging .tn{cursor:grabbing}
     </div>
     <div class="rb-pane" data-pane="ajuda">
       <div class="grp"><div class="its">
+        <button class="rb" data-cmd="assist" title="Pergunte como fazer uma operação ou o que um resultado quer dizer (F1)"><svg viewBox="0 0 24 24"><path d="M12 3C6.5 3 2 6.6 2 11c0 2.4 1.3 4.5 3.4 6L4.6 21l4.1-2.2c1 .3 2.1.4 3.3.4 5.5 0 10-3.6 10-8s-4.5-8.2-10-8.2z"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1-1.5 2M12 16v.5"/></svg>Assistente</button>
         <button class="rb" data-cmd="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>Sobre</button>
       </div><div class="cap">FV Planner 4D</div></div>
     </div>
