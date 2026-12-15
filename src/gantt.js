@@ -26,7 +26,7 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate
       if (r.pe) b = Math.max(b, +r.pe);
     }
     if (!isFinite(a)) { a = Date.now(); b = a + 30 * DAY; }
-    const pad = Math.max((b - a) * 0.03, 7 * DAY);
+    const pad = Math.max((b - a) * 0.05, 14 * DAY); // folga dos dois lados: o término do cronograma não fica colado na borda
     d0 = a - pad; d1 = b + pad;
   };
   const fitZoom = () => { ppm = Math.max(1e-9, (gcb.clientWidth - 4) / (d1 - d0)); };
@@ -163,7 +163,7 @@ export function createGantt({ onSelect, onToggle, onSetDate, getCur, getDataDate
 
   function layout() {
     sp.style.width = Math.max(gcb.clientWidth, (d1 - d0) * ppm) + 'px';
-    sp.style.height = rows.length * RH + 'px';
+    sp.style.height = (rows.length + 2) * RH + 'px'; // folga no fim: a última linha não fica atrás da barra de rolagem
   }
 
   // eventos

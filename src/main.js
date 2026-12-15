@@ -53,9 +53,11 @@ const camera = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
 camera.position.set(1000, 1000, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; // segurar a roda do mouse arrasta a vista (a roda continua dando zoom)
 let batchStale = true; // lotes de desenho precisam ser conferidos
 let dirty = true; // só redesenha quando algo muda (poupa a placa de vídeo e a bateria)
 controls.addEventListener('change', () => { dirty = true; });
+renderer.domElement.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // sem a rolagem automática do Windows no botão do meio
 // materiais iguais viram um só (o FBX cria um material por malha)
 const matCache = new Map();
 function shareMat(m) {
@@ -614,8 +616,12 @@ function relink() {
   linkCount = new Map(tasksLinked.map(r => [r.t, r.els]));
   computeSeqRank();
   computeAgg(); computeBaseEls(); computeProbEls(); applyBudget();
-  if (linked.length) {
-    t0 = Math.min(...linked.map(e => +e.start)); t1 = Math.max(...linked.map(e => +e.end));
+  const allT = (xer?.tasks || []).filter(t => t.start && t.end);
+  if (linked.length || allT.length) {
+    // a simulação vai do início ao término do cronograma inteiro (não só das atividades com peças)
+    t0 = Infinity; t1 = -Infinity;
+    for (const e of linked) { t0 = Math.min(t0, +e.start); t1 = Math.max(t1, +e.end); }
+    for (const t of allT) { t0 = Math.min(t0, +t.start); t1 = Math.max(t1, +t.end); }
     for (const e of linked) if (e.bStart) { t0 = Math.min(t0, +e.bStart); t1 = Math.max(t1, +e.bEnd); }
     for (const e of linked) if (e.prob?.p90) { t0 = Math.min(t0, +e.prob.p50[0]); t1 = Math.max(t1, +e.prob.p90[1]); }
     cur = cur > 0 ? Math.min(Math.max(cur, t0), t1) : t0; $('slider').disabled = $('play').disabled = false; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
@@ -890,7 +896,7 @@ function renderGantt() {
     onSetDate: t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); },
     getCur: () => xer && t1 > t0 ? cur : 0,
     getDataDate: () => xer && cpmStart ? +fromMin(cpmStart) : 0,
-    getCell: (r, id) => { const f = fieldById(id); if (!f || (r.kind === 'wbs' && !f.wbs)) return ''; return fmtField(f, f.get(r.ref, fctx())); },
+    getCell: (r, id) => { const f = fieldById(id); if (!f || (r.kind === 'wbs' && !f.wbs)) return ''; const o = r.kind === 'wbs' ? { ...r.ref, start: r.start, end: r.end } : r.ref; return fmtField(f, f.get(o, fctx())); },
     onColResize: (id, w) => { const c = ganttCols.find(x => x.id === id); if (c) { c.w = w; saveCols(); } },
     onHeadMenu: () => openCols(),
     onRowMenu: (r, e) => { if (r && r.kind === 'task' && r.ref !== selTask) ganttSelect(r); ctxMenu(e.clientX, e.clientY); }
