@@ -123,7 +123,13 @@ button.pri:hover{background:#c80076!important}
 #paneGantt[data-tab=histo] #hwrap{display:grid}
 #qwrap,#owrap{display:none;flex:1;min-height:0;flex-direction:column}
 #paneGantt[data-tab=qto] #qwrap,#paneGantt[data-tab=orc] #owrap,#paneGantt[data-tab=conf] #cwrap2{display:flex}
-#cwrap2{display:none;flex:1;min-height:0;flex-direction:column}
+#cwrap2,#awrap{display:none;flex:1;min-height:0;flex-direction:column}
+#paneGantt[data-tab=anim] #awrap{display:flex}
+#atl{display:block;width:100%;height:64px;flex:none;border-bottom:1px solid var(--linha);cursor:pointer;touch-action:none}
+.xtab button.lnk{border:1px solid var(--linha2);background:#fff;border-radius:3px;font-size:11.5px;padding:0 8px;color:var(--grafite)}
+.xbar .sep{width:1px;height:18px;background:var(--linha)}
+.xtab td input[type=number]{width:62px}.xtab td input[type=datetime-local],.xtab td input[type=number],.xtab td input[type=text]{border:1px solid var(--linha2);border-radius:3px;font-size:11.5px;padding:1px 4px}.xtab td input[type=text]{width:100%;min-width:220px}
+#capAnim{position:absolute;left:50%;bottom:52px;transform:translateX(-50%);background:rgba(38,38,42,.82);color:#fff;padding:6px 16px;border-radius:6px;font-size:15px;pointer-events:none;max-width:80%;text-align:center}
 .xbar input[type=number]{width:64px;border:1px solid var(--linha2);border-radius:4px;padding:2px 6px}
 .xbar{display:flex;align-items:center;gap:10px;padding:5px 10px;border-bottom:1px solid var(--linha);font-size:12px;color:var(--suave);flex:none;flex-wrap:wrap}
 .xbar select,.xbar input[type=search]{border:1px solid var(--linha2);border-radius:4px;padding:2px 6px;background:#fff}
@@ -313,7 +319,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.14</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.15</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -477,6 +483,7 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="look"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.5"/><circle cx="12" cy="7" r="1.5"/><circle cx="16" cy="10" r="1.5"/><path d="M12 21a3 3 0 010-6h2"/></svg>Perfis de aparência</button>
       </div><div class="cap">Aparência</div></div>
       <div class="grp"><div class="its">
+        <button class="rb" data-cmd="animTab"><svg viewBox="0 0 24 24"><path d="M3 18h18"/><path d="M6 15l2 3-2 3-2-3zM12 15l2 3-2 3-2-3zM18 15l2 3-2 3-2-3z"/><rect x="4" y="3" width="11" height="8" rx="1"/><path d="M15 6l5-2v6l-5-2"/></svg>Roteiro da animação</button>
         <button class="rb" data-cmd="video"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
       </div><div class="cap">Vídeo</div></div>
       <div class="grp"><div class="its">
@@ -520,6 +527,7 @@ body.dragging .tn{cursor:grabbing}
       <div id="hud" hidden><i id="hudMode"></i><b id="hudDate">—</b><span id="hudPc"></span></div>
       <div id="hud2" hidden><i id="hud2Mode"></i><b id="hud2Date">—</b><span id="hud2Pc"></span></div>
       <div id="vdiv"></div>
+      <div id="capAnim" hidden></div>
       <div id="legend" hidden></div>
       <div id="marks"></div>
       <div id="clipPanel" hidden><b>Caixa de corte</b>
@@ -537,7 +545,7 @@ body.dragging .tn{cursor:grabbing}
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
   <section class="pane" id="paneGantt" aria-label="Gantt" data-tab="gantt">
-    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Conflitos</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
+    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Conflitos</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
         <button data-cmd="zoomOut" title="Afastar">−</button><button data-cmd="zoomIn" title="Aproximar">+</button><button data-cmd="zoomFit" title="Mostrar tudo">Tudo</button></div>
     </div>
@@ -580,6 +588,20 @@ body.dragging .tn{cursor:grabbing}
         <span title="Comparação pelas caixas das peças (envelopes); a folga aumenta a caixa em todas as direções.">Pelas caixas das peças</span><span class="sum" id="csum2"></span></div>
       <div class="xtab" id="ctab2"></div>
     </div>
+    <div id="awrap">
+      <div class="xbar">
+        <button class="pri" id="aAdd" title="Grava a câmera e a data que estão na tela como um quadro-chave">+ Quadro-chave da vista atual</button>
+        <button id="aUpd" title="Troca a câmera e a data do quadro escolhido pelas da tela">Atualizar com a vista atual</button>
+        <button id="aDel">Excluir quadro</button>
+        <button id="aAuto" title="Cria um roteiro inicial: começo e fim da obra com a câmera atual">Roteiro inicial</button>
+        <span class="sep"></span>
+        <button id="aPlay">▶ Pré-visualizar</button>
+        <button id="aVid" data-cmd="video">Exportar vídeo…</button>
+        <span class="sum" id="asum"></span>
+      </div>
+      <canvas id="atl" aria-label="Linha do tempo da animação"></canvas>
+      <div class="xtab" id="atab"></div>
+    </div>
   </section>
 </main>
 
@@ -595,7 +617,8 @@ body.dragging .tn{cursor:grabbing}
 
 <dialog id="vidDlg" aria-labelledby="vidH">
   <h2 id="vidH">Exportar vídeo da simulação</h2>
-  <p>O vídeo usa a vista atual da câmera e vai do início ao fim das atividades com peças, com a data na tela.</p>
+  <p id="vidInfo">O vídeo usa a vista atual da câmera e vai do início ao fim das atividades com peças, com a data na tela.</p>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="vidAnim"> <span>Seguir o roteiro da animação (câmeras, datas e legendas da aba Animação)</span></label>
   <label>Resolução <select id="vidRes"><option value="1280x720">1280 × 720 (HD)</option><option value="1920x1080" selected>1920 × 1080 (Full HD)</option></select></label>
   <label>Duração <select id="vidLen"><option value="10">10 segundos</option><option value="20" selected>20 segundos</option><option value="40">40 segundos</option><option value="60">1 minuto</option></select></label>
   <progress id="vidProg" value="0" max="1"></progress>

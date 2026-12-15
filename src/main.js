@@ -17,6 +17,7 @@ import { exportVideo } from './video.js';
 import { createGantt } from './gantt.js';
 import { elementQty, sumQty, QTY } from './qto.js';
 import { writeXlsx } from './xlsxw.js';
+import { TRANSICOES, animAt, animDur, sortKeys } from './anim.js';
 import { Pdf } from './pdfw.js';
 import { readCsv, readXlsx } from './sheet.js';
 import { parseBudget, itemQtd, itemTotal, brl } from './budget.js';
@@ -884,7 +885,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -911,6 +912,7 @@ async function openProject(file) {
   if (Array.isArray(p.regras)) { rules = p.regras; saveRules(); }
   progEdits = new Map(p.avanco || []); statusDate = p.dataStatus || ''; baselines = p.linhasDeBase || []; baseSel = p.linhaDeBaseAtiva || ''; saveProg(); updBaseUi();
   if (p.orcamento !== undefined) { budget = p.orcamento; saveBudget(); }
+  if (p.animacao) { anim = { keys: p.animacao.keys || [] }; saveAnim(); animSel = -1; }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
   if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
   splits = new Map(p.divisoes || []); jset('p4d-split-v1', [...splits]);
@@ -945,18 +947,30 @@ async function openProject(file) {
 // ---------- vídeo ----------
 let vidCancel = false;
 const logoImg = new Image(); logoImg.src = logoUrl;
-function openVideo() { if (!xer || !elements.some(e => e.start)) { status('Abra o modelo e o cronograma antes de gerar o vídeo'); return; } $('vidDlg').showModal(); }
+function openVideo() {
+  if (!xer || !elements.some(e => e.start)) { status('Abra o modelo e o cronograma antes de gerar o vídeo'); return; }
+  const ok = anim.keys.length >= 2;
+  $('vidAnim').disabled = !ok; $('vidAnim').checked = ok;
+  $('vidAnim').nextElementSibling.textContent = ok ? `Seguir o roteiro da animação (${anim.keys.length} quadros-chave, ${secTxt(animDur(anim))})` : 'Seguir o roteiro da animação (monte o roteiro na aba Animação, com 2 quadros-chave ou mais)';
+  updVidUi(); $('vidDlg').showModal();
+}
+function updVidUi() { const a = $('vidAnim').checked; $('vidLen').disabled = a; $('vidInfo').textContent = a ? 'O vídeo segue o roteiro: câmera, data da obra e legenda de cada quadro-chave, com transições entre eles.' : 'O vídeo usa a vista atual da câmera e vai do início ao fim das atividades com peças, com a data na tela.'; }
+$('vidAnim').onchange = updVidUi;
 $('vidClose').onclick = () => { vidCancel = true; $('vidDlg').close(); };
 $('vidGo').onclick = async () => {
   const [w, h] = $('vidRes').value.split('x').map(Number), secs = +$('vidLen').value, fps = 30;
-  const go = $('vidGo'); go.disabled = true; vidCancel = false; setPlaying(false);
-  const saved = { cur, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio() };
+  const go = $('vidGo'); go.disabled = true; vidCancel = false; setPlaying(false); stopAnimPreview();
+  const useAnim = $('vidAnim').checked && anim.keys.length >= 2;
+  const saved = { cur, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), cam: camera.position.clone(), alvo: controls.target.clone() };
   renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   try {
     const r = await exportVideo({
-      width: w, height: h, fps, frames: secs * fps, isCancelled: () => vidCancel,
+      width: w, height: h, fps, frames: (useAnim ? Math.max(1, Math.round(animDur(anim) * fps)) : secs * fps), isCancelled: () => vidCancel,
       onProgress: f => { $('vidProg').value = f; $('vidMsg').textContent = `Gerando… ${Math.round(f * 100)}%`; },
-      drawFrame: (i, n, ctx) => { cur = t0 + (t1 - t0) * i / Math.max(1, n - 1); drawComposite(ctx, w, h, i / Math.max(1, n - 1)); }
+      drawFrame: (i, n, ctx) => {
+        if (useAnim) applyAnimAt(i / fps); else cur = t0 + (t1 - t0) * i / Math.max(1, n - 1);
+        drawComposite(ctx, w, h, i / Math.max(1, n - 1));
+      }
     });
     if (r) {
       $('vidMsg').textContent = 'Salvando…';
@@ -964,10 +978,132 @@ $('vidGo').onclick = async () => {
       $('vidMsg').textContent = path ? `Vídeo salvo: ${path.split(/[\\/]/).pop()} (${(r.bytes.length / 1e6).toFixed(1)} MB)` : 'Cancelado';
     } else $('vidMsg').textContent = 'Cancelado';
   } catch (err) { console.error(err); $('vidMsg').textContent = 'Erro: ' + err.message; }
-  renderer.setPixelRatio(saved.pr); resize(); cur = saved.cur; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000; paint();
+  animCap = ''; renderer.setPixelRatio(saved.pr); resize(); cur = saved.cur; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
+  if (useAnim) { camera.position.copy(saved.cam); controls.target.copy(saved.alvo); controls.update(); }
+  paint();
   go.disabled = false;
 };
 $('fXer').onchange = e => handle(e.target.files);
+
+// ---------- roteiro da animação: quadros-chave com câmera, data da obra, transição e legenda ----------
+let anim = jget('p4d-anim-v1', null) || { keys: [] }, animSel = -1, animCap = '', animT = 0, animRaf = 0, aDrag = null;
+const saveAnim = () => { sortKeys(anim.keys); jset('p4d-anim-v1', anim); };
+const secTxt = v => v >= 60 ? `${Math.floor(v / 60)} min ${Math.round(v % 60)} s` : `${(Math.round(v * 10) / 10).toString().replace('.', ',')} s`;
+const camNow = () => ({ p: camera.position.toArray(), alvo: controls.target.toArray() });
+const pad2 = n => String(n).padStart(2, '0');
+const dtLocal = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+function applyAnimAt(s) {
+  const st = animAt(anim, s); if (!st) return;
+  camera.position.fromArray(st.cam.p); controls.target.fromArray(st.cam.alvo); camera.lookAt(controls.target);
+  cur = st.data; animCap = st.legenda; animT = s;
+  if (t1 > t0) $('slider').value = Math.min(1000, Math.max(0, (cur - t0) / (t1 - t0) * 1000));
+}
+function showAnimAt(s) { // mostra o momento na tela (sem gravar)
+  applyAnimAt(s); controls.update(); paint();
+  $('capAnim').hidden = !animCap; $('capAnim').textContent = animCap;
+  drawAnimTl();
+}
+function animOk() { if (!xer || !(t1 > t0)) { status('Abra o modelo e o cronograma antes de montar a animação'); return false; } return true; }
+function addKey() {
+  if (!animOk()) return;
+  const last = anim.keys[anim.keys.length - 1];
+  const t = animSel >= 0 && anim.keys[animSel + 1] ? (anim.keys[animSel].t + anim.keys[animSel + 1].t) / 2 : last ? last.t + 5 : 0;
+  const k = { t: Math.round(t * 10) / 10, data: cur || t0, cam: camNow(), trans: 'suave', legenda: '' };
+  anim.keys.push(k); saveAnim(); animSel = anim.keys.indexOf(k); renderAnim();
+  status(`Quadro-chave ${animSel + 1} gravado: ${secTxt(k.t)} do vídeo, obra em ${fmt(new Date(k.data))}`);
+}
+function updKey() {
+  const k = anim.keys[animSel]; if (!k) { status('Escolha um quadro-chave na tabela'); return; }
+  k.cam = camNow(); k.data = cur || k.data; saveAnim(); renderAnim(); status(`Quadro-chave ${animSel + 1} atualizado com a vista atual`);
+}
+function delKey() {
+  if (!anim.keys[animSel]) { status('Escolha um quadro-chave na tabela'); return; }
+  anim.keys.splice(animSel, 1); animSel = Math.min(animSel, anim.keys.length - 1); saveAnim(); renderAnim();
+}
+function autoAnim() {
+  if (!animOk()) return;
+  if (anim.keys.length && !autoAnim.armed) { autoAnim.armed = true; setTimeout(() => autoAnim.armed = false, 4000); status('Isso substitui o roteiro atual. Clique de novo em “Roteiro inicial” para confirmar.'); return; }
+  autoAnim.armed = false;
+  const c = camNow();
+  anim.keys = [{ t: 0, data: t0, cam: c, trans: 'suave', legenda: '' }, { t: 20, data: t1, cam: c, trans: 'linear', legenda: '' }];
+  animSel = 0; saveAnim(); renderAnim(); status('Roteiro inicial criado: 20 s do começo ao fim da obra. Mude a câmera, escolha a data e grave novos quadros-chave.');
+}
+function renderAnim() {
+  const box = $('atab'), ks = anim.keys;
+  $('asum').textContent = ks.length ? `${ks.length} quadro${ks.length > 1 ? 's' : ''}-chave · vídeo de ${secTxt(animDur(anim))} · na linha do tempo: magenta = obra andando, cinza = pausa` : '';
+  $('aUpd').disabled = $('aDel').disabled = animSel < 0 || !ks[animSel]; $('aPlay').disabled = ks.length < 2;
+  if (!ks.length) {
+    box.innerHTML = '<p class="vazio">Monte o vídeo como no Synchro: posicione a câmera, leve a data da simulação até o momento desejado e clique em “+ Quadro-chave da vista atual”. Cada quadro guarda a câmera, a data da obra e uma legenda; entre dois quadros a câmera e a data andam juntas. Dois quadros com a mesma data fazem uma pausa na obra enquanto a câmera passeia. Ou comece pelo “Roteiro inicial”.</p>';
+    drawAnimTl(); return;
+  }
+  const opt = v => Object.entries(TRANSICOES).map(([k, n]) => `<option value="${k}"${k === v ? ' selected' : ''}>${n}</option>`).join('');
+  let h = '<table><thead><tr><th class="n">#</th><th>Tempo no vídeo (s)</th><th>Data da obra</th><th>Chegada (transição)</th><th>Legenda (aparece a partir deste quadro)</th><th></th></tr></thead><tbody>';
+  ks.forEach((k, i) => {
+    h += `<tr data-i="${i}"${i === animSel ? ' class="sel"' : ''}><td class="n">${i + 1}</td><td><input type="number" min="0" step="0.5" value="${k.t}" data-f="t"></td><td><input type="date" value="${dtLocal(k.data)}" data-f="data"></td><td>${i ? `<select data-f="trans">${opt(k.trans)}</select>` : '<span style="color:var(--suave)">início</span>'}</td><td><input type="text" value="${esc(k.legenda || '')}" data-f="legenda" placeholder="ex.: Início das fundações"></td><td><button class="lnk" data-go="${i}">Ver</button></td></tr>`;
+  });
+  box.innerHTML = h + '</tbody></table>';
+  drawAnimTl();
+}
+$('atab').addEventListener('change', e => {
+  const tr = e.target.closest('tr[data-i]'); if (!tr) return;
+  const k = anim.keys[+tr.dataset.i], f = e.target.dataset.f; if (!k || !f) return;
+  if (f === 't') k.t = Math.max(0, +e.target.value || 0);
+  else if (f === 'data') { const [y, m, d] = e.target.value.split('-').map(Number); if (y) { const o = new Date(k.data); k.data = +new Date(y, m - 1, d, o.getHours(), o.getMinutes()); } }
+  else k[f] = e.target.value;
+  saveAnim(); animSel = anim.keys.indexOf(k); renderAnim(); if (f !== 'legenda') showAnimAt(k.t);
+});
+$('atab').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-i]'); if (!tr || e.target.matches('input,select')) return;
+  animSel = +tr.dataset.i; renderAnim(); stopAnimPreview(); showAnimAt(anim.keys[animSel].t);
+});
+// linha do tempo: régua em segundos, quadros-chave (losangos) e cursor
+function drawAnimTl() {
+  const cv = $('atl'); if (!cv || bottomTab !== 'anim') return;
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+  cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#fafafb'; g.fillRect(0, 0, W, H);
+  const D = Math.max(10, animDur(anim) * 1.08, animT), L = 16, R = W - 16, x = s => L + (R - L) * s / D;
+  g.font = '11px "Segoe UI", system-ui, sans-serif'; g.fillStyle = '#6D6E71'; g.strokeStyle = '#dcdce2';
+  const step = [1, 2, 5, 10, 15, 30, 60, 120].find(v => (R - L) / (D / v) >= 50) || 300;
+  for (let s = 0; s <= D; s += step) { g.fillRect(x(s), 0, 1, 8); g.fillText(secTxt(s), x(s) + 3, 11); }
+  g.fillStyle = '#e3e3e6'; g.fillRect(L, 36, R - L, 3);
+  const ks = anim.keys;
+  for (let i = 1; i < ks.length; i++) { g.fillStyle = ks[i].data === ks[i - 1].data ? '#a9adb8' : '#EC008B'; g.fillRect(x(ks[i - 1].t), 36, x(ks[i].t) - x(ks[i - 1].t), 3); }
+  ks.forEach((k, i) => {
+    const cx = x(k.t); g.fillStyle = i === animSel ? '#EC008B' : '#4D4D4F';
+    g.beginPath(); g.moveTo(cx, 28); g.lineTo(cx + 7, 37.5); g.lineTo(cx, 47); g.lineTo(cx - 7, 37.5); g.fill();
+    g.fillStyle = '#6D6E71'; const lb = new Date(k.data).toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' }), lw = g.measureText(lb).width; g.fillText(lb, Math.min(W - lw - 2, Math.max(2, cx - lw / 2)), 60);
+  });
+  g.fillStyle = '#EC008B'; g.fillRect(x(animT) - 1, 14, 2, H - 14);
+  cv._x = x; cv._s = px => Math.max(0, (px - L) / (R - L) * D);
+}
+new ResizeObserver(() => drawAnimTl()).observe($('atl'));
+$('atl').addEventListener('pointerdown', e => {
+  const cv = $('atl'); if (!cv._x || !anim.keys.length && !xer) return;
+  const i = anim.keys.findIndex(k => Math.abs(cv._x(k.t) - e.offsetX) < 8);
+  stopAnimPreview();
+  if (i >= 0) { animSel = i; aDrag = { i, moved: false }; cv.setPointerCapture(e.pointerId); renderAnim(); showAnimAt(anim.keys[i].t); }
+  else if (anim.keys.length) showAnimAt(cv._s(e.offsetX));
+});
+$('atl').addEventListener('pointermove', e => {
+  if (!aDrag) return; const k = anim.keys[aDrag.i]; aDrag.moved = true;
+  k.t = Math.round($('atl')._s(e.offsetX) * 2) / 2; animT = k.t; drawAnimTl();
+});
+$('atl').addEventListener('pointerup', () => { if (aDrag?.moved) { const k = anim.keys[aDrag.i]; saveAnim(); animSel = anim.keys.indexOf(k); renderAnim(); showAnimAt(k.t); } aDrag = null; });
+// pré-visualização em tempo real na vista 3D
+function stopAnimPreview() { if (animRaf) cancelAnimationFrame(animRaf); animRaf = 0; $('aPlay').textContent = '▶ Pré-visualizar'; }
+function playAnim() {
+  if (animRaf) { stopAnimPreview(); return; }
+  if (anim.keys.length < 2) return;
+  setPlaying(false);
+  const D = animDur(anim), start = performance.now() - (animT < D ? animT : 0) * 1000;
+  $('aPlay').textContent = '■ Parar';
+  const step = () => { const s = (performance.now() - start) / 1000; showAnimAt(Math.min(s, D)); if (s >= D) { stopAnimPreview(); return; } animRaf = requestAnimationFrame(step); };
+  animRaf = requestAnimationFrame(step);
+}
+// ao mexer na câmera ou na data fora do roteiro, a legenda some da tela
+controls.addEventListener('start', () => { if (!animRaf) $('capAnim').hidden = true; });
+$('aAdd').onclick = addKey; $('aUpd').onclick = updKey; $('aDel').onclick = delKey; $('aAuto').onclick = autoAnim; $('aPlay').onclick = playAnim;
 view.addEventListener('dragover', e => e.preventDefault());
 view.addEventListener('drop', e => { e.preventDefault(); handle(e.dataTransfer.files); });
 
@@ -1029,6 +1165,11 @@ function drawComposite(ctx, w, h, progress) {
     let x = 24 * u; ctx.font = F(16);
     const items = legendItems().map(([n, c]) => [n.replace(' em execução', ''), c]);
     for (const [nm, c] of items) { ctx.fillStyle = c; ctx.fillRect(x, h - 40 * u, 14 * u, 14 * u); ctx.fillStyle = '#0b0b0f'; ctx.fillText(nm, x + 20 * u, h - 28 * u); x += ctx.measureText(nm).width + 48 * u; }
+  }
+  if (animCap) { // legenda do roteiro da animação
+    ctx.font = F(26, 600); const tw = Math.min(ctx.measureText(animCap).width, w * 0.8), bx = (w - tw) / 2 - 18 * u, by = h - 120 * u;
+    ctx.fillStyle = 'rgba(38,38,42,.85)'; ctx.fillRect(bx, by, tw + 36 * u, 46 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(bx, by, 5 * u, 46 * u);
+    ctx.fillStyle = '#fff'; ctx.fillText(animCap, bx + 18 * u, by + 32 * u, w * 0.8);
   }
   if (progress !== undefined) { ctx.fillStyle = '#d6dcf0'; ctx.fillRect(0, h - 8 * u, w, 8 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(0, h - 8 * u, w * progress, 8 * u); }
   if (logoImg.complete && logoImg.naturalWidth) { const lh = 52 * u, lw = lh * logoImg.naturalWidth / logoImg.naturalHeight; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(w - lw - 44 * u, 24 * u, lw + 20 * u, lh + 16 * u); ctx.drawImage(logoImg, w - lw - 34 * u, 32 * u, lw, lh); }
@@ -1533,7 +1674,7 @@ document.querySelectorAll('.rb-tabs button').forEach(b => b.onclick = () => {
 });
 const CMD = {
   openPrj: () => $('fPrj').click(), savePrj: () => saveProject(), openModels: () => $('fFbx').click(), openSched: () => $('fXer').click(),
-  video: () => openVideo(), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
+  video: () => openVideo(), animTab: () => setBottom('anim'), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
   fit: () => { if (elements.length) fit(); }, clearSel: () => clearSel(),
   crit: () => { showCrit = !showCrit; document.querySelectorAll('[data-toggle=crit]').forEach(b => b.classList.toggle('on', showCrit)); renderGantt(); },
   link: () => { const els = [...selected]; if (selTask && els.length) setManual(els, selTask.code); },
@@ -1742,7 +1883,7 @@ function setBottom(tab) {
   bottomTab = tab; histoOn = tab === 'histo';
   $('paneGantt').dataset.tab = tab;
   document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === tab));
-  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else renderGantt();
+  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else renderGantt();
 }
 const setHisto = on => setBottom(on ? 'histo' : 'gantt');
 document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setBottom(b.dataset.btab));
