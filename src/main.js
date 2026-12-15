@@ -13,7 +13,7 @@ import { readXer } from './xer.js';
 import { readMspdi } from './mspdi.js';
 import { writeMspdi } from './mspdiw.js';
 import { readPmxml, isPmxml } from './pmxml.js';
-import { parseCalendar, schedule, toMin, fromMin } from './cpm.js';
+import { parseCalendar, schedule, toMin, fromMin, levelStarts, resourceProfile } from './cpm.js';
 import { elementInfo, buildLinker } from './link.js';
 import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './platform.js';
 import { exportVideo } from './video.js';
@@ -111,6 +111,7 @@ const durStore = { get() { try { return new Map(JSON.parse(localStorage.getItem(
 let durEdits = durStore.get(), cpmInfo = null;
 // avanço físico e linhas de base (fase 2)
 let progEdits = new Map(jget('p4d-prog-v1', [])); // código -> { pct, as: 'AAAA-MM-DD', ae }
+let lev = { on: false, limites: {}, ...jget('p4d-lev-v1', {}) }, levInfo = null; // nivelamento de recursos: limite por dia útil de cada recurso
 let statusDate = jget('p4d-status-v1', '') || ''; // data de status escolhida aqui ('' = a do arquivo)
 let baselines = jget('p4d-bases-v1', []), baseSel = jget('p4d-basesel-v1', '') || ''; // [{id, nome, criada, datas: {código: [início, fim] em minutos}}]
 let simMode = 'atual', cpmStart = 0; // janela 1: 'atual' | 'base' | 'real' | 'comparar' | 'p50' | 'p80' | 'p90'
@@ -148,12 +149,20 @@ function runCpm() {
   }
   const start = toMin(statusDate || xer.dataDate) ?? Math.min(...items.map(i => i.ref.start ? toMin(i.ref.start.toISOString().slice(0, 16)) : Infinity));
   cpmStart = start;
-  const r = schedule(items, { start, lagCal: xer.lagCal });
-  for (const i of items) { const t = i.ref; t._cal = i.cal; t._as = i.actStart; t._ae = i.actEnd; t._es = i.es; t._ef = i.ef; t._dur = i.dur; t.edited = progEdits.has(t.code); t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.done = !!i.done; t.active = !!i.active; t.critical = !i.done && i.tf <= 0; t.calDay = 480; }
+  let r = schedule(items, { start, lagCal: xer.lagCal });
+  levInfo = null;
+  if (lev.on && xer.resources && Object.values(lev.limites).some(v => v > 0)) {
+    const dem = i => (i.ref.rsrc || []).map(a => ({ r: a.r, qty: a.plan * (1 - Math.min(100, i.ref.pctEff || 0) / 100) }));
+    const finish0 = r.finish, L = levelStarts(items, { start, lagCal: xer.lagCal, limits: lev.limites, dem });
+    for (const i of items) i.notBefore = L.starts.get(i.id) ?? null;
+    r = schedule(items, { start, lagCal: xer.lagCal });
+    levInfo = { atrasadas: L.starts.size, finish0, overload: L.overload };
+  }
+  for (const i of items) { const t = i.ref; t._cal = i.cal; t._as = i.actStart; t._ae = i.actEnd; t._es = i.es; t._ef = i.ef; t._dur = i.dur; t.edited = progEdits.has(t.code); t._lev = i.notBefore != null && i.notBefore > (i._es0 ?? -Infinity); t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.done = !!i.done; t.active = !!i.active; t.critical = !i.done && i.tf <= 0; t.calDay = 480; }
   hVer++; if (histoOn) renderHList();
   if (!cpmInfo) cpmInfo = { finish0: r.finish };
   cpmInfo.finish = r.finish; cpmInfo.loops = r.loops;
-  $('proj').textContent = (xer.project ? '· ' + xer.project + ' ' : '') + '· término ' + fmt(fromMin(r.finish));
+  $('proj').textContent = (xer.project ? '· ' + xer.project + ' ' : '') + '· término ' + fmt(fromMin(r.finish)) + (levInfo ? ' · nivelado' : '');
 }
 const fmt = d => d ? d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 const status = s => { $('status').textContent = s; };
@@ -1131,7 +1140,7 @@ function showInfo() {
     const t = selTask;
     info.append(el('h3', '', 'Atividade'), el('b', 'tt', t.name));
     info.append(dlOf([['Código', t.code], ['Início', fmt(t.start)], ['Término', fmt(t.end)], ['Duração', dias(t.dur) + (durEdits.has(t.code) ? ' (editada; original ' + dias(t.dur0) + ')' : '')],
-      ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)]]));
+      ['Folga total', t.tf !== undefined ? dias(t.tf) + (t.critical ? ' · caminho crítico' : '') : ''], ['Peças ligadas', String(linkCount.get(t)?.length || 0)], ['Nivelamento', t._lev ? 'início adiado para caber nos limites de recursos' : '']]));
     info.append(profSel('Tipo de atividade', [t], profiles.get(t.code) || 'build'));
     logicPanel(t, info, el, btn);
     { // avanço físico
@@ -1315,7 +1324,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1353,6 +1362,7 @@ async function openProject(file) {
   if (Array.isArray(p.desenhos2d)) { plans2d = new Map(p.desenhos2d); save2d(); }
   if (p.logica) { logic = { ...LOGIC0(), ...p.logica }; newTaskObjs.clear(); saveLogic(); if (xer) { applyLogic(); } }
   if (p.cenarios?.lista) { scen = p.cenarios; saveScen(); fillScen(); }
+  if (p.nivelamento) { lev = { on: false, limites: {}, ...p.nivelamento }; jset('p4d-lev-v1', lev); }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
@@ -3762,6 +3772,33 @@ $('scSel').onchange = e => scSwitch(e.target.value);
 $('scClose').onclick = () => $('scDlg').close();
 Object.assign(CMD, { scNew, scDel, scCompare });
 fillScen();
+// ---------- nivelamento de recursos ----------
+function levRows() {
+  const items = xer.tasks.filter(t => t._es != null).map(t => ({ done: t.done, active: t.active, es: t._es, ef: t._ef, cal: t._cal, ref: t }));
+  const prof = resourceProfile(items, i => (i.ref.rsrc || []).map(a => ({ r: a.r, qty: a.plan * (1 - Math.min(100, i.ref.pctEff || 0) / 100) })), cpmStart);
+  const rows = [];
+  for (const [rid, m] of prof) { const r = xer.resources.get(rid); let pk = 0, pd = 0; for (const [d, q] of m) if (q > pk) { pk = q; pd = d; } rows.push({ rid, nome: r?.name || rid, un: unitOf(r), pico: pk, dia: pd }); }
+  return rows.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+function openLev() {
+  if (!xer) { status('Abra o cronograma antes'); return; }
+  if (!xer.resources?.size) { status('O cronograma não tem recursos (no P6, atribua recursos às atividades e exporte o XER de novo)'); return; }
+  const rows = levRows(), nf = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+  $('levOn').checked = lev.on;
+  $('levBody').innerHTML = `<table class="rs"><tr><th>Recurso</th><th>Unidade</th><th class="n">Pico por dia${lev.on && levInfo ? ' (nivelado)' : ''}</th><th>Dia do pico</th><th class="n">Limite por dia</th></tr>${rows.map(r => `<tr><td>${esc(r.nome)}</td><td>${esc(r.un)}</td><td class="n"${lev.limites[r.rid] && r.pico > lev.limites[r.rid] + 1e-6 ? ' style="color:#b91c1c;font-weight:600"' : ''}>${nf(r.pico)}</td><td>${fmt(new Date(r.dia * 864e5 + new Date(r.dia * 864e5).getTimezoneOffset() * 6e4))}</td><td class="n"><input type="number" min="0" step="any" data-lim="${esc(r.rid)}" value="${lev.limites[r.rid] ?? ''}" placeholder="sem limite" style="width:100px"></td></tr>`).join('')}</table>`;
+  $('levRes').textContent = levInfo ? `Nivelado: ${levInfo.atrasadas} atividade(s) com início adiado; término ${fmt(fromMin(cpmInfo.finish))} (sem nivelar: ${fmt(fromMin(levInfo.finish0))})${levInfo.overload ? `; ${levInfo.overload} atividade(s) sozinhas já passam do limite` : ''}.` : 'Sem nivelamento: as datas seguem só a lógica.';
+  $('levDlg').showModal();
+}
+function applyLev(on) {
+  const lim = {}; for (const i of $('levBody').querySelectorAll('[data-lim]')) { const v = parseFloat(i.value); if (v > 0) lim[i.dataset.lim] = v; }
+  lev = { on, limites: lim }; jset('p4d-lev-v1', lev);
+  runCpm(); relink(); renderGantt(); showInfo(); openLev();
+  status(levInfo ? `Recursos nivelados: ${levInfo.atrasadas} atividade(s) adiadas, término ${fmt(fromMin(cpmInfo.finish))}` : 'Nivelamento desligado');
+}
+$('levOk').onclick = () => applyLev($('levOn').checked || true);
+$('levOff').onclick = () => applyLev(false);
+$('levClose').onclick = () => $('levDlg').close();
+Object.assign(CMD, { level: openLev });
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();

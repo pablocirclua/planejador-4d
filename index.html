@@ -437,7 +437,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.27</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.28</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -547,6 +547,7 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="col" style="max-width:210px;color:var(--suave);font-size:12px;white-space:normal">Datas P50/P80/P90 de cada atividade e CAPEX com contingência, exportados pelo FV Riscos (Relatório › Exportar para o FV Planner 4D).</div><div class="cap">Cronograma probabilístico</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="histo"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><rect x="5" y="12" width="3" height="9"/><rect x="10.5" y="7" width="3" height="14"/><rect x="16" y="10" width="3" height="11"/><path d="M4 18C9 17 13 9 20 4" stroke-dasharray="2 2"/></svg>Histograma</button>
+        <button class="rb" data-cmd="level" title="Adia atividades não iniciadas para que nenhum recurso passe do limite por dia"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><rect x="5" y="13" width="3" height="8"/><rect x="10.5" y="13" width="3" height="8"/><rect x="16" y="13" width="3" height="8"/><path d="M3 11h18" stroke-dasharray="3 2"/></svg>Nivelar recursos</button>
         <button class="rb" data-cmd="histoCsv"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5M9 13h8M9 17h8M12 10v10"/></svg>Exportar CSV</button>
       </div><div class="cap">Recursos</div></div>
     </div>
@@ -913,6 +914,14 @@ body.dragging .tn{cursor:grabbing}
   <p style="margin:0;color:var(--grafite)">Cada cenário guarda a sua lógica e as suas durações. Troque o cenário ativo na aba Planejamento; aqui você compara os términos e renomeia. "Comparar no 4D" usa o cenário como linha de base para ver as diferenças nas duas janelas.</p>
   <div id="scBody" style="max-height:60vh;overflow:auto"></div>
   <div class="acts"><button id="scClose" class="pri">Fechar</button></div>
+</dialog>
+<dialog id="levDlg" aria-labelledby="levH" style="max-width:820px">
+  <h2 id="levH">Nivelamento de recursos</h2>
+  <p style="margin:0;color:var(--grafite)">Informe o máximo por dia útil de cada recurso (na unidade do cronograma: horas para mão de obra e equipamentos). As atividades não iniciadas são adiadas, na ordem de início e folga, até caberem nos limites; as concluídas e em andamento não mudam. O 4D, o Gantt e o histograma passam a mostrar as datas niveladas.</p>
+  <div id="levBody" style="max-height:52vh;overflow:auto"></div>
+  <p id="levRes" class="fprev"></p>
+  <label class="ck" hidden><input type="checkbox" id="levOn"> Nivelar</label>
+  <div class="acts"><button id="levOk" class="pri">Nivelar</button><button id="levOff">Desligar o nivelamento</button><button id="levClose">Fechar</button></div>
 </dialog>
 <dialog id="colDlg" aria-labelledby="colH">
   <h2 id="colH">Colunas do Gantt</h2>

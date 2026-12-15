@@ -50,6 +50,7 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - v0.25: editar a lógica do cronograma (Propriedades da atividade › Lógica): nome, duração, calendário, tipo (nas novas), predecessoras e sucessoras com tipo TI/II/TT/IT e defasagem, nova atividade depois desta ou na EAP, excluir atividade, desfazer tudo; as edições ficam por cima do XER/XML e são reaplicadas ao reabrir; CPM recalcula na hora; .p4d "logica".
 - v0.26: exportar XER para o P6 (Arquivo › Exportar XER) a partir do XER original (src/xerw.js): nomes, durações, calendários, atividades novas (task_id e GUID novos) e excluídas (com as linhas filhas), vínculos com tipo e defasagem, avanço lançado aqui e datas/folgas recalculadas; demais tabelas intactas; mesma codificação do original. Reaberto aqui: 0 datas diferentes; lido no MPXJ ok.
 - v0.27: cenários (Planejamento › Cenários): novo cenário como cópia do plano, cada um com lógica e durações próprias, troca do cenário ativo, comparar términos (diferença em dias, críticas, atividades que mudaram) e "Comparar no 4D" (o cenário vira linha de base e abre as duas janelas); .p4d "cenarios".
+- v0.28: nivelamento de recursos (Planejamento › Nivelar recursos): pico por dia de cada recurso, limite por dia útil, esquema serial por início cedo e folga (src/cpm.js levelStarts/resourceProfile) que adia só as não iniciadas; CPM refeito com os inícios mínimos; 4D, Gantt e histograma com as datas niveladas; .p4d "nivelamento". PN01 com 3 recursos a 50% do pico: 1069 adiadas, picos dentro dos limites, 0,6 s.
 
 ## Rodar
 

@@ -130,6 +130,7 @@ export function schedule(tasks, { start, lagCal = 'pred' }) {
     if (t.dur === 0 && t.type === 'TT_FinMile') { // marco de término: termina no fim do trabalho anterior
       let ef = Math.max(es, efMin); if (t.cal.sub(ef, 0) !== ef) ef = t.cal.add(ef, 0); t.es = t.ef = ef; continue;
     }
+    if (t.notBefore != null && t.actStart == null) es = Math.max(es, t.notBefore); // nivelamento de recursos
     es = t.cal.add(es, 0);
     if (t.actStart != null) { t.ef = t.cal.add(Math.max(es, t.actStart), t.dur); t.es = t.actStart; t.active = true; continue; }
     let ef = t.cal.add(es, t.dur);
@@ -157,4 +158,75 @@ export function schedule(tasks, { start, lagCal = 'pred' }) {
     t.tf = t.active ? t.cal.work(t.ef, t.lf) : Math.min(t.cal.work(t.es, t.ls), t.cal.work(t.ef, t.lf)); // folga total (mínima, como FT_Min)
   }
   return { finish, loops };
+}
+
+// --- nivelamento de recursos -------------------------------------------------
+// Esquema serial (como o nivelador do P6, simplificado): em ordem de início cedo e folga, cada atividade não iniciada
+// começa na primeira data em que todos os seus recursos cabem nos limites por dia útil; as concluídas e em andamento ficam.
+// tasks já calculadas por schedule(); dem(t) = [{r, qty}] quantidade restante de cada recurso; limits = {r: máximo por dia}.
+// Devolve Map id -> início mínimo (minutos) das atividades que precisaram andar.
+const dayOf = m => Math.floor(m / 1440);
+function workDays(cal, a, b, cache) { // dias com trabalho entre os minutos a e b
+  const out = []; let k = cache.get(cal); if (!k) { k = new Map(); cache.set(cal, k); }
+  for (let d = dayOf(a), e = dayOf(Math.max(a, b - 1)); d <= e; d++) {
+    let w = k.get(d); if (w === undefined) { w = cal.work(d * 1440, d * 1440 + 1440) > 0; k.set(d, w); }
+    if (w) out.push(d);
+  }
+  return out;
+}
+export function resourceProfile(tasks, dem, from = -Infinity) { // uso por recurso e dia (Map r -> Map dia -> qtd)
+  const use = new Map(), cache = new Map();
+  for (const t of tasks) {
+    if (t.done || t.es === undefined) continue;
+    const ds = workDays(t.cal, Math.max(t.active ? from : t.es, t.es), t.ef, cache); if (!ds.length) continue;
+    for (const a of dem(t)) { if (!(a.qty > 0)) continue; let m = use.get(a.r); if (!m) use.set(a.r, m = new Map()); const q = a.qty / ds.length; for (const d of ds) m.set(d, (m.get(d) || 0) + q); }
+  }
+  return use;
+}
+export function levelStarts(tasks, { start, lagCal = 'pred', limits, dem, horizonDays = 3650 }) {
+  const byId = new Map(tasks.map(t => [t.id, t])), succ = new Map(tasks.map(t => [t.id, []]));
+  for (const t of tasks) for (const p of t.preds) if (byId.has(p.id)) succ.get(p.id).push(t.id);
+  const indeg = new Map(tasks.map(t => [t.id, t.preds.filter(p => byId.has(p.id)).length]));
+  const lagC = (p, s) => (lagCal === 'succ' ? s.cal : p.cal), cache = new Map(), use = new Map(), out = new Map();
+  const L = new Map(); // id -> [es, ef] nivelados
+  const lim = r => limits[r];
+  const prio = (a, b) => (a.es - b.es) || ((a.tf ?? 0) - (b.tf ?? 0));
+  const H = []; // fila de prioridade (heap)
+  const push = t => { H.push(t); let i = H.length - 1; while (i > 0) { const j = (i - 1) >> 1; if (prio(H[i], H[j]) >= 0) break; [H[i], H[j]] = [H[j], H[i]]; i = j; } };
+  const pop = () => { const top = H[0], last = H.pop(); if (H.length) { H[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < H.length && prio(H[l], H[m]) < 0) m = l; if (r < H.length && prio(H[r], H[m]) < 0) m = r; if (m === i) break; [H[i], H[m]] = [H[m], H[i]]; i = m; } } return top; };
+  for (const t of tasks) if (!indeg.get(t.id)) push(t);
+  let overload = 0;
+  while (H.length) {
+    const t = pop();
+    let es, ef;
+    if (t.done || t.active) { es = t.es; ef = t.ef; }
+    else {
+      es = t.cal.add(start, 0); let efMin = -Infinity;
+      for (const r of t.preds) {
+        const p = byId.get(r.id), lp = L.get(r.id); if (!p || !lp) continue;
+        const c = lagC(p, t), mv = (x, l) => l > 0 ? c.add(x, l) : l < 0 ? c.sub(x, -l) : x;
+        const pes = p.done ? Math.min(lp[0], start) : lp[0], pef = p.done ? Math.min(lp[1], start) : lp[1];
+        if (r.type === 'FS') es = Math.max(es, mv(pef, r.lag)); else if (r.type === 'SS') es = Math.max(es, mv(pes, r.lag));
+        else if (r.type === 'FF') efMin = Math.max(efMin, mv(pef, r.lag)); else if (r.type === 'SF') efMin = Math.max(efMin, mv(pes, r.lag));
+      }
+      if (efMin > -Infinity) es = Math.max(es, t.cal.sub(efMin, t.dur));
+      es = t.cal.add(es, 0); ef = t.cal.add(es, t.dur);
+      const d = dem(t).filter(a => a.qty > 0 && lim(a.r) > 0);
+      if (d.length && t.dur > 0) {
+        const es0 = es;
+        for (let i = 0; i < horizonDays; i++) {
+          const ds = workDays(t.cal, es, ef, cache);
+          const fits = ds.length && d.every(a => { const q = a.qty / ds.length, m = use.get(a.r); return q > lim(a.r) + 1e-9 ? true : ds.every(x => (m?.get(x) || 0) + q <= lim(a.r) + 1e-9); });
+          if (fits) break;
+          es = t.cal.add((dayOf(es) + 1) * 1440, 0); ef = t.cal.add(es, t.dur);
+          if (i === horizonDays - 1) { es = es0; ef = t.cal.add(es, t.dur); overload++; }
+        }
+        if (es > t.es) out.set(t.id, es);
+      }
+    }
+    L.set(t.id, [es, ef]);
+    if (!t.done) { const ds = workDays(t.cal, t.active ? Math.max(es, start) : es, ef, cache); if (ds.length) for (const a of dem(t)) { if (!(a.qty > 0)) continue; let m = use.get(a.r); if (!m) use.set(a.r, m = new Map()); const q = a.qty / ds.length; for (const x of ds) m.set(x, (m.get(x) || 0) + q); } }
+    for (const s of succ.get(t.id)) { indeg.set(s, indeg.get(s) - 1); if (!indeg.get(s)) push(byId.get(s)); }
+  }
+  return { starts: out, overload };
 }
