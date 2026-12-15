@@ -19,6 +19,8 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 
 - Avanço físico: datas reais e % concluído do arquivo (XER, PMXML, MSPDI) ou editados em Propriedades; CPM em lógica retida a partir da data de status (aba *Planejamento*).
 - Linhas de base gravadas no projeto (`linhasDeBase`), barra cinza no Gantt; 4D pela linha de base ou comparando (azul-claro adiantado, vermelho atrasado).
+- Conferido com XER do P6 com avanço (PN01, data 30/10/2026): 1635/1635 datas iguais. Predecessora concluída vale até a data de status (a defasagem conta das datas reais).
+- Recursos (v0.8): lê recursos e atribuições do XER (RSRC/TASKRSRC), PMXML e MSPDI. Aba *Histograma de recursos* ao lado do Gantt: semana ou mês, realizado x previsto, curva S, linha de base, filtro (todas, com peças, seleção do Gantt) e exportação CSV para Excel (`src/histo.js`). Quantidade real: a do arquivo, ou planejada × % físico.
 
 ## Rodar
 
@@ -30,7 +32,7 @@ npm run build    # gera dist/index.html (arquivo único)
 
 ## Próximos passos
 
-Fase 1 restante: importação de MPP (via MPXJ) e ajustes vindos dos testes. Depois, fase 2 (planejamento completo) e fase 3 (custos 5D).
+Fase 2 restante: relatórios PDF/Excel, MPP (via MPXJ), exportar para P6/MS Project, cenários. Depois, fase 3 (custos 5D).
 
 Dados de obra (FBX, XER, IFC) ficam fora do repositório; veja `.gitignore`.
 

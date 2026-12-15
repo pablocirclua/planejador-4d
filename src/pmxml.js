@@ -101,10 +101,19 @@ export function readPmxml(buf) {
     s.preds.push({ id: val(r, 'PredecessorActivityObjectId'), type: REL[val(r, 'Type')] || 'FS', lag: Math.round(num(val(r, 'Lag')) * 60) });
   }
   for (const t of tasks) wbs.get(t.wbs)?.tasks.push(t);
+  // recursos e quantidades
+  const units = new Map(all('UnitOfMeasure').map(n => [val(n, 'ObjectId'), val(n, 'Abbreviation')]));
+  const RT = { Labor: 'labor', Nonlabor: 'equip', Material: 'mat' };
+  const resources = new Map(all('Resource').map(n => [val(n, 'ObjectId'), { id: val(n, 'ObjectId'), name: val(n, 'Name'), short: val(n, 'Id'), parent: val(n, 'ParentObjectId'), type: RT[val(n, 'ResourceType')] || 'equip', unit: units.get(val(n, 'UnitOfMeasureObjectId')) || '' }]));
+  for (const n of all('ResourceAssignment')) {
+    const t = byId.get(val(n, 'ActivityObjectId')), r = val(n, 'ResourceObjectId'); if (!t || !resources.has(r)) continue;
+    (t.rsrc ||= []).push({ r, plan: num(val(n, 'PlannedUnits')), act: num(val(n, 'ActualUnits')), rem: num(val(n, 'RemainingUnits')),
+      cost: num(val(n, 'PlannedCost')), actCost: num(val(n, 'ActualCost')), remCost: num(val(n, 'RemainingCost')) });
+  }
   const so = kid(proj, 'ScheduleOptions');
   const dd = val(proj, 'DataDate') || val(proj, 'LastScheduleDate') || val(proj, 'PlannedStartDate');
   return {
-    tasks, wbs, project: val(proj, 'Id'), calendars, defaultCal: val(proj, 'ActivityDefaultCalendarObjectId'),
+    tasks, resources, wbs, project: val(proj, 'Id'), calendars, defaultCal: val(proj, 'ActivityDefaultCalendarObjectId'),
     dataDate: dd ? dd.slice(0, 16).replace('T', ' ') : '',
     lagCal: /Successor/i.test(so ? val(so, 'RelationshipLagCalendar') : '') ? 'succ' : 'pred', source: 'p6', attrNames: [...attrNames].sort()
   };

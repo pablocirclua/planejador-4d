@@ -11,6 +11,7 @@ import { elementInfo, buildLinker } from './link.js';
 import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './platform.js';
 import { exportVideo } from './video.js';
 import { createGantt } from './gantt.js';
+import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv } from './histo.js';
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import logoUrl from './assets/logo-fv.png';
 import conchaUrl from './assets/concha.png';
@@ -66,6 +67,7 @@ let xer = null, elements = [], tasksLinked = [], t0 = 0, t1 = 0, cur = 0, playin
 let loaded = { schedule: null, models: [] }; // arquivos abertos (nome e, no desktop, caminho)
 let selWbs = null, showCrit = false;
 let hidden = new Set(), isolated = null; // peças ocultas / isoladas pelo usuário (só visualização)
+let histoOn = false, hVer = 0, hSel = jget('p4d-hsel-v1', null), hTree = null, hTreeOf = null, hCache = null, hKey = '', hHover = -1, hFind = () => -1;
 let selTask = null, onlyModel = true, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
 // identidade da peça, que sobrevive à reexportação e à troca do nome do arquivo:
 // GUID quando houver; senão tag + nome + caminho na árvore do modelo
@@ -116,7 +118,8 @@ function runCpm() {
   const start = toMin(statusDate || xer.dataDate) ?? Math.min(...items.map(i => i.ref.start ? toMin(i.ref.start.toISOString().slice(0, 16)) : Infinity));
   cpmStart = start;
   const r = schedule(items, { start, lagCal: xer.lagCal });
-  for (const i of items) { const t = i.ref; t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.done = !!i.done; t.active = !!i.active; t.critical = !i.done && i.tf <= 0; t.calDay = 480; }
+  for (const i of items) { const t = i.ref; t._cal = i.cal; t._es = i.es; t._ef = i.ef; t._dur = i.dur; t.edited = progEdits.has(t.code); t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.done = !!i.done; t.active = !!i.active; t.critical = !i.done && i.tf <= 0; t.calDay = 480; }
+  hVer++; if (histoOn) renderHList();
   if (!cpmInfo) cpmInfo = { finish0: r.finish };
   cpmInfo.finish = r.finish; cpmInfo.loops = r.loops;
   $('proj').textContent = (xer.project ? '· ' + xer.project + ' ' : '') + '· término ' + fmt(fromMin(r.finish));
@@ -216,7 +219,7 @@ function fit() {
 }
 
 function relink() {
-  tree = null;
+  tree = null; hVer++;
   for (const o of root.children) o.updateMatrixWorld(true);
   if (!xer) { for (const el of elements) el.link = null; paint(); return renderGantt(); }
   const link = buildRuleLinker(rules, xer, buildLinker(xer));
@@ -309,6 +312,7 @@ function computeBaseEls() {
 }
 function paint() {
   dirty = true;
+  if (histoOn) drawHistoNow();
   const ghost = $('ghost').checked;
   let done = 0, linked = 0;
   for (const o of root.children) o.traverse(m => {
@@ -452,6 +456,18 @@ function showInfo() {
       acts2.append(btn('Gravar avanço', () => setProg(t, { pct: ip.value === '' ? null : Math.max(0, Math.min(100, +ip.value)), as: ia.value || ie.value || null, ae: ie.value || null }), true));
       if (progEdits.has(t.code)) acts2.append(btn('Voltar ao do arquivo', () => setProg(t, null)));
       info.append(acts2);
+    }
+    if (t.rsrc?.length && xer.resources) { // recursos da atividade
+      info.append(el('h3', '', 'Recursos'));
+      const tb = el('table', 'rs'), nf = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+      tb.innerHTML = '<tr><th>Recurso</th><th class="n">Planejado</th><th class="n">Realizado</th><th class="n">Restante</th></tr>';
+      for (const a of t.rsrc) {
+        const r = xer.resources.get(a.r), act = Math.min(a.plan, t.edited || !(a.act > 0) ? a.plan * (t.done ? 1 : (t.pctEff || 0) / 100) : a.act), u = ' ' + unitOf(r);
+        const tr = tb.insertRow(); tr.insertCell().textContent = r ? r.name : a.r;
+        [a.plan, act, a.plan - act].forEach(v => { const c = tr.insertCell(); c.className = 'n'; c.textContent = nf(v) + u; });
+        tr.title = 'Ver no histograma'; tr.style.cursor = 'pointer'; tr.onclick = () => { hSel = a.r; jset('p4d-hsel-v1', hSel); setHisto(true); };
+      }
+      info.append(tb);
     }
     if (t.dur !== undefined && !/Mile/.test(t.type) && !t.done) {
       const row = el('div', 'durrow');
@@ -1154,6 +1170,8 @@ const CMD = {
   selTag: () => { const [e] = selected; if (e?.info.tag) { selected = new Set(elements.filter(x => x.info.tag === e.info.tag)); paint(); showInfo(); } },
   selTask: () => { if (selTask) { selected = new Set(linkCount.get(selTask) || []); paint(); showInfo(); } },
   tglProps: b => { document.body.classList.toggle('noprops'); b.classList.toggle('on', !document.body.classList.contains('noprops')); },
+  histo: () => { if (document.body.classList.contains('nogantt')) CMD.tglGantt(document.querySelector('[data-cmd=tglGantt]')); setHisto(true); },
+  histoCsv: exportHisto,
   tglGantt: b => { document.body.classList.toggle('nogantt'); b.classList.toggle('on', !document.body.classList.contains('nogantt')); },
   zoomIn: () => gantt?.zoomIn(), zoomOut: () => gantt?.zoomOut(), zoomFit: () => gantt?.zoomFit(), goToday: () => gantt?.scrollToDate(cur),
   about: () => $('aboutDlg').showModal(),
@@ -1188,6 +1206,87 @@ function loop(now) {
   controls.update();
   if (dirty || playing) { dirty = false; renderer.render(scene, camera); updMarks(); }
   requestAnimationFrame(loop);
+}
+// ---------- histograma de recursos ----------
+const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
+function setHisto(on) {
+  histoOn = on;
+  $('paneGantt').classList.toggle('histo', on);
+  document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', (b.dataset.btab === 'histo') === on));
+  if (on) { renderHList(); drawHistoNow(); } else renderGantt();
+}
+document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setHisto(b.dataset.btab === 'histo'));
+function hNodes() {
+  if (!xer?.resources?.size) return null;
+  if (hTreeOf !== xer) { hTree = resourceTree(xer.resources, xer.tasks); hTreeOf = xer; }
+  return hTree;
+}
+function renderHList() {
+  const box = $('hlist'); box.textContent = '';
+  const T = hNodes();
+  if (!T || !T.roots.length) { box.innerHTML = `<p class="vazio" style="padding:8px 10px">${xer ? 'Este cronograma não tem recursos atribuídos às atividades.' : 'Abra o cronograma para ver os recursos.'}</p>`; return; }
+  if (!T.nodes.get(hSel)) { // escolhe um padrão: o primeiro grupo de mão de obra, senão o primeiro recurso
+    const all = [...T.nodes.values()].filter(n => n.used || n.kids.length);
+    const lab = all.find(n => n.kids.length && n.kids.every(k => k.type === 'labor') && leavesOf(n).units.length === 1) || all.find(n => n.used);
+    hSel = lab?.id ?? null;
+  }
+  const row = (n, depth) => {
+    const { ids, units } = leavesOf(n), ok = units.length === 1;
+    const d = document.createElement('div'); d.className = 'hn' + (n.id === hSel ? ' sel' : ''); d.style.paddingLeft = 8 + depth * 14 + 'px';
+    d.setAttribute('role', 'option'); d.setAttribute('aria-selected', n.id === hSel);
+    d.textContent = (n.kids.length ? '▸ ' : '') + n.name;
+    const u = document.createElement('span'); u.className = 'u'; u.textContent = ok ? (ids.size > 1 ? ids.size + ' rec. · ' : '') + units[0] : 'unidades diferentes'; d.append(u);
+    d.title = n.short ? n.short + ' · ' + (TIPO[n.type] || '') : n.name;
+    if (ok) d.onclick = () => { hSel = n.id; jset('p4d-hsel-v1', hSel); renderHList(); drawHistoNow(); }; else d.style.opacity = .6;
+    box.append(d);
+    n.kids.forEach(k => row(k, depth + 1));
+  };
+  T.roots.forEach(n => row(n, 0));
+}
+function histoData() {
+  const T = hNodes(), node = T?.nodes.get(hSel);
+  if (!node) return null;
+  const { ids, units } = leavesOf(node), kind = $('hKind').value, scope = $('hScope').value, b = curBase();
+  const key = [hVer, hSel, kind, scope, b?.id || '', scope === 'sel' ? (selTask ? 't' + selTask.id : selWbs ? 'w' + selWbs.id : '') : ''].join('|');
+  if (hCache && hKey === key) return hCache;
+  let filter = null;
+  if (scope === 'model') filter = t => linkCount.has(t);
+  else if (scope === 'sel') { const set = new Set(); if (selTask) set.add(selTask); else if (selWbs) { const w = x => { x.tasks.forEach(t => set.add(t)); x.kids.forEach(w); }; w(selWbs); } filter = t => set.has(t); }
+  let from = Infinity, to = -Infinity;
+  for (const t of xer.tasks) if (t._es != null) { from = Math.min(from, t._es); to = Math.max(to, t._ef); }
+  if (b) for (const v of Object.values(b.datas)) { from = Math.min(from, v[0]); to = Math.max(to, v[1]); }
+  const H = computeHisto({ tasks: xer.tasks, ids, kind, statusMin: cpmStart, base: b?.datas, filter, from, to });
+  H.unit = units[0]; H.name = node.name; H.kind = kind;
+  // corta meses vazios nas pontas para o gráfico não ficar espremido
+  let i0 = H.B.findIndex(p => p.act + p.rem + p.base), i1 = H.B.length - 1;
+  while (i1 > 0 && !(H.B[i1].act + H.B[i1].rem + H.B[i1].base)) i1--;
+  if (i0 >= 0) H.B = H.B.slice(Math.max(0, i0 - 1), i1 + 2);
+  hCache = H; hKey = key; return H;
+}
+function drawHistoNow() {
+  const cv = $('hcv'); if (!histoOn || !cv.clientWidth) return;
+  const H = xer ? histoData() : null, kind = $('hKind').value;
+  const nf = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 0 });
+  const leg = $('hleg');
+  if (H) {
+    const tot = H.tot.act + H.tot.rem;
+    leg.innerHTML = `<span><b>${esc(H.name)}</b> · total ${nf(tot)} ${esc(H.unit)}</span><span><i style="background:#4D4D4F"></i>Realizado ${nf(H.tot.act)} (${tot ? Math.round(H.tot.act / tot * 100) : 0}%)</span><span><i style="background:#EC008B"></i>Previsto ${nf(H.tot.rem)}</span>` +
+      ($('hBase').checked && H.tot.base ? `<span><i style="background:#26262a;height:2px;vertical-align:3px;border-radius:0"></i>Linha de base ${nf(H.tot.base)}</span>` : $('hBase').checked && !curBase() ? '<span style="color:var(--suave)">Sem linha de base ativa (aba Planejamento)</span>' : '');
+  } else leg.textContent = '';
+  hFind = drawHisto(cv, H, { kind, unit: H?.unit || '', curMin: xer && t1 > t0 ? minOfMs(cur) : null, statusMin: cpmStart, showCum: $('hCum').checked, showBase: $('hBase').checked, hover: hHover });
+}
+new ResizeObserver(() => drawHistoNow()).observe($('hcv'));
+['hKind', 'hScope', 'hCum', 'hBase'].forEach(id => $(id).addEventListener('change', drawHistoNow));
+$('hcv').onmousemove = e => { const i = hFind(e.offsetX); if (i !== hHover) { hHover = i; drawHistoNow(); } };
+$('hcv').onmouseleave = () => { hHover = -1; drawHistoNow(); };
+$('hcv').onclick = e => { const i = hFind(e.offsetX), H = hCache; if (i >= 0 && H) setCur(+fromMin((H.B[i].s + H.B[i].e) / 2)); };
+async function exportHisto() {
+  const H = xer && hNodes() ? histoData() : null;
+  if (!H) { status('Abra um cronograma com recursos e escolha um recurso no histograma'); return; }
+  const bytes = new TextEncoder().encode(histoCsv(H, { kind: H.kind, unit: H.unit, name: H.name }));
+  const nome = 'histograma-' + H.name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').toLowerCase() + '.csv';
+  try { const path = await saveBytes(nome, bytes, 'Planilha CSV', ['csv']); status(path ? `Histograma salvo: ${path.split(/[\\/]/).pop()}` : 'Exportação cancelada'); }
+  catch (err) { status('Erro ao exportar: ' + err.message); }
 }
 requestAnimationFrame(loop);
 renderGantt();

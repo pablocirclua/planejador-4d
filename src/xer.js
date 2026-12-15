@@ -41,7 +41,16 @@ export function readXer(buf) {
     const k = byTask.get(r.fk_id), ty = udf.get(r.udf_type_id), v = r.udf_text || r.udf_number || (r.udf_date || '').slice(0, 10);
     if (k && ty && v) { (k.attrs ||= {})[ty] = v; attrNames.add(ty); }
   }
+  // recursos e quantidades (mão de obra, equipamento, material)
+  const units = new Map((t.UMEASURE || []).map(r => [r.unit_id, r.unit_abbrev]));
+  const RT = { RT_Labor: 'labor', RT_Equip: 'equip', RT_Mat: 'mat' };
+  const resources = new Map((t.RSRC || []).map(r => [r.rsrc_id, { id: r.rsrc_id, name: r.rsrc_name, short: r.rsrc_short_name, parent: r.parent_rsrc_id, type: RT[r.rsrc_type] || 'equip', unit: units.get(r.unit_id) || '' }]));
+  for (const r of t.TASKRSRC || []) {
+    const k = byTask.get(r.task_id); if (!k || !resources.has(r.rsrc_id)) continue;
+    (k.rsrc ||= []).push({ r: r.rsrc_id, plan: num(r.target_qty), act: num(r.act_reg_qty) + num(r.act_ot_qty), rem: num(r.remain_qty),
+      cost: num(r.target_cost), actCost: num(r.act_reg_cost) + num(r.act_ot_cost), remCost: num(r.remain_cost) });
+  }
   const proj = (t.PROJECT || [])[0] || {};
-  return { tasks, wbs, project: proj.proj_short_name || '', calendars, defaultCal: proj.clndr_id,
+  return { tasks, resources, wbs, project: proj.proj_short_name || '', calendars, defaultCal: proj.clndr_id,
     dataDate: proj.last_recalc_date || proj.plan_start_date, lagCal: /Successor/.test(opt.sched_calendar_on_relationship_lag || '') ? 'succ' : 'pred', source: 'p6', attrNames: [...attrNames].sort() };
 }

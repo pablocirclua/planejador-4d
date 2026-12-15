@@ -120,10 +120,12 @@ export function schedule(tasks, { start, lagCal = 'pred' }) {
     for (const r of t.preds) {
       const p = byId.get(r.id); if (!p || p.es === undefined) continue;
       const c = lagC(p, t), mv = (x, l) => l > 0 ? c.add(x, l) : l < 0 ? c.sub(x, -l) : x;
-      if (r.type === 'FS') es = Math.max(es, mv(p.ef, r.lag));
-      else if (r.type === 'SS') es = Math.max(es, mv(p.es, r.lag));
-      else if (r.type === 'FF') efMin = Math.max(efMin, mv(p.ef, r.lag));
-      else if (r.type === 'SF') efMin = Math.max(efMin, mv(p.es, r.lag));
+      // P6: datas reais de predecessora concluída valem no máximo até a data de status (a defasagem conta a partir delas)
+      const pes = p.done ? Math.min(p.es, start) : p.es, pef = p.done ? Math.min(p.ef, start) : p.ef;
+      if (r.type === 'FS') es = Math.max(es, mv(pef, r.lag));
+      else if (r.type === 'SS') es = Math.max(es, mv(pes, r.lag));
+      else if (r.type === 'FF') efMin = Math.max(efMin, mv(pef, r.lag));
+      else if (r.type === 'SF') efMin = Math.max(efMin, mv(pes, r.lag));
     }
     if (t.dur === 0 && t.type === 'TT_FinMile') { // marco de término: termina no fim do trabalho anterior
       let ef = Math.max(es, efMin); if (t.cal.sub(ef, 0) !== ef) ef = t.cal.add(ef, 0); t.es = t.ef = ef; continue;

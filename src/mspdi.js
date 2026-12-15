@@ -35,9 +35,22 @@ export function readMspdi(buf) {
     }
   }
   for (const w of wbs.values()) wbs.get(w.parent)?.kids.push(w);
+  // recursos: trabalho em horas (mão de obra) ou quantidade (material)
+  const hrs = s => { const m = (s || '').match(/PT(\d+(?:\.\d+)?)H(\d+)M/); return m ? +m[1] + +m[2] / 60 : 0; };
+  const resources = new Map();
+  for (const n of doc.getElementsByTagName('Resource')) {
+    const uid = q(n, 'UID'), name = q(n, 'Name'); if (!name) continue;
+    const ty = q(n, 'Type'); // 0 material, 1 trabalho, 2 custo
+    resources.set('msr-' + uid, { id: 'msr-' + uid, name, short: q(n, 'Initials') || name, parent: '', type: ty === '0' ? 'mat' : 'labor', unit: ty === '0' ? q(n, 'MaterialLabel') : 'h' });
+  }
+  const byUid = new Map(tasks.map(t => [t.id, t]));
+  for (const n of doc.getElementsByTagName('Assignment')) {
+    const t = byUid.get('msp-' + q(n, 'TaskUID')), r = 'msr-' + q(n, 'ResourceUID'); if (!t || !resources.has(r)) continue;
+    (t.rsrc ||= []).push({ r, plan: hrs(q(n, 'Work')), act: hrs(q(n, 'ActualWork')), rem: hrs(q(n, 'RemainingWork')), cost: +q(n, 'Cost') || 0, actCost: +q(n, 'ActualCost') || 0, remCost: +q(n, 'RemainingCost') || 0 });
+  }
   for (const k of tasks) wbs.get(k.wbs)?.tasks.push(k);
   // sem duração no arquivo: deduz do início e fim no calendário padrão
   const starts = tasks.map(t => t.start).filter(Boolean);
   const dataDate = starts.length ? new Date(Math.min(...starts)).toISOString().slice(0, 16).replace('T', ' ') : '';
-  return { tasks, wbs, project: proj, calendars: new Map(), defaultCal: '', dataDate, lagCal: 'pred', source: 'msp' };
+  return { tasks, resources, wbs, project: proj, calendars: new Map(), defaultCal: '', dataDate, lagCal: 'pred', source: 'msp' };
 }

@@ -110,6 +110,35 @@ button.pri:hover{background:#c80076!important}
 .gtools label{display:flex;align-items:center;gap:4px;color:var(--grafite);font-size:12px}
 #gwrap{flex:1;display:grid;grid-template-columns:var(--gtw,min(780px,52%)) 5px minmax(0,1fr);min-height:0}
 #gwrap>.split{cursor:col-resize}
+/* histograma de recursos */
+.btabs{display:flex;align-items:stretch;height:28px;margin-left:-10px}
+.btabs button{border:0;background:none;padding:0 12px;border-bottom:3px solid transparent;color:var(--suave);font-weight:600;font-size:12.5px;border-radius:0}
+.btabs button[aria-selected=true]{color:var(--magenta);border-bottom-color:var(--magenta)}
+#paneGantt.histo #gwrap,#paneGantt.histo .gtools,#paneGantt.histo #gTitle{display:none}
+#hwrap{display:none;flex:1;min-height:0;grid-template-columns:270px minmax(0,1fr)}
+#paneGantt.histo #hwrap{display:grid}
+.hside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--linha)}
+.hopt{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px;padding:8px;border-bottom:1px solid var(--linha);font-size:12px;color:var(--suave)}
+.hopt label{display:grid;gap:2px}
+.hopt label.ck{display:flex;align-items:center;gap:4px;color:var(--grafite)}
+.hopt select{border:1px solid var(--linha2);border-radius:4px;padding:2px 4px;background:#fff;min-width:0}
+.hopt button{grid-column:1/-1;border:1px solid var(--linha2);background:#fff;border-radius:4px;padding:3px 8px;color:var(--grafite);font-size:12px}
+.hopt button:hover{border-color:var(--magenta);color:var(--magenta)}
+#hlist{overflow:auto;flex:1;padding:4px 0 8px;font-size:12.5px}
+.hn{display:flex;align-items:center;gap:4px;height:22px;padding-right:8px;white-space:nowrap;cursor:pointer}
+.hn:hover{background:#faf5f8}
+.hn.sel{background:var(--sel);color:var(--magenta);font-weight:600}
+.hn .u{margin-left:auto;overflow:hidden;text-overflow:ellipsis;min-width:0;padding-left:6px;color:var(--suave);font-size:11px;font-weight:400}
+.hg{padding:6px 10px 2px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--suave);font-weight:600}
+.hc{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
+.hleg{display:flex;gap:14px;padding:6px 12px 0;font-size:12px;color:var(--grafite);flex:none;flex-wrap:wrap}
+.hleg i{display:inline-block;width:12px;height:10px;margin-right:4px;vertical-align:-1px;border-radius:2px}
+.hleg b{font-weight:600}
+#hcv{flex:1;min-height:0;width:100%;cursor:crosshair}
+#info table.rs{width:100%;border-collapse:collapse;font-size:12px;margin:4px 0 8px}
+#info table.rs th{text-align:left;color:var(--suave);font-weight:600;border-bottom:1px solid var(--linha);padding:2px 4px}
+#info table.rs td{padding:2px 4px;border-bottom:1px solid #f1f1f3}
+#info table.rs td.n,#info table.rs th.n{text-align:right;white-space:nowrap}
 .gt,.gc{display:grid;grid-template-rows:38px minmax(0,1fr);min-height:0;min-width:0}
 .gth{display:grid;border-bottom:1px solid var(--linha2);background:#fafafb;font-size:11.5px;color:var(--suave);font-weight:600;text-transform:uppercase;letter-spacing:.02em}
 .gth div{display:flex;align-items:flex-end;padding:0 6px 5px;border-right:1px solid var(--linha)}
@@ -232,7 +261,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.7</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.8</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -310,6 +339,10 @@ body.dragging .tn{cursor:grabbing}
         <label>Simular <select id="simMode" aria-label="O que simular"><option value="atual">cronograma atual</option><option value="base">linha de base</option><option value="comparar">atual comparado à linha de base</option></select></label>
         <span style="font-size:11.5px;color:var(--suave);max-width:230px;white-space:normal">Comparando: azul-claro = adiantado, vermelho = atrasado, na data da simulação.</span>
       </div><div class="cap">Planejado x real no 4D</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="histo"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><rect x="5" y="12" width="3" height="9"/><rect x="10.5" y="7" width="3" height="14"/><rect x="16" y="10" width="3" height="11"/><path d="M4 18C9 17 13 9 20 4" stroke-dasharray="2 2"/></svg>Histograma</button>
+        <button class="rb" data-cmd="histoCsv"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5M9 13h8M9 17h8M12 10v10"/></svg>Exportar CSV</button>
+      </div><div class="cap">Recursos</div></div>
     </div>
     <div class="rb-pane" data-pane="vista">
       <div class="grp"><div class="its">
@@ -404,7 +437,7 @@ body.dragging .tn{cursor:grabbing}
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
   <section class="pane" id="paneGantt" aria-label="Gantt">
-    <div class="ph"><span id="gTitle">Gantt</span><span class="sp"></span>
+    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
         <button data-cmd="zoomOut" title="Afastar">−</button><button data-cmd="zoomIn" title="Aproximar">+</button><button data-cmd="zoomFit" title="Mostrar tudo">Tudo</button></div>
     </div>
@@ -412,6 +445,19 @@ body.dragging .tn{cursor:grabbing}
       <div class="gt"><div class="gth" id="gth"></div><div class="gtb" id="gtb"><div class="rows" id="grows"></div></div></div>
       <div class="split" id="splitG" role="separator" aria-orientation="vertical" aria-label="Redimensionar tabela do Gantt"></div>
       <div class="gc"><div class="gch" id="gch" title="Clique ou arraste para mudar a data da simulação"><canvas id="gcHead"></canvas></div><div class="gcb" id="gcb"><canvas id="gcBody"></canvas><div class="spacer" id="gsp"></div></div></div>
+    </div>
+    <div id="hwrap">
+      <div class="hside">
+        <div class="hopt">
+          <label>Período <select id="hKind" aria-label="Período do histograma"><option value="week">semana</option><option value="month">mês</option></select></label>
+          <label>Atividades <select id="hScope" aria-label="Atividades do histograma"><option value="all">todas</option><option value="model">com peças no modelo</option><option value="sel">seleção do Gantt</option></select></label>
+          <label class="ck"><input type="checkbox" id="hCum" checked> Curva S</label>
+          <label class="ck"><input type="checkbox" id="hBase" checked> Linha de base</label>
+          <button data-cmd="histoCsv">Exportar para Excel (CSV)</button>
+        </div>
+        <div id="hlist" role="listbox" aria-label="Recursos"></div>
+      </div>
+      <div class="hc"><div class="hleg" id="hleg"></div><canvas id="hcv" aria-label="Histograma de recursos"></canvas></div>
     </div>
   </section>
 </main>
@@ -489,7 +535,7 @@ body.dragging .tn{cursor:grabbing}
 <dialog id="aboutDlg" aria-labelledby="aboutH">
   <h2 id="aboutH">Sobre o FV Planner 4D</h2>
   <img id="aboutLogo" alt="Future Vision Project Control">
-  <p><b>FV Planner 4D</b> versão 0.7: planejamento e simulação 4D de obras.</p>
+  <p><b>FV Planner 4D</b> versão 0.8: planejamento e simulação 4D de obras.</p>
   <p>Desenvolvido por Future Vision Project Control. Lê modelos FBX e IFC e cronogramas do Primavera P6 (XER) e do MS Project (XML). Os arquivos ficam no seu computador.</p>
   <p style="color:var(--suave);font-size:12px">Componentes de código aberto: three.js (MIT), web-ifc (MPL-2.0), Mediabunny (MPL-2.0), Tauri (MIT/Apache-2.0).</p>
   <div class="acts"><button onclick="this.closest('dialog').close()" class="pri">Fechar</button></div>
