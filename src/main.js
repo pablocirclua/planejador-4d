@@ -603,6 +603,7 @@ function legendItems() {
   return out;
 }
 function updLegend() {
+  if (rev) { $('legend').innerHTML = Object.entries(REV_CAT).filter(([k]) => revShow.has(k)).map(([, [t, c]]) => `<span><i style="background:${c}"></i>${t}</span>`).join(''); $('legend').hidden = false; return; }
   if (clashView) { $('legend').innerHTML = '<span><i style="background:#e11d2a"></i>Peça A</span><span><i style="background:#16a34a"></i>Peça B</span><span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Demais peças</span>'; return; }
   if (cprof.on && cLegend.length) { $('legend').innerHTML = `<b class="lgt">${esc(cprof.modo === 'filtros' ? 'Cor por filtro' : 'Cor por ' + (pieceFields().find(f => f.id === cprof.campo)?.label || 'propriedade'))}</b>` + cLegend.slice(0, 24).map(([n, c, k]) => `<span><i style="background:${c}"></i>${esc(n)} <small>${k}</small></span>`).join('') + (cLegend.length > 24 ? `<span>+${cLegend.length - 24}</span>` : ''); return; }
   $('legend').innerHTML = legendItems().map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('') +
@@ -725,6 +726,7 @@ function applyMode(mode) {
         else if (cprof.outros === 'transp') { mat = M.ghost; vis = ghost; }
       }
     }
+    if (rev && el) { const rm = revMat(el); if (rm) { if (rm[0]) mat = rm[0]; vis = rm[1]; } }
     if (clashView) { // interferência aberta: A vermelho, B verde, o resto esmaecido
       const inA = clashView.a.has(el), inB = clashView.b.has(el);
       if (inA || inB) { mat = inA ? M.clashA : M.clashB; vis = true; } else if (vis) mat = M.ghost;
@@ -2129,7 +2131,7 @@ addEventListener('keydown', e => { if (e.key === 'F1' && e.ctrlKey) { e.preventD
 setRibbonCollapsed(localStorage.getItem('p4d-rbcol-v1') === '1');
 const CMD = {
   openPrj: () => $('fPrj').click(), savePrj: () => saveProject(), openModels: () => $('fFbx').click(), openSched: () => $('fXer').click(),
-  delObj: delPrim, vpSave: () => { if (!elements.length) { status('Abra um modelo antes'); return; } const v = newVp(); saveVps(); vpSel = v.id; setBottom('vp'); status(`${v.nome} salvo`); }, redline: () => redl ? endRedline() : startRedline(), vpTab: () => setBottom('vp'), cprof: () => openCprof(), cprofTgl: () => { cprof.on = !cprof.on; cpApply(); }, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
+  delObj: delPrim, revTab: () => setBottom('rev'), vpSave: () => { if (!elements.length) { status('Abra um modelo antes'); return; } const v = newVp(); saveVps(); vpSel = v.id; setBottom('vp'); status(`${v.nome} salvo`); }, redline: () => redl ? endRedline() : startRedline(), vpTab: () => setBottom('vp'), cprof: () => openCprof(), cprofTgl: () => { cprof.on = !cprof.on; cpApply(); }, filtros: () => openFilters(), colunas: () => openCols(), fSel: () => selectByPieceFilter(),
   fLimpar: () => { setFilters({ ativ: '', peca: '' }); if (query) { query = ''; $('q').value = ''; renderGantt(); } }, video: () => openVideo(), animTab: () => setBottom('anim'), play: () => { if (t1 > t0) setPlaying(!playing); }, toStart: () => setCur(t0), toEnd: () => setCur(t1),
   fit: () => { if (elements.length) fit(); }, clearSel: () => clearSel(),
   crit: () => { showCrit = !showCrit; document.querySelectorAll('[data-toggle=crit]').forEach(b => b.classList.toggle('on', showCrit)); renderGantt(); },
@@ -2339,7 +2341,7 @@ function setBottom(tab) {
   bottomTab = tab; histoOn = tab === 'histo';
   $('paneGantt').dataset.tab = tab;
   document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === tab));
-  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else renderGantt();
+  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else if (tab === 'rev') renderRev(); else renderGantt();
 }
 const setHisto = on => setBottom(on ? 'histo' : 'gantt');
 document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setBottom(b.dataset.btab));
@@ -3074,6 +3076,109 @@ async function vpPdf() {
   try { const path = await saveBytes('pontos-de-vista.pdf', P.output(), 'Relatório PDF', ['pdf']); status(path ? `Relatório salvo: ${path.split(/[\\/]/).pop()} (${n} páginas)` : 'Cancelado'); } catch (err) { status('Erro ao salvar: ' + err.message); }
 }
 $('vpPdf').onclick = vpPdf;
+// ---------- comparar revisões do modelo (como o Compare do Navisworks) ----------
+const REV_CAT = { novo: ['Nova na revisão', '#16a34a'], removido: ['Removida', '#dc2626'], geo: ['Geometria mudou', '#f59e0b'], prop: ['Só propriedades mudaram', '#2563eb'], igual: ['Igual', '#9aa3b5'] };
+const revMats = Object.fromEntries(Object.entries(REV_CAT).map(([k, [, c]]) => [k, k === 'igual' ? M.ghost : new THREE.MeshLambertMaterial({ color: c, transparent: k === 'removido', opacity: k === 'removido' ? 0.75 : 1 })]));
+let rev = null, revShow = new Set(['novo', 'removido', 'geo', 'prop']), revRow = -1; // rev: { old, novo (nome do grupo), real (nome do arquivo), cat: Map el->cat, rows }
+function revSig(e) { // assinatura da geometria: caixa no mundo (cm) e número de vértices
+  const b = worldBox(e), m = elMpu(e) * 100, r = v => Math.round(v * m);
+  let nv = 0; for (const x of e.meshes) nv += x.geometry?.attributes?.position?.count || 0;
+  return { box: b, k: [r(b.min.x), r(b.min.y), r(b.min.z), r(b.max.x), r(b.max.y), r(b.max.z)].join(','), nv };
+}
+const propDiff = (a, b) => { const out = [], ks = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]); for (const k of ks) if (!k.startsWith('_') && String(a?.[k] ?? '') !== String(b?.[k] ?? '')) out.push(k); return out; };
+async function startCompare(file) {
+  const old = $('revOld').value; if (!old) { status('Abra um modelo antes'); return; }
+  if (rev) dropRevision(true);
+  const tag = file.name === old ? `${file.name} (revisão)` : file.name;
+  if (files.includes(tag)) { status(`${file.name} já está aberto`); return; }
+  const view0 = { root: root.position.clone(), cam: camera.position.clone(), tgt: controls.target.clone(), near: camera.near, far: camera.far };
+  const f2 = { name: tag, path: file.path || null, arrayBuffer: () => file.arrayBuffer() };
+  try { await (/\.ifc$/i.test(file.name) ? loadIfc(f2) : loadFbx(f2)); }
+  catch (err) { status(`Erro ao ler ${file.name}: ${err.message}`); return; }
+  root.position.copy(view0.root); root.updateMatrixWorld(true); camera.position.copy(view0.cam); controls.target.copy(view0.tgt);
+  camera.near = view0.near; camera.far = view0.far; camera.updateProjectionMatrix(); controls.update();
+  status('Comparando…'); await tick();
+  const A = elements.filter(e => e.file === old), B = elements.filter(e => e.file === tag);
+  const keyed = L => { const n = new Map(); return new Map(L.map(e => { const k = keyOf(e), i = n.get(k) || 0; n.set(k, i + 1); return [i ? k + '#' + i : k, e]; })); }; // peças repetidas (mesmo nome e caminho) casam pela ordem
+  const mA = keyed(A), mB = keyed(B);
+  const cat = new Map(), rows = [];
+  for (const [k, b] of mB) {
+    const a = mA.get(k);
+    if (!a) { cat.set(b, 'novo'); rows.push({ cat: 'novo', el: b, k }); continue; }
+    const sa = revSig(a), sb = revSig(b), pd = propDiff(a.props, b.props);
+    if (sa.k !== sb.k || sa.nv !== sb.nv) {
+      const ca = sa.box.getCenter(new THREE.Vector3()), cb = sb.box.getCenter(new THREE.Vector3()), d = ca.distanceTo(cb) * elMpu(b);
+      cat.set(b, 'geo'); cat.set(a, 'old'); rows.push({ cat: 'geo', el: b, a, k, txt: (d > 0.005 ? `deslocou ${d.toFixed(2).replace('.', ',')} m` : 'forma ou tamanho mudou') + (pd.length ? ` · ${pd.length} propriedade(s): ${pd.slice(0, 4).join(', ')}` : '') });
+    } else if (pd.length) { cat.set(b, 'prop'); cat.set(a, 'old'); rows.push({ cat: 'prop', el: b, a, k, txt: pd.slice(0, 6).map(p => `${p}: ${a.props?.[p] ?? '—'} → ${b.props?.[p] ?? '—'}`).join(' · ') }); }
+    else { cat.set(b, 'igual'); cat.set(a, 'old'); rows.push({ cat: 'igual', el: b, a, k }); }
+  }
+  for (const [k, a] of mA) if (!mB.has(k)) { cat.set(a, 'removido'); rows.push({ cat: 'removido', el: a, k }); }
+  rev = { old, novo: tag, real: file.name, path: file.path || null, cat, rows };
+  revRow = -1; selected = new Set(); relink(); paint(); renderRev(); updLegend();
+  const n = c => rows.filter(r => r.cat === c).length;
+  status(`${old} × ${file.name}: ${n('novo')} nova(s), ${n('removido')} removida(s), ${n('geo')} com geometria alterada, ${n('prop')} só com propriedades alteradas, ${n('igual')} iguais`);
+}
+function dropRevision(silent) {
+  if (!rev) return;
+  const g = root.children.find(c => c.name === rev.novo); if (g) { root.remove(g); g.traverse(o => o.geometry?.dispose()); }
+  elements = elements.filter(e => e.file !== rev.novo); files = files.filter(f => f !== rev.novo);
+  selected = new Set(); rev = null; relink(); paint(); updLegend(); if (!silent) { renderRev(); status('Revisão descartada'); }
+}
+function useRevision() { // a revisão passa a ser o modelo: tira o antigo e segue como no Substituir modelo
+  if (!rev) return;
+  const { old, novo, real, path } = rev, oldEls = elements.filter(e => e.file === old), oldKeys = new Set(oldEls.map(keyOf));
+  const hidKeys = new Set([...hidden].filter(e => e.file === old).map(keyOf));
+  const g = root.children.find(c => c.name === old); if (g) { root.remove(g); g.traverse(o => o.geometry?.dispose()); }
+  elements = elements.filter(e => e.file !== old); files = files.filter(f => f !== old);
+  const gn = root.children.find(c => c.name === novo); if (gn) gn.name = real;
+  for (const e of elements) if (e.file === novo) e.file = real;
+  files = files.map(f => f === novo ? real : f);
+  const i = loaded.models.findIndex(m => m.name === old), ref = { name: real, path };
+  i >= 0 ? loaded.models[i] = ref : loaded.models.push(ref);
+  if (old !== real) replacedFrom.set(old, real);
+  hidden = new Set([...hidden].filter(e => e.file !== old)); isolated = null; selected = new Set();
+  const newEls = elements.filter(e => e.file === real), newKeys = new Set(newEls.map(keyOf));
+  for (const e of newEls) if (hidKeys.has(keyOf(e))) hidden.add(e);
+  for (const k of newKeys) if (manualInfo.has(k)) manualInfo.get(k)[2] = real;
+  jset('p4d-manual-info-v1', [...manualInfo]);
+  lastReport = { old, now: real, total: newEls.length, kept: newEls.filter(e => oldKeys.has(keyOf(e))).length, added: newEls.filter(e => !oldKeys.has(keyOf(e))), removed: [...oldKeys].filter(k => !newKeys.has(k)).length, keptManual: newEls.filter(e => manual.has(keyOf(e))).length };
+  rev = null; relink(); paint(); showInfo(); updLegend(); renderRev(); openConcil();
+  status(`${old} substituído por ${real}`);
+}
+function renderRev() {
+  if (bottomTab !== 'rev') return;
+  const cur0 = $('revOld').value;
+  $('revOld').innerHTML = files.filter(f => f !== rev?.novo && !root.children.find(c => c.name === f)?.userData.obj && !f.startsWith('obj:')).map(f => `<option ${f === (rev?.old || cur0) ? 'selected' : ''}>${esc(f)}</option>`).join('') || '<option value="">(nenhum modelo aberto)</option>';
+  $('revOld').disabled = !!rev; $('revUse').disabled = $('revDrop').disabled = $('revXls').disabled = !rev;
+  const n = c => rev ? rev.rows.filter(r => r.cat === c).length : 0;
+  $('revCats').innerHTML = Object.entries(REV_CAT).map(([k, [t, c]]) => `<label><input type="checkbox" data-rc="${k}" ${revShow.has(k) ? 'checked' : ''}><i style="background:${c}"></i>${t}${rev ? ' ' + n(k) : ''}</label>`).join('');
+  if (!rev) { $('rtab').innerHTML = '<p class="vazio">Escolha o modelo aberto e clique em “Comparar com a revisão…” para abrir a nova versão do FBX ou IFC ao lado. As peças são casadas pelo GUID (ou tag, nome e caminho) e pintadas: verde = nova, vermelho = removida, laranja = geometria mudou, azul = só propriedades mudaram. Depois você usa a revisão (substitui o modelo mantendo os vínculos) ou descarta.</p>'; $('rsum').textContent = ''; return; }
+  $('rsum').textContent = `${rev.old} × ${rev.real}`;
+  const list = rev.rows.map((r, i) => ({ r, i })).filter(({ r }) => revShow.has(r.cat)), MAX = 2000;
+  $('rtab').innerHTML = '<table><thead><tr><th>Situação</th><th>Tag</th><th>Peça</th><th>O que mudou</th><th>Atividade</th></tr></thead><tbody>' +
+    list.slice(0, MAX).map(({ r, i }) => `<tr data-i="${i}" class="${i === revRow ? 'sel' : ''}"><td><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${REV_CAT[r.cat][1]}"></i> ${REV_CAT[r.cat][0]}</td><td>${esc(r.el.info.tag || '')}</td><td>${esc(r.el.info.name || '')}</td><td>${esc(r.txt || '')}</td><td>${esc((r.el.task || r.a?.task)?.code || '')}</td></tr>`).join('') + '</tbody></table>' +
+    (list.length > MAX ? `<p class="vazio">Mostrando ${MAX} de ${list.length}.</p>` : '');
+}
+$('revCats').addEventListener('change', e => { const k = e.target.dataset.rc; if (!k) return; e.target.checked ? revShow.add(k) : revShow.delete(k); paint(); renderRev(); });
+$('rtab').addEventListener('click', e => { const tr = e.target.closest('tr[data-i]'); if (!tr || !rev) return; const r = rev.rows[revRow = +tr.dataset.i]; selected = new Set([r.el]); fitSel(); selected = new Set(); highlightRev = r.el; paint(); renderRev(); });
+let highlightRev = null;
+$('revPick').onclick = async () => { if (isDesktop) { const [f] = await pickFiles('Escolher a revisão do modelo', 'Modelos 3D', ['fbx', 'ifc'], false); if (f) startCompare(f); } else $('fRev').click(); };
+$('fRev').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) startCompare(f); };
+$('revUse').onclick = useRevision; $('revDrop').onclick = () => dropRevision();
+$('revXls').onclick = async () => {
+  if (!rev) return;
+  const sheet = { name: 'Comparação', cols: [{ h: 'Situação', w: 22 }, { h: 'Tag', w: 16 }, { h: 'Peça', w: 40 }, { h: 'GUID', w: 26 }, { h: 'O que mudou', w: 60 }, { h: 'Atividade', w: 18 }], rows: rev.rows.map(r => [REV_CAT[r.cat][0], r.el.info.tag || '', r.el.info.name || '', r.el.info.guid || '', r.txt || '', (r.el.task || r.a?.task)?.code || '']) };
+  try { const path = await saveBytes(`comparacao-${rev.old.replace(/\.[^.]+$/, '')}.xlsx`, writeXlsx([sheet]), 'Planilha Excel', ['xlsx']); status(path ? 'Planilha salva: ' + path.split(/[\\/]/).pop() : 'Cancelado'); } catch (err) { status('Erro ao salvar: ' + err.message); }
+};
+// material da comparação (chamado na pintura): null = não mexe
+function revMat(el) {
+  const c = rev.cat.get(el);
+  if (c === 'old') return [null, false]; // versão antiga de peça que continua: some (a nova aparece)
+  if (!c) return null;
+  if (el === highlightRev) return [M.sel, true];
+  if (!revShow.has(c)) return c === 'removido' ? [null, false] : [M.ghost, true];
+  return [revMats[c], true];
+}
 requestAnimationFrame(loop);
 renderGantt();
 showInfo();
