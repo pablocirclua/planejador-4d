@@ -344,6 +344,10 @@ export function buildKb(c) {
         if (r) { const ab = r.grupos.filter(g => !c.seqIgn().has(g.k)); h += `<p>Última verificação: <b>${ab.length}</b> problema(s) em ${r.pecas} peças${ab[0] ? `; o pior: ${esc(ab[0].cima)} começa ${Math.round(ab[0].dias)} dias antes de ${esc(ab[0].apoio)} terminar` : ''}.</p>`; }
         return h;
       }, s: ['logica', 'interferencias', 'critico'] },
+    { id: 'calor', q: 'Como ver mapas de calor no modelo?', p: ['mapa de calor', 'heatmap', 'pintar o modelo por folga', 'pintar por atraso', 'colorir por risco', 'ver no modelo onde esta atrasado', 'onde esta o problema na obra', 'colorir por custo', 'colorir por avanco'],
+      k: ['calor', 'heatmap', 'pintar'], aba: 'filtros', abaTxt: 'Abrir Filtros › Mapa de calor',
+      r: () => '<p>Filtros › <b>Mapa de calor</b>: escolha o que pintar no modelo. Cada peça pega a cor da atividade dela:</p><ul><li><b>Folga total</b>: vermelho = caminho crítico, verde = muita folga;</li><li><b>Atraso x linha de base</b>: verde no prazo, amarelo a vinho conforme os dias de atraso, azul adiantada;</li><li><b>Risco</b>: dias entre o P80 do FV Riscos e a data planejada;</li><li><b>Custo da atividade</b>: cinco faixas do mais barato ao mais caro;</li><li><b>% concluído</b> e <b>Dias até começar</b> (a partir da data da simulação).</li></ul><p>A legenda mostra quantas peças há em cada faixa. Peças sem atividade ficam cinza. Escolha “(desligado)” para voltar às cores do 4D.</p>',
+      s: ['folga', 'atrasadas', 'riscos_res'] },
     { id: 'pesado', q: 'O programa aguenta modelos pesados?', p: ['modelo pesado', 'modelo grande', 'lento', 'travando', 'desempenho', 'placa de video', 'desenho rapido', 'demora para abrir'],
       k: ['pesado', 'lento', 'travando', 'desempenho', 'performance'], aba: 'sim', abaTxt: 'Abrir Simulação › Opções',
       r: () => '<p>Sim. Testado com 6 modelos e 5,7 milhões de triângulos e com cronograma de 29 mil atividades. O <b>Desenho rápido</b> (Simulação › Opções) agrupa milhares de peças em poucas chamadas da placa de vídeo; deixe ligado. Abrir um FBX de 100–300 MB leva de 10 a 30 s.</p><p>Se a vista 3D aparecer com defeito, desligue o Desenho rápido. Um computador com placa de vídeo dedicada ajuda bastante.</p>',
@@ -352,7 +356,7 @@ export function buildKb(c) {
       k: ['contato', 'suporte', 'whatsapp', 'licenca', 'comprar'], aba: 'ajuda', cmd: 'about', abaTxt: 'Sobre',
       r: () => '<p>O FV Planner 4D é da <b>Future Vision Project Control</b>, consultoria em project controls que também desenvolve o FV Riscos, FV CAPEX e FV Custos, e oferece treinamentos.</p><p>WhatsApp <a href="https://wa.me/5521988613314" target="_blank" rel="noopener">(21) 98861-3314</a> · <a href="mailto:contatofuturevision@gmail.com">contatofuturevision@gmail.com</a></p>' },
   ];
-  const LISTA = ['status', 'termino', 'critico', 'sequencia', 'atrasadas', 'atividade', 'selecao', 'cores', 'custo_res', 'riscos_res', 'comecar', 'ligar', 'regras', 'simular', 'janelas', 'video', 'logica', 'posicao_modelo', 'interferencias', 'relatorio', 'salvar'];
+  const LISTA = ['status', 'termino', 'critico', 'sequencia', 'calor', 'atrasadas', 'atividade', 'selecao', 'cores', 'custo_res', 'riscos_res', 'comecar', 'ligar', 'regras', 'simular', 'janelas', 'video', 'logica', 'posicao_modelo', 'interferencias', 'relatorio', 'salvar'];
   base.push({ id: 'q_lista', q: 'Quais perguntas posso fazer?', p: ['quais perguntas posso fazer', 'perguntas frequentes', 'o que posso perguntar', 'lista de perguntas', 'menu', 'opcoes'],
     k: ['perguntas', 'frequentes'], r: () => `<p>As perguntas mais comuns. Clique em uma:</p><div class="asLista">${LISTA.map(id => base.find(e => e.id === id)).map(e => `<button type="button" class="asChip" data-id="${e.id}" data-q="${esc(e.q)}">${esc(e.q)}</button>`).join('')}</div>` });
   return base;

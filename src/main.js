@@ -632,7 +632,7 @@ function legendItems() {
 function updLegend() {
   if (rev) { $('legend').innerHTML = Object.entries(REV_CAT).filter(([k]) => revShow.has(k)).map(([, [t, c]]) => `<span><i style="background:${c}"></i>${t}</span>`).join(''); $('legend').hidden = false; return; }
   if (clashView) { $('legend').innerHTML = '<span><i style="background:#e11d2a"></i>Peça A</span><span><i style="background:#16a34a"></i>Peça B</span><span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Demais peças</span>'; return; }
-  if (cprof.on && cLegend.length) { $('legend').innerHTML = `<b class="lgt">${esc(cprof.modo === 'filtros' ? 'Cor por filtro' : 'Cor por ' + (pieceFields().find(f => f.id === cprof.campo)?.label || 'propriedade'))}</b>` + cLegend.slice(0, 24).map(([n, c, k]) => `<span><i style="background:${c}"></i>${esc(n)} <small>${k}</small></span>`).join('') + (cLegend.length > 24 ? `<span>+${cLegend.length - 24}</span>` : ''); return; }
+  if (cprof.on && cLegend.length) { $('legend').innerHTML = `<b class="lgt">${esc(cprof.modo === 'calor' ? 'Mapa de calor: ' + (HEAT[cprof.calor]?.nome || '') : cprof.modo === 'filtros' ? 'Cor por filtro' : 'Cor por ' + (pieceFields().find(f => f.id === cprof.campo)?.label || 'propriedade'))}</b>` + cLegend.slice(0, 24).map(([n, c, k]) => `<span><i style="background:${c}"></i>${esc(n)} <small>${k}</small></span>`).join('') + (cLegend.length > 24 ? `<span>+${cLegend.length - 24}</span>` : ''); return; }
   $('legend').innerHTML = legendItems().map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('') +
     (simMode === 'comparar' || (split && simMode2 === 'comparar') ? '<span><i style="background:#06b6d4"></i>Adiantado em relação à linha de base</span><span><i style="background:#dc2626"></i>Atrasado</span>' : '') +
     '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>';
@@ -1076,6 +1076,7 @@ function computeColorMap() {
   cMap = new Map(); cLegend = [];
   if (!cprof.on || !elements.length) return;
   fctxCache = null;
+  if (cprof.modo === 'calor') { heatMap(); return; }
   if (cprof.modo === 'filtros') {
     const tests = cprof.regras.map(r => { const f = filterById(r.filtro); return f ? [compileFilter(f, pieceFields(), fctx()), r.cor, f.nome] : null; }).filter(Boolean);
     const n = tests.map(() => 0);
@@ -1087,6 +1088,46 @@ function computeColorMap() {
     for (const e of elements) { const v = cpVal(f.get(e, fctx())), c = cor.get(v); cnt.set(v, (cnt.get(v) || 0) + 1); if (c) cMap.set(e, c); }
     cLegend = cprof.cores.filter(([v]) => cnt.has(v)).map(([v, c]) => [v, c, cnt.get(v)]);
   }
+}
+// ---------- mapas de calor: o modelo pintado por um número da atividade de cada peça ----------
+const HEAT_CORES = ['#16a34a', '#84cc16', '#facc15', '#f97316', '#dc2626', '#7f1d1d'];
+const HEAT = {
+  folga: { nome: 'Folga total', faixas: [[-Infinity, -0.5, 'negativa', '#7f1d1d'], [-0.5, 0.5, 'zero (caminho crítico)', '#dc2626'], [0.5, 10, '1 a 10 dias', '#f97316'], [10, 30, '10 a 30 dias', '#facc15'], [30, 90, '30 a 90 dias', '#84cc16'], [90, Infinity, 'mais de 90 dias', '#16a34a']],
+    val: t => t.done ? null : t.tf == null ? null : t.tf / 480 },
+  atraso: { nome: 'Atraso x linha de base', precisa: () => curBase() ? '' : 'Grave e escolha uma linha de base (Planejamento) para ver o atraso',
+    faixas: [[-Infinity, -5, 'adiantada', '#0ea5e9'], [-5, 5, 'no prazo (±5 dias)', '#16a34a'], [5, 30, '5 a 30 dias', '#facc15'], [30, 90, '30 a 90 dias', '#f97316'], [90, 180, '90 a 180 dias', '#dc2626'], [180, Infinity, 'mais de 180 dias', '#7f1d1d']],
+    val: t => { const b = curBase()?.datas?.[t.code]; return b && t.end ? (+t.end - +fromMin(b[1])) / DAY : null; } },
+  risco: { nome: 'Risco (P80 − planejado)', precisa: () => probRes ? '' : 'Importe o resultado do FV Riscos (Planejamento › Importar do FV Riscos)',
+    faixas: [[-Infinity, 5, 'até 5 dias', '#16a34a'], [5, 15, '5 a 15 dias', '#84cc16'], [15, 30, '15 a 30 dias', '#facc15'], [30, 60, '30 a 60 dias', '#f97316'], [60, 120, '60 a 120 dias', '#dc2626'], [120, Infinity, 'mais de 120 dias', '#7f1d1d']],
+    val: t => { if (!probMap) buildProbMap(); const p = probMap?.get(t.code)?.p80; return p && t.end ? (+new Date(p[1]) - +t.end) / DAY : null; } },
+  custo: { nome: 'Custo da atividade', precisa: () => taskCost.size ? '' : 'Importe o orçamento e ligue os itens às atividades (Custos 5D)', quantis: true,
+    val: t => taskCost.get(t.code) ?? null },
+  avanco: { nome: '% concluído', faixas: [[-Infinity, 0.5, 'não iniciada', '#94a3b8'], [0.5, 25, '1 a 25%', '#fde68a'], [25, 50, '25 a 50%', '#facc15'], [50, 75, '50 a 75%', '#84cc16'], [75, 99.5, '75 a 99%', '#22c55e'], [99.5, Infinity, 'concluída', '#15803d']],
+    val: t => t.pctEff ?? t.pct ?? 0 },
+  inicio: { nome: 'Dias até começar (a partir da data da simulação)', faixas: [[-Infinity, 0.5, 'já começou', '#94a3b8'], [0.5, 30, 'próximos 30 dias', '#dc2626'], [30, 90, '30 a 90 dias', '#f97316'], [90, 180, '90 a 180 dias', '#facc15'], [180, 365, '6 a 12 meses', '#84cc16'], [365, Infinity, 'mais de 1 ano', '#16a34a']],
+    val: t => t.start ? (+t.start - cur) / DAY : null },
+};
+function heatMap() {
+  const H = HEAT[cprof.calor]; if (!H) return;
+  const msg = H.precisa?.(); if (msg) { status(msg); cLegend = [[msg, '#c3c7d0', 0]]; return; }
+  const taskOf = e => e.task || e.tasksAll?.[0] || null;
+  const vals = new Map();
+  for (const e of elements) { const t = taskOf(e); if (!t) continue; if (!vals.has(t)) vals.set(t, H.val(t)); }
+  let faixas = H.faixas;
+  if (H.quantis) { // custo: 5 faixas pelos quantis das atividades com peças
+    const v = [...vals.values()].filter(x => x != null && x > 0).sort((a, b) => a - b);
+    if (!v.length) { cLegend = [['Nenhuma atividade com peças tem custo', '#c3c7d0', 0]]; return; }
+    const q = k => v[Math.min(v.length - 1, Math.floor(v.length * k))], cuts = [0, q(0.2), q(0.4), q(0.6), q(0.8), Infinity];
+    const CC = ['#16a34a', '#84cc16', '#facc15', '#f97316', '#dc2626'];
+    faixas = cuts.slice(0, -1).map((c, i) => [i ? c : -Infinity, cuts[i + 1], i === 4 ? `acima de ${brlK(c)}` : i ? `${brlK(c)} a ${brlK(cuts[i + 1])}` : `até ${brlK(cuts[1])}`, CC[i]]);
+  }
+  const n = faixas.map(() => 0);
+  for (const e of elements) {
+    const t = taskOf(e), v = t ? vals.get(t) : null; if (v == null) continue;
+    const i = faixas.findIndex(([a, b]) => v >= a && v < b); if (i < 0) continue;
+    cMap.set(e, faixas[i][3]); n[i]++;
+  }
+  cLegend = faixas.map(([, , nome, c], i) => [nome, c, n[i]]);
 }
 function cpGenerate() { // uma cor para cada valor do campo (os mais comuns primeiro)
   const f = pieceFields().find(x => x.id === cprof.campo); if (!f) return;
@@ -3866,6 +3907,17 @@ $('unlLook').value = unlinkedLook;
 $('unlLook').onchange = e => { unlinkedLook = e.target.value; jset('p4d-unl-v1', unlinkedLook); updLegend?.(); paint(); };
 Object.assign(CMD, { alignModel, moveModel, resetModelPos, fitModel: () => { const g = modelGroupOf([...selected][0]); if (g) fitBoxView(boxOfGroup(g)); } });
 
+
+// mapa de calor: escolha na faixa (Filtros › Mapa de calor)
+$('heatSel').innerHTML = '<option value="">(desligado)</option>' + Object.entries(HEAT).map(([k, h]) => `<option value="${k}">${h.nome}</option>`).join('');
+const heatUi = () => { $('heatSel').value = cprof.on && cprof.modo === 'calor' ? cprof.calor || '' : ''; };
+$('heatSel').onchange = e => {
+  const v = e.target.value;
+  if (v) { if (cprof.modo !== 'calor') cprof.modoAntes = cprof.modo; cprof.modo = 'calor'; cprof.calor = v; cprof.on = true; if (!cprof.outros || cprof.outros === 'manter') cprof.outros = 'cinza'; }
+  else { cprof.on = false; if (cprof.modo === 'calor') cprof.modo = cprof.modoAntes || 'prop'; }
+  cpApply(); heatUi();
+};
+heatUi();
 // ---------- verificação de construtibilidade (sequência física x cronograma) ----------
 const DISC_ORD = { C: 0, S: 1, E: 1, M: 2 }; // C civil, S/E estrutura, M mecânica
 let seqRes = null, seqRow = -1, seqIgn = new Set(jget('p4d-seqign-v1', []));
