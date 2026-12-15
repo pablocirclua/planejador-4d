@@ -118,6 +118,7 @@ let durEdits = durStore.get(), cpmInfo = null;
 // avanço físico e linhas de base (fase 2)
 let progEdits = new Map(jget('p4d-prog-v1', [])); // código -> { pct, as: 'AAAA-MM-DD', ae }
 let unlinkedLook = jget('p4d-unl-v1', 'orig'); // peças sem atividade: 'orig' | 'cinza' | 'oculto'
+let montagem = jget('p4d-mont-v1', 'juntas'); // montagem dentro da atividade: 'juntas' | 'seq' (propriedade Sequência) | 'baixo' (de baixo para cima)
 let lev = { on: false, limites: {}, ...jget('p4d-lev-v1', {}) }, levInfo = null; // nivelamento de recursos: limite por dia útil de cada recurso
 let statusDate = jget('p4d-status-v1', '') || ''; // data de status escolhida aqui ('' = a do arquivo)
 let baselines = jget('p4d-bases-v1', []), baseSel = jget('p4d-basesel-v1', '') || ''; // [{id, nome, criada, datas: {código: [início, fim] em minutos}}]
@@ -611,6 +612,7 @@ function relink() {
   for (const el of linked) for (const t of el.tasksAll) { const r = tm.get(t) || { t, els: [] }; r.els.push(el); tm.set(t, r); }
   tasksLinked = [...tm.values()].sort((a, b) => a.t.start - b.t.start);
   linkCount = new Map(tasksLinked.map(r => [r.t, r.els]));
+  computeSeqRank();
   computeAgg(); computeBaseEls(); computeProbEls(); applyBudget();
   if (linked.length) {
     t0 = Math.min(...linked.map(e => +e.start)); t1 = Math.max(...linked.map(e => +e.end));
@@ -688,10 +690,34 @@ const stAt = (s, e) => !s ? 'unlinked' : cur < s ? 'before' : cur <= e ? 'doing'
 const dataStatus = () => { const v = statusDate || xer?.dataDate; return v ? new Date(String(v).replace(' ', 'T')) : null; };
 // período da peça no modo em pintura (vm)
 function winOf(el) {
-  if (vm === 'base' && curBase()) return el.bStart ? [el.bStart, el.bEnd] : null;
+  if (vm === 'base' && curBase()) return seqWin(el, el.bStart ? [el.bStart, el.bEnd] : null);
   if (vm === 'real') return el.rStart ? [el.rStart, el.rEnd] : null;
-  if (/^p\d+$/.test(vm)) return el.prob?.[vm] || (el.start ? [el.start, el.end] : null);
-  return el.start ? [el.start, el.end] : null;
+  if (/^p\d+$/.test(vm)) return seqWin(el, el.prob?.[vm] || (el.start ? [el.start, el.end] : null));
+  return seqWin(el, el.start ? [el.start, el.end] : null);
+}
+// montagem peça a peça: cada peça ocupa a sua fatia da duração da atividade, na ordem da sequência
+function seqWin(el, w) {
+  if (!w || !el.seqFr) return w;
+  const s = +w[0], e = +w[1], [a, b] = el.seqFr;
+  return [new Date(s + (e - s) * a), new Date(s + (e - s) * b)];
+}
+const seqProp = el => { const P = el.props || {}; for (const k in P) if (/(^|[\s_-])sequ[eê]ncia$/i.test(k)) { const v = parseFloat(String(P[k]).replace(',', '.')); if (isFinite(v)) return v; } return null; };
+function computeSeqRank() {
+  for (const el of elements) el.seqFr = null;
+  if (montagem === 'juntas' || !xer) return;
+  const byT = new Map(), box = new THREE.Box3();
+  for (const el of elements) { if (!el.start || !el.task || el.tasksAll?.length !== 1) continue; const g = byT.get(el.task) || []; g.push(el); byT.set(el.task, g); }
+  for (const g of byT.values()) {
+    if (g.length < 2) continue;
+    const val = new Map();
+    for (const el of g) { let v = null;
+      if (montagem === 'seq') v = seqProp(el);
+      if (v === null) { worldBox(el, box); v = box.isEmpty() ? 0 : (montagem === 'seq' ? 1e6 : 0) + Math.round(box.min.y * 4) / 4; } // sem número: depois das numeradas, de baixo para cima
+      val.set(el, v); }
+    const nv = [...new Set(val.values())].sort((a, b) => a - b), n = nv.length; if (n < 2) continue;
+    const ix = new Map(nv.map((v, i) => [v, i]));
+    for (const el of g) { const i = ix.get(val.get(el)); el.seqFr = [i / n, (i + 1) / n]; }
+  }
 }
 function stateOf(el) {
   if (!el.start) return 'unlinked';
@@ -1404,7 +1430,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, montagem, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1443,6 +1469,7 @@ async function openProject(file) {
   if (p.logica) { logic = { ...LOGIC0(), ...p.logica }; newTaskObjs.clear(); saveLogic(); if (xer) { applyLogic(); } }
   if (p.cenarios?.lista) { scen = p.cenarios; saveScen(); fillScen(); }
   if (p.nivelamento) { lev = { on: false, limites: {}, ...p.nivelamento }; jset('p4d-lev-v1', lev); }
+  if (p.montagem) { montagem = p.montagem; jset('p4d-mont-v1', montagem); $('montSeq').value = montagem; }
   if (Array.isArray(p.pontosDeVista)) { vps = p.pontosDeVista; vpSel = vps[0]?.id || null; vpShown = null; saveVps(); }
   if (Array.isArray(p.bookHistorico)) { bookHist = p.bookHistorico; jset('p4d-book-v1', bookHist); }
   if (Array.isArray(p.medicaoPecas)) { medicao = new Map(p.medicaoPecas); saveMed(); }
@@ -3931,6 +3958,9 @@ function resetModelPos() {
   fit(); paint(); status(`${g.name} voltou à coordenada original do arquivo`);
 }
 $('unlLook').value = unlinkedLook;
+$('montSeq').value = montagem;
+$('montSeq').onchange = e => { montagem = e.target.value; jset('p4d-mont-v1', montagem); computeSeqRank(); paint();
+  const n = elements.filter(x => x.seqFr).length; status(montagem === 'juntas' ? 'Montagem: todas as peças da atividade aparecem juntas' : `Montagem peça a peça: ${n} peças em sequência dentro das suas atividades`); };
 $('unlLook').onchange = e => { unlinkedLook = e.target.value; jset('p4d-unl-v1', unlinkedLook); updLegend?.(); paint(); };
 Object.assign(CMD, { alignModel, moveModel, resetModelPos, fitModel: () => { const g = modelGroupOf([...selected][0]); if (g) fitBoxView(boxOfGroup(g)); } });
 
