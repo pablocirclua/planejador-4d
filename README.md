@@ -59,6 +59,7 @@ Programa de planejamento 4D/5D de obras: abre modelos 3D (FBX do Navisworks, dep
 - v0.34 (diferencial 3): aba Suíte FV. FV Riscos (importar resultado, enviar XER). FV Custos: enviar linha de base (xlsx id/grupo/nome/orcamento/inicio/termino, aceito pelo FV Custos v1.3), enviar avanço (CSV id;% na data de status, aceito), importar resultado por atividade (id;grupo;nome;bac;pv;ev;ac;pct;cv;sv;cpi;spi) → CPI/SPI nas Propriedades e mapas de calor CPI/SPI (.p4d fvCustos). FV CAPEX: importar, enviar desembolso mensal por item pelas datas do cronograma.
 - v0.35 (diferencial 4): avanço físico medido no modelo (Planejamento › Avanço pelo modelo; botão direito): peças marcadas com % e data de status (.p4d medicaoPecas), % da atividade = média ponderada pelo volume, Aplicar ao cronograma grava progEdits (datas reais) e recalcula; resumo; mapa de calor Avanço medido por peça.
 - v0.36: book de avanço mensal em PDF (Arquivo › Book mensal): indicadores com variação contra o mês anterior, curva S física, três imagens 4D e listas de atenção; histórico guardado no .p4d.
+- v0.37: corrente crítica (Planejamento › Corrente crítica; src/ccpm.js): durações agressivas (P50 do FV Riscos ou corte fixo), corrente pela lógica e pelos recursos, pulmão do projeto (até o P90 do FV Riscos) e de alimentação (raiz da soma dos quadrados), plano gravado e gráfico de febre; mapa de calor da corrente; indicador no book.
 
 ## Rodar
 

@@ -140,6 +140,19 @@ button.pri:hover{background:#c80076!important}
 #vwrap{display:none;flex:1;min-height:0;flex-direction:column}
 #paneGantt[data-tab=vp] #vwrap{display:flex}
 #rwrap{display:none;flex:1;min-height:0;flex-direction:column}
+#ccwrap{display:none;flex:1;min-height:0;flex-direction:column}
+#paneGantt[data-tab=cc] #ccwrap{display:flex}
+.ccgrid{flex:1;min-height:0;display:flex;gap:0}
+.ccfeb{flex:0 0 340px;border-right:1px solid var(--linha);padding:6px;display:flex}
+.ccfeb canvas{width:100%;height:100%;min-height:180px}
+#cctab{flex:1}
+#cctab .ccres{padding:6px 10px;font-size:12px;line-height:1.6;border-bottom:1px solid var(--linha);background:#fafafb}
+#cctab h4{margin:8px 10px 4px;font-size:12px;color:var(--grafite)}
+#cctab td.num{text-align:right;white-space:nowrap}
+#cctab .ccnota{padding:5px 10px;font-size:12px;background:#fff7ed;color:#9a3412;border-bottom:1px solid var(--linha)}
+#cctab tr.ccruim td{background:#fff7ed}
+#cctab tr[data-t]{cursor:pointer}
+#cctab .ccrec{color:#b45309;font-weight:600}
 #swrap{display:none;flex:1;min-height:0;flex-direction:column}
 #paneGantt[data-tab=seq] #swrap{display:flex}
 #stab td.dias{font-weight:700;color:var(--crit);text-align:right}
@@ -482,7 +495,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.36</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.37</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -604,6 +617,9 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="level" title="Adia atividades não iniciadas para que nenhum recurso passe do limite por dia"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><rect x="5" y="13" width="3" height="8"/><rect x="10.5" y="13" width="3" height="8"/><rect x="16" y="13" width="3" height="8"/><path d="M3 11h18" stroke-dasharray="3 2"/></svg>Nivelar recursos</button>
         <button class="rb" data-cmd="histoCsv"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5M9 13h8M9 17h8M12 10v10"/></svg>Exportar CSV</button>
       </div><div class="cap">Recursos</div></div>
+      <div class="grp"><div class="its">
+        <button class="rb" data-cmd="ccTab" title="Corrente crítica (CCPM): durações agressivas, pulmão do projeto e de alimentação, e gráfico de febre"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="6" height="4"/><rect x="9" y="10" width="6" height="4"/><rect x="16" y="15" width="6" height="4" fill="currentColor" opacity=".35"/><path d="M8 7h1v5M15 12h1v5"/></svg>Corrente crítica</button>
+      </div><div class="cap">Corrente crítica</div></div>
     </div>
     <div class="rb-pane" data-pane="custos">
       <div class="grp"><div class="its">
@@ -830,7 +846,7 @@ body.dragging .tn{cursor:grabbing}
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
   <section class="pane" id="paneGantt" aria-label="Gantt" data-tab="gantt">
-    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Interferências</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button><button role="tab" data-btab="vp" aria-selected="false">Pontos de vista</button><button role="tab" data-btab="rev" aria-selected="false">Revisões</button><button role="tab" data-btab="seq" aria-selected="false">Sequência construtiva</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
+    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Interferências</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button><button role="tab" data-btab="vp" aria-selected="false">Pontos de vista</button><button role="tab" data-btab="rev" aria-selected="false">Revisões</button><button role="tab" data-btab="seq" aria-selected="false">Sequência construtiva</button><button role="tab" data-btab="cc" aria-selected="false">Corrente crítica</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
         <select id="gFiltro" aria-label="Filtro de atividades" title="Filtro de atividades"></select>
         <button data-cmd="filtros" title="Criar e editar filtros">Filtros…</button><button data-cmd="colunas" title="Escolher as colunas do Gantt">Colunas…</button>
@@ -883,6 +899,14 @@ body.dragging .tn{cursor:grabbing}
       <div class="xbar"><button class="pri" data-cmd="vpSave">+ Salvar a vista atual</button><button data-cmd="redline">Marcação</button>
         <span class="sep"></span><button id="vpPdf">Relatório PDF dos pontos de vista</button><span class="sum" id="vsum"></span></div>
       <div class="vpgrid"><div id="vpList" class="vplist"></div><div id="vpDet" class="vpdet"></div></div>
+    </div>
+    <div id="ccwrap">
+      <div class="xbar"><button class="pri" id="ccRun">Calcular</button>
+        <label title="Duração usada na corrente: a estimativa P50 do FV Riscos ou a duração do cronograma menos o corte">Durações <select id="ccMet" aria-label="Como reduzir as durações"><option value="riscos">P50 do FV Riscos (pulmão pelo P90)</option><option value="corte">Corte fixo (pulmão pelo que foi cortado)</option></select></label>
+        <label title="Quanto tirar de cada duração restante para chegar à estimativa agressiva">Corte <input id="ccCorte" type="number" min="0" max="90" step="5" value="50" style="width:52px" aria-label="Corte das durações em %"> %</label>
+        <span class="sep"></span><button id="ccPlan" title="Guarda a corrente, as durações agressivas e os pulmões de hoje para acompanhar o consumo">Gravar plano</button><button id="ccPonto" disabled title="Registra a data de status atual no gráfico de febre">Registrar no gráfico de febre</button><button id="ccDel" disabled>Apagar plano</button><button id="ccXls" disabled>Excel</button>
+        <span class="sum" id="ccsum"></span></div>
+      <div class="ccgrid"><div class="ccfeb"><canvas id="ccCv" aria-label="Gráfico de febre"></canvas></div><div class="xtab" id="cctab"></div></div>
     </div>
     <div id="swrap">
       <div class="xbar"><button class="pri" id="seqRun">Verificar sequência</button>

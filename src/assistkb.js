@@ -169,6 +169,15 @@ export function buildKb(c) {
         if (!ts.length) return `<p>Nenhum teste de interferência criado ainda. Crie um em Simulação › Interferências (Clash).</p><p>${L('sim', 'clashTab', 'Abrir Interferências')}</p>`;
         return `<ul>${ts.map(t => `<li><b>${esc(t.nome || 'Teste')}</b>: ${t.quando ? `${n0((t.res || []).length)} resultado(s)` : 'ainda não rodado'}${(t.res || []).length ? ` · ${n0(t.res.filter(r => r.st === 'resolvido').length)} resolvido(s)` : ''}</li>`).join('')}</ul><p>Clique num resultado na aba Interferências para enquadrar as duas peças.</p>`;
       }, s: ['interferencias'] },
+    { id: 'corrente', q: 'Como usar a corrente crítica e o gráfico de febre?', p: ['corrente critica', 'ccpm', 'goldratt', 'pulmao do projeto', 'pulmao de alimentacao', 'grafico de febre', 'fever chart', 'buffer', 'consumo do pulmao'],
+      k: ['corrente', 'ccpm', 'pulmao', 'pulmoes', 'buffer', 'febre', 'goldratt'], aba: 'plan', cmd: 'ccTab', abaTxt: 'Corrente crítica',
+      r: () => {
+        let h = '<p>Planejamento › <b>Corrente crítica</b> abre a aba de baixo do mesmo nome. Clique em <b>Calcular</b>: o programa reduz as durações restantes para a estimativa agressiva (P50 do FV Riscos, ou um corte fixo, 50% por padrão), recalcula as datas (com o nivelamento, se estiver ligado) e acha a <b>corrente crítica</b>: a sequência que comanda o término pela lógica <b>e pelos recursos</b>.</p><p>A segurança tirada vira pulmões: o <b>pulmão do projeto</b> no fim (com FV Riscos: até o P90 do projeto, e no mínimo a raiz da soma dos quadrados de P90 − P50 de cada atividade da corrente; sem riscos: raiz da soma dos quadrados do que foi cortado) e um <b>pulmão de alimentação</b> onde cada outra cadeia entra na corrente. A lista mostra onde a folga é menor que o pulmão e quantos dias antecipar.</p><p><b>Gravar plano</b> guarda o término prometido. A cada data de status, atualize o avanço e clique em <b>Registrar no gráfico de febre</b>: o eixo X é quanto da corrente foi feito, o Y quanto do pulmão foi consumido. Verde: tudo bem; amarelo: prepare uma ação; vermelho: aja. O mapa de calor “Corrente crítica” pinta a corrente no 3D.</p>';
+        const i = c.ccInfo?.();
+        if (i && i.n) h += `<p>Neste projeto: corrente com <b>${n0(i.n)}</b> atividade(s)${i.rec ? ` (${i.rec} ligação(ões) por recurso)` : ''}, termina ${c.fmt(i.ccFim)} + pulmão de ${String(Math.round(i.pbDias * 10) / 10).replace('.', ',')} dias úteis = <b>${c.fmt(i.prometido)}</b>; ${n0(i.alim)} pulmão(ões) de alimentação${i.ruins ? `, ${n0(i.ruins)} sem folga suficiente` : ''}.${i.febre ? ` Hoje: corrente ${Math.round(i.febre.x * 100)}% feita, pulmão ${Math.round(i.febre.y * 100)}% consumido (<b>${i.febre.zona}</b>).` : ''}</p>`;
+        return h;
+      },
+      s: ['critico', 'riscos_res', 'nivelar'] },
     { id: 'nivel_res', q: 'O que o nivelamento mudou?', p: ['resultado do nivelamento', 'o que o nivelamento fez', 'atividades adiadas pelo nivelamento', 'nivelado'],
       k: ['nivelado'],
       r: precisaCron(() => {
@@ -368,7 +377,7 @@ export function buildKb(c) {
       k: ['contato', 'suporte', 'whatsapp', 'licenca', 'comprar'], aba: 'ajuda', cmd: 'about', abaTxt: 'Sobre',
       r: () => '<p>O FV Planner 4D é da <b>Future Vision Project Control</b>, consultoria em project controls que também desenvolve o FV Riscos, FV CAPEX e FV Custos, e oferece treinamentos.</p><p>WhatsApp <a href="https://wa.me/5521988613314" target="_blank" rel="noopener">(21) 98861-3314</a> · <a href="mailto:contatofuturevision@gmail.com">contatofuturevision@gmail.com</a></p>' },
   ];
-  const LISTA = ['status', 'termino', 'critico', 'sequencia', 'calor', 'suite', 'medir_avanco', 'book', 'atrasadas', 'atividade', 'selecao', 'cores', 'custo_res', 'riscos_res', 'comecar', 'ligar', 'regras', 'simular', 'janelas', 'video', 'logica', 'posicao_modelo', 'interferencias', 'relatorio', 'salvar'];
+  const LISTA = ['status', 'termino', 'critico', 'sequencia', 'calor', 'suite', 'medir_avanco', 'book', 'corrente', 'atrasadas', 'atividade', 'selecao', 'cores', 'custo_res', 'riscos_res', 'comecar', 'ligar', 'regras', 'simular', 'janelas', 'video', 'logica', 'posicao_modelo', 'interferencias', 'relatorio', 'salvar'];
   base.push({ id: 'q_lista', q: 'Quais perguntas posso fazer?', p: ['quais perguntas posso fazer', 'perguntas frequentes', 'o que posso perguntar', 'lista de perguntas', 'menu', 'opcoes'],
     k: ['perguntas', 'frequentes'], r: () => `<p>As perguntas mais comuns. Clique em uma:</p><div class="asLista">${LISTA.map(id => base.find(e => e.id === id)).map(e => `<button type="button" class="asChip" data-id="${e.id}" data-q="${esc(e.q)}">${esc(e.q)}</button>`).join('')}</div>` });
   return base;

@@ -30,6 +30,7 @@ import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, preview
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import { createBatcher } from './batch.js';
 import { createAssistant } from './assist.js';
+import { calcCC, febre, zonaFebre, minPorDia } from './ccpm.js';
 import { checkSequence } from './seq.js';
 import { buildKb } from './assistkb.js';
 import { patchXer, encode1252 } from './xerw.js';
@@ -118,7 +119,8 @@ let unlinkedLook = jget('p4d-unl-v1', 'orig'); // peças sem atividade: 'orig' |
 let lev = { on: false, limites: {}, ...jget('p4d-lev-v1', {}) }, levInfo = null; // nivelamento de recursos: limite por dia útil de cada recurso
 let statusDate = jget('p4d-status-v1', '') || ''; // data de status escolhida aqui ('' = a do arquivo)
 let baselines = jget('p4d-bases-v1', []), baseSel = jget('p4d-basesel-v1', '') || ''; // [{id, nome, criada, datas: {código: [início, fim] em minutos}}]
-let simMode = 'atual', cpmStart = 0; // janela 1: 'atual' | 'base' | 'real' | 'comparar' | 'p50' | 'p80' | 'p90'
+let simMode = 'atual', cpmStart = 0, cpmItems = null;
+let cc = { corte: 50, metodo: '', plano: null, ...jget('p4d-cc-v1', {}) }, ccRes = null; // corrente crítica: parâmetros e plano gravado (pulmões e gráfico de febre) // janela 1: 'atual' | 'base' | 'real' | 'comparar' | 'p50' | 'p80' | 'p90'
 let simMode2 = 'real', split = false, vm = 'atual', probRes = jget('p4d-risk-v1', null), probMap = null; // janela 2, duas janelas, modo que está sendo pintado agora
 const VISTAS = { atual: 'Planejado (cronograma atual)', base: 'Linha de base', real: 'Realizado (avanço até a data de status)', comparar: 'Planejado x linha de base', p50: 'Probabilístico P50', p80: 'Probabilístico P80', p90: 'Probabilístico P90' };
 const saveProg = () => { jset('p4d-prog-v1', [...progEdits]); jset('p4d-status-v1', statusDate); jset('p4d-bases-v1', baselines); jset('p4d-basesel-v1', baseSel); };
@@ -152,7 +154,7 @@ function runCpm() {
     items.push({ id: t.id, dur, cal, type: t.type, preds: (t.preds || []).filter(p => byId.has(p.id)), ref: t, actStart: as, actEnd: ae });
   }
   const start = toMin(statusDate || xer.dataDate) ?? Math.min(...items.map(i => i.ref.start ? toMin(i.ref.start.toISOString().slice(0, 16)) : Infinity));
-  cpmStart = start;
+  cpmStart = start; cpmItems = items;
   let r = schedule(items, { start, lagCal: xer.lagCal });
   levInfo = null;
   if (lev.on && xer.resources && Object.values(lev.limites).some(v => v > 0)) {
@@ -1110,6 +1112,9 @@ const HEAT = {
     val: t => fvCustos?.ativ?.[t.code]?.cpi ?? null },
   spi: { nome: 'SPI (FV Custos)', precisa: () => fvCustos ? '' : 'Importe o resultado do FV Custos (aba Suíte FV)', faixas: [[-Infinity, 0.8, 'abaixo de 0,80', '#7f1d1d'], [0.8, 0.9, '0,80 a 0,90', '#dc2626'], [0.9, 0.95, '0,90 a 0,95', '#f97316'], [0.95, 1, '0,95 a 1,00', '#facc15'], [1, 1.05, '1,00 a 1,05', '#84cc16'], [1.05, Infinity, 'acima de 1,05', '#16a34a']],
     val: t => fvCustos?.ativ?.[t.code]?.spi ?? null },
+  corrente: { nome: 'Corrente crítica e cadeias de alimentação', precisa: () => ccRes ? '' : 'Calcule a corrente crítica (Planejamento › Corrente crítica)',
+    faixas: [[1.5, Infinity, 'corrente crítica', '#dc2626'], [0.5, 1.5, 'cadeia de alimentação', '#f97316'], [-Infinity, 0.5, 'demais atividades', '#cbd5e1']],
+    val: t => t.done ? null : ccRes ? (ccRes.naCadeia.has(t.id) ? 2 : ccRes.naAlim.has(t.id) ? 1 : 0) : null },
   inicio: { nome: 'Dias até começar (a partir da data da simulação)', faixas: [[-Infinity, 0.5, 'já começou', '#94a3b8'], [0.5, 30, 'próximos 30 dias', '#dc2626'], [30, 90, '30 a 90 dias', '#f97316'], [90, 180, '90 a 180 dias', '#facc15'], [180, 365, '6 a 12 meses', '#84cc16'], [365, Infinity, 'mais de 1 ano', '#16a34a']],
     val: t => t.start ? (+t.start - cur) / DAY : null },
 };
@@ -1389,7 +1394,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1432,6 +1437,7 @@ async function openProject(file) {
   if (Array.isArray(p.bookHistorico)) { bookHist = p.bookHistorico; jset('p4d-book-v1', bookHist); }
   if (Array.isArray(p.medicaoPecas)) { medicao = new Map(p.medicaoPecas); saveMed(); }
   if (p.fvCustos !== undefined) { fvCustos = p.fvCustos; try { jset('p4d-fvc-v1', fvCustos); } catch {} }
+  if (p.correnteCritica) { cc = { corte: 50, metodo: '', plano: null, ...p.correnteCritica }; saveCc(); ccRes = null; }
   if (Array.isArray(p.sequenciaIgnorar)) { seqIgn = new Set(p.sequenciaIgnorar); jset('p4d-seqign-v1', [...seqIgn]); seqRes = null; }
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
@@ -2450,7 +2456,7 @@ async function reportXlsx() {
   try { const path = await saveBytes(`fv-planner-4d-${d}.xlsx`, bytes, 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()} (${sheets.map(s => `${s.name} ${s.rows.length}`).join(', ')})` : 'Exportação cancelada'); }
   catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
 }
-if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, pickTask: code => { selTask = xer.tasks.find(t => t.code === code); selWbs = null; renderGantt(); showInfo(); return !!selTask; }, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; }, selectEls: a => select(a), setCur: t => setCur(t) };
+if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, pickTask: code => { selTask = xer.tasks.find(t => t.code === code); selWbs = null; renderGantt(); showInfo(); return !!selTask; }, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; }, selectEls: a => select(a), setCur: t => setCur(t), durEdit: (code, d) => { durEdits.set(code, d); runCpm(); relink(); }, ccRes: () => ccRes };
 $('giroObj').addEventListener('change', e => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.giro = +e.target.value || 0; savePlace(g, false); paint(); status(`${g.name}: gira ${g.userData.giro}° durante a atividade`); });
 // ---------- histograma de recursos ----------
 const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
@@ -2459,7 +2465,7 @@ function setBottom(tab) {
   bottomTab = tab; histoOn = tab === 'histo';
   $('paneGantt').dataset.tab = tab;
   document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === tab));
-  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else if (tab === 'rev') renderRev(); else if (tab === 'seq') renderSeq(); else renderGantt();
+  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else if (tab === 'rev') renderRev(); else if (tab === 'seq') renderSeq(); else if (tab === 'cc') renderCC(); else renderGantt();
 }
 const setHisto = on => setBottom(on ? 'histo' : 'gantt');
 document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setBottom(b.dataset.btab));
@@ -2682,7 +2688,7 @@ async function importRisk(file) {
     const d = JSON.parse(await file.text());
     if (d?.formato !== 'fv-riscos-resultado') throw new Error('não é o arquivo exportado pelo FV Riscos (Relatório › Exportar para o FV Planner 4D)');
     if (!Array.isArray(d.atividades)) throw new Error('o arquivo não traz as datas das atividades');
-    probRes = d; probMap = null;
+    probRes = d; probMap = null; ccRes = null; setTimeout(() => { if (bottomTab === 'cc') renderCC(); });
     try { jset('p4d-risk-v1', d); } catch { status('Resultado grande demais para guardar no navegador; salve o projeto (.p4d)'); }
     relink(); updRiskUi();
     const n = xer ? xer.tasks.filter(t => probMap?.has(t.code)).length : 0;
@@ -2717,7 +2723,7 @@ function showRisk() {
 }
 $('riskClose').onclick = () => $('riskDlg').close();
 $('riskDel').onclick = () => {
-  probRes = null; probMap = null; try { localStorage.removeItem('p4d-risk-v1'); } catch { /* */ }
+  probRes = null; probMap = null; ccRes = null; setTimeout(() => { if (bottomTab === 'cc') renderCC(); }); try { localStorage.removeItem('p4d-risk-v1'); } catch { /* */ }
   if (/^p\d+$/.test(simMode)) { simMode = 'atual'; $('simMode').value = 'atual'; }
   if (/^p\d+$/.test(simMode2)) { simMode2 = 'real'; $('simMode2').value = 'real'; }
   updRiskUi(); relink(); $('riskDlg').close(); status('Resultado do FV Riscos removido');
@@ -4115,6 +4121,7 @@ async function bookPdf() {
   if (custoReal != null) kp.push(['Custo realizado', brlK(custoReal), `de ${brlK([...taskCost.values()].reduce((a, v) => a + v, 0))} orçados${ant?.custoReal != null ? ' · no mês ' + brlK(custoReal - ant.custoReal) : ''}`]);
   if (fvCustos) { const v = Object.values(fvCustos.ativ), sm = k => v.reduce((a, r) => a + (r[k] || 0), 0), ev = sm('ev'), ac = sm('ac'), pv = sm('pv'); kp.push(['FV Custos', `CPI ${n2(ac ? ev / ac : null)} · SPI ${n2(pv ? ev / pv : null)}`, `EV ${brlK(ev)} · AC ${brlK(ac)}${fvCustos.data ? ' · ' + dd(new Date(fvCustos.data + 'T00:00')) : ''}`]); }
   if (probRes?.prazo) kp.push(['Risco (FV Riscos)', 'P80 ' + fmt(isoDate(probRes.prazo.p80)), `P50 ${fmt(isoDate(probRes.prazo.p50))} · P90 ${fmt(isoDate(probRes.prazo.p90))}`]);
+  if (ccPlanoValido()) { const r = ccCalcular(); if (r?.febre) { const f = r.febre; kp.push(['Corrente crítica', `pulmão ${Math.round(f.consumo * 100)}% consumido`, `${zonaFebre(f.pctCadeia, f.consumo)} · corrente ${Math.round(f.pctCadeia * 100)}% feita · prometido ${cc.plano.prometido.split('-').reverse().join('/')}`]); } }
   if (seqAb != null) kp.push(['Sequência construtiva', `${seqAb} problema(s)`, 'peças que começam antes do apoio terminar']);
   const kw = (R - M0 - 3 * 12) / 4;
   kp.slice(0, 8).forEach(([a, b, c], i) => {
@@ -4171,6 +4178,157 @@ async function bookPdf() {
   await saveOut(`book-de-avanco-${slug(title)}-${atual.data}.pdf`, P.output(), 'PDF', 'pdf', `Book de avanço (${n} páginas; ${bookHist.length} mês(es) no histórico, guardado no projeto .p4d)`);
 }
 CMD.book = bookPdf;
+// ---------- corrente crítica (CCPM) ----------
+const saveCc = () => { try { jset('p4d-cc-v1', cc); } catch { /* */ } };
+const ccMetodo = () => { const m = cc.metodo || (probRes ? 'riscos' : 'corte'); return m === 'riscos' && !probRes ? 'corte' : m; };
+function ccFatorBase(metodo) {
+  if (metodo === 'riscos' && !probMap) buildProbMap();
+  const corte = Math.min(90, Math.max(0, +cc.corte || 0)) / 100;
+  return i => {
+    const t = i.ref;
+    if (metodo === 'riscos') {
+      const D = t.durTotal || t.dur0 || 0, w = probMap?.get(t.code);
+      if (w?.p50 && w.p90 && D > 0) {
+        const d50 = i.cal.work(minOfMs(+w.p50[0]), minOfMs(+w.p50[1])), d90 = i.cal.work(minOfMs(+w.p90[0]), minOfMs(+w.p90[1]));
+        if (d50 > 0) return { f50: d50 / D, f90: Math.max(d50, d90) / D };
+      }
+      return { f50: 1, f90: 1 };
+    }
+    return { f50: 1 - corte, f90: 1 };
+  };
+}
+const ccNivelar = () => lev.on && xer?.resources && Object.values(lev.limites).some(v => v > 0)
+  ? { limits: lev.limites, dem: i => (i.ref.rsrc || []).map(a => ({ r: a.r, qty: a.plan * (1 - Math.min(100, i.ref.pctEff || 0) / 100) })) } : null;
+const ccP90 = () => { const d = probRes?.prazo?.p90 ? isoDate(probRes.prazo.p90) : null; return d ? minOfMs(+d) : null; };
+const ccPlanoValido = () => cc.plano && xer && (!cc.plano.projeto || cc.plano.projeto === (xer.project || ''));
+function ccCalcular() {
+  if (!xer || !cpmItems) { status('Abra o cronograma primeiro'); return null; }
+  const ms0 = performance.now();
+  let metodo = ccMetodo(), fat = ccFatorBase(metodo);
+  if (ccPlanoValido()) { // acompanhamento: as durações agressivas são as do plano gravado
+    const F = cc.plano.fatores || {}, base = fat; metodo = cc.plano.metodo;
+    fat = i => { const f = F[i.ref.code]; return f ? { f50: f[0], f90: f[1] } : base(i); };
+  }
+  const r = calcCC(cpmItems, fat, { start: cpmStart, lagCal: xer.lagCal, metodo, nivelar: ccNivelar(), pbAte: ccP90() });
+  r.metodo = metodo; r.ms = Math.round(performance.now() - ms0);
+  if (ccPlanoValido()) {
+    const P = cc.plano, fimIt = r.itens.find(i => i.ref.code === P.fimCode);
+    r.febre = febre(P, r, i => i.ref.code, code => taskByCode(code)?.pctEff || 0, fimIt?.cal);
+  }
+  return r;
+}
+const ccMpd = new Map();
+const ccDias = (min, cal) => { if (!cal) return min / 480; let m = ccMpd.get(cal); if (!m) ccMpd.set(cal, m = minPorDia(cal, cpmStart)); return min / m; };
+const d1 = x => (Math.round(x * 10) / 10).toLocaleString('pt-BR');
+function runCC() {
+  ccRes = ccCalcular(); if (!ccRes) return;
+  if (!ccRes.cadeia.length) status('Não há atividades a fazer: a corrente crítica fica vazia');
+  else status(`Corrente crítica: ${ccRes.cadeia.length} atividade(s), pulmão do projeto ${d1(ccDias(ccRes.pb, ccRes.calFim))} dias úteis, ${ccRes.alim.length} pulmão(ões) de alimentação (${ccRes.ms} ms)`);
+  if (cprof.on && cprof.modo === 'calor' && cprof.calor === 'corrente') paint();
+  renderCC();
+}
+function ccGravarPlano() {
+  const r = ccRes || ccCalcular(); if (!r || !r.cadeia.length) return;
+  cc.plano = null; const metodo = ccMetodo(), fat = ccFatorBase(metodo);
+  const n = calcCC(cpmItems, fat, { start: cpmStart, lagCal: xer.lagCal, metodo, nivelar: ccNivelar(), pbAte: ccP90() });
+  const F = {}; for (const i of n.itens) if (!i.done) F[i.ref.code] = [Math.round(i.f50 * 1e4) / 1e4, Math.round(i.f90 * 1e4) / 1e4];
+  const fim = n.byId.get(n.fimId);
+  cc.plano = { projeto: xer.project || '', criado: isoD(dataStatus() || new Date()), metodo, corte: +cc.corte, pb: n.pb, ccFim: n.ccFim, fimCode: fim?.ref.code,
+    prometido: isoD(fromMin(n.fimPrometido)), cadeia: n.cadeia.map(id => { const i = n.byId.get(id); return { code: i.ref.code, agg: i.dur }; }), fatores: F, hist: [] };
+  ccRes = ccCalcular(); ccPonto(); saveCc(); renderCC();
+  status(`Plano de corrente crítica gravado: término prometido ${dd(fromMin(n.fimPrometido))} (corrente ${dd(fromMin(n.ccFim))} + pulmão ${d1(ccDias(n.pb, fim?.cal))} dias úteis)`);
+}
+function ccPonto() { // registra (ou troca) o ponto da data de status no gráfico de febre
+  if (!ccPlanoValido()) { status('Grave o plano da corrente crítica antes'); return; }
+  const r = ccRes = ccCalcular(); if (!r?.febre) return;
+  const data = isoD(dataStatus() || new Date()), h = cc.plano.hist.filter(p => p.data !== data);
+  h.push({ data, x: Math.round(r.febre.pctCadeia * 1000) / 1000, y: Math.round(r.febre.consumo * 1000) / 1000 });
+  h.sort((a, b) => a.data < b.data ? -1 : 1); cc.plano.hist = h; saveCc(); renderCC();
+  status(`Gráfico de febre: ${data.split('-').reverse().join('/')} · corrente ${Math.round(r.febre.pctCadeia * 100)}% concluída · pulmão ${Math.round(r.febre.consumo * 100)}% consumido (${zonaFebre(r.febre.pctCadeia, r.febre.consumo)})`);
+}
+const ZONA_COR = { verde: '#16a34a', amarelo: '#eab308', vermelho: '#dc2626' };
+function drawFebre(cv, plano, atual) {
+  const W = cv.width = cv.clientWidth * devicePixelRatio, H = cv.height = cv.clientHeight * devicePixelRatio, g = cv.getContext('2d'), k = devicePixelRatio;
+  g.clearRect(0, 0, W, H); g.font = `${11 * k}px Segoe UI, system-ui, sans-serif`;
+  const L = 56 * k, R = W - 12 * k, T = 14 * k, B = H - 34 * k, YM = 1.2;
+  const X = x => L + (R - L) * x, Y = y => B - (B - T) * Math.min(YM, Math.max(0, y)) / YM;
+  const zona = (f, cor) => { g.fillStyle = cor; g.beginPath(); g.moveTo(X(0), Y(0)); for (let i = 0; i <= 20; i++) g.lineTo(X(i / 20), Y(f(i / 20))); g.lineTo(X(1), Y(0)); g.closePath(); g.fill(); };
+  g.fillStyle = '#fde2e2'; g.fillRect(X(0), Y(YM), X(1) - X(0), Y(0) - Y(YM));
+  zona(x => Math.min(YM, 0.35 + 0.65 * x), '#fef3c7'); zona(x => 0.15 + 0.55 * x, '#dcfce7');
+  g.strokeStyle = '#d4d4d8'; g.lineWidth = k; g.fillStyle = '#6d6e71'; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (const y of [0, 0.25, 0.5, 0.75, 1]) { g.beginPath(); g.moveTo(X(0), Y(y)); g.lineTo(X(1), Y(y)); g.stroke(); g.fillText(Math.round(y * 100) + '%', L - 4 * k, Y(y)); }
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  for (const x of [0, 0.25, 0.5, 0.75, 1]) g.fillText(Math.round(x * 100) + '%', X(x), B + 4 * k);
+  g.fillText('corrente crítica concluída', (L + R) / 2, B + 18 * k);
+  g.save(); g.translate(4 * k, (T + B) / 2); g.rotate(-Math.PI / 2); g.textBaseline = 'top'; g.fillText('pulmão do projeto consumido', 0, 0); g.restore();
+  if (!plano) { g.fillStyle = '#4d4d4f'; g.textBaseline = 'middle'; g.fillText('Grave o plano para acompanhar o pulmão', (L + R) / 2, (T + B) / 2); return; }
+  const pts = [...plano.hist];
+  if (atual?.febre && !pts.some(p => p.data === isoD(dataStatus() || new Date()))) pts.push({ x: atual.febre.pctCadeia, y: atual.febre.consumo, hoje: true });
+  g.strokeStyle = '#4d4d4f'; g.lineWidth = 1.5 * k; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(X(p.x), Y(p.y)) : g.moveTo(X(p.x), Y(p.y))); g.stroke();
+  pts.forEach((p, i) => { g.fillStyle = ZONA_COR[zonaFebre(p.x, p.y)]; g.beginPath(); g.arc(X(p.x), Y(p.y), (i === pts.length - 1 ? 6 : 4) * k, 0, 7); g.fill(); g.strokeStyle = p.hoje ? '#4d4d4f' : '#fff'; g.lineWidth = k; if (p.hoje) g.setLineDash([2 * k, 2 * k]); g.stroke(); g.setLineDash([]);
+    if (p.data && (i === pts.length - 1 || pts.length <= 6)) { g.fillStyle = '#4d4d4f'; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText(p.data.slice(5, 7) + '/' + p.data.slice(2, 4), X(p.x) + 6 * k, Y(p.y) - 3 * k); } });
+}
+function renderCC() {
+  if (bottomTab !== 'cc') return;
+  $('ccCorte').value = cc.corte; $('ccMet').value = ccMetodo(); $('ccMet').options[0].disabled = !probRes;
+  $('ccCorte').disabled = ccMetodo() === 'riscos';
+  const temPlano = ccPlanoValido();
+  $('ccPonto').disabled = $('ccDel').disabled = !temPlano; $('ccXls').disabled = !ccRes;
+  drawFebre($('ccCv'), temPlano ? cc.plano : null, ccRes);
+  const box = $('cctab');
+  if (!ccRes) { box.innerHTML = '<p class="vazio">Clique em “Calcular”. A corrente crítica é a sequência de atividades que comanda o término levando em conta a lógica <b>e os recursos</b> (com o nivelamento ligado). As durações são reduzidas para a estimativa agressiva (P50 do FV Riscos, ou o corte informado) e a segurança tirada de cada atividade vai para pulmões: um no fim do projeto e um em cada cadeia que alimenta a corrente. Depois grave o plano e, a cada data de status, registre o ponto no gráfico de febre.</p>'; $('ccsum').textContent = ''; return; }
+  const r = ccRes, it = id => r.byId.get(id), T = id => it(id).ref;
+  const nm = t => `<b>${esc(t.code)}</b> ${esc(String(t.name || '').slice(0, 54))}`;
+  const pbD = ccDias(r.pb, r.calFim), cpmFim = cpmInfo?.finish;
+  const nRec = r.tipos.filter(x => x === 'recurso').length;
+  let resumo = `<div class="ccres"><div><b>Corrente crítica:</b> ${r.cadeia.length} atividade(s)${nRec ? `, ${nRec} ligação(ões) por recurso` : ''} · durações ${r.metodo === 'riscos' ? 'P50 do FV Riscos' : `com corte de ${cc.corte}%`}</div>`;
+  resumo += temPlano ? `<div>Término pelo CPM: <b>${cpmFim != null ? dd(fromMin(cpmFim)) : '—'}</b> · corrente agressiva hoje termina <b>${dd(fromMin(r.febre?.fimHoje ?? r.ccFim))}</b> (no plano: ${dd(fromMin(cc.plano.ccFim))}, pulmão de ${d1(ccDias(cc.plano.pb, r.calFim))} dias úteis)`
+    : `<div>Término pelo CPM: <b>${cpmFim != null ? dd(fromMin(cpmFim)) : '—'}</b> · corrente agressiva termina <b>${dd(fromMin(r.ccFim))}</b> + pulmão do projeto <b>${d1(pbD)} dias úteis</b> = término prometido <b>${dd(fromMin(r.fimPrometido))}</b>`;
+  if (probRes?.prazo?.p90) resumo += ` · FV Riscos P90: <b>${dd(isoDate(probRes.prazo.p90))}</b>`;
+  if (!temPlano && r.metodo === 'riscos' && r.pb > r.pbSsq) resumo += `<br><small>O pulmão do projeto vai até o P90 do FV Riscos, que inclui os eventos de risco e o atraso das junções; só a variação das durações da corrente daria ${d1(ccDias(r.pbSsq, r.calFim))} dias úteis.</small>`;
+  resumo += '</div>';
+  if (r.cadeia.length) { const a = it(r.cadeia[0]), trab = r.cadeia.reduce((s, id) => s + it(id).dur, 0), vao = r.calFim.work(a.es, r.ccFim);
+    if (vao > 0 && trab / vao < 0.5) resumo += `<div class="ccnota">${Math.round((1 - trab / vao) * 100)}% do tempo da corrente são defasagens (lags) e esperas entre atividades, que não são reduzidas nem protegidas pelo pulmão. Se elas representam trabalho, troque-as por atividades com duração no cronograma.</div>`; }
+  if (r.febre && temPlano) {
+    const f = r.febre, z = zonaFebre(f.pctCadeia, f.consumo);
+    resumo += `<div>Plano gravado em ${cc.plano.criado.split('-').reverse().join('/')}: prometido <b>${cc.plano.prometido.split('-').reverse().join('/')}</b> · hoje a corrente está <b>${Math.round(f.pctCadeia * 100)}%</b> concluída e o pulmão <b style="color:${ZONA_COR[z]}">${Math.round(f.consumo * 100)}% consumido (${z})</b>${f.atraso > 0 ? ` · ${d1(ccDias(f.atraso, r.calFim))} dias úteis usados` : f.atraso < 0 ? ` · ${d1(ccDias(-f.atraso, r.calFim))} dias úteis adiantado` : ''}</div>`;
+  }
+  resumo += '</div>';
+  const ruins = r.alim.filter(a => a.fb > 0 && a.folga < a.fb);
+  $('ccsum').textContent = `${r.cadeia.length} na corrente · ${r.alim.length} pulmões de alimentação${ruins.length ? ` · ${ruins.length} sem folga suficiente` : ''} · ${r.ms} ms`;
+  const linhaC = (id, k) => { const i = it(id), t = i.ref; return `<tr data-t="${esc(t.code)}"><td>${k + 1}</td><td>${nm(t)}</td><td class="num">${d1(ccDias(i.full, i.cal))} → <b>${d1(ccDias(i.dur, i.cal))}</b></td><td>${dd(fromMin(i.es))}</td><td>${dd(fromMin(i.ef))}</td><td>${k ? (r.tipos[k - 1] === 'recurso' ? '<span class="ccrec">recurso</span>' : 'lógica') : (i.active ? 'em andamento' : 'início')}</td><td class="num">${Math.round(t.pctEff || 0)}%</td></tr>`; };
+  const linhaA = a => { const fimT = T(a.fimId), j = T(a.junta), falta = a.fb - a.folga, cal = it(a.fimId).cal;
+    return `<tr data-t="${esc(fimT.code)}" class="${falta > 0 && a.fb > 0 ? 'ccruim' : ''}"><td>${nm(j)}</td><td>${nm(fimT)}${a.tarefas.length > 1 ? `<br><small>cadeia de ${a.tarefas.length} atividades desde ${esc(T(a.tarefas[0]).code)}</small>` : ''}</td><td class="num">${d1(ccDias(a.fb, cal))}</td><td class="num">${d1(ccDias(Math.max(0, a.folga), cal))}</td><td>${a.fb <= 0 ? '<small>sem segurança a proteger</small>' : falta > 0 ? `antecipe ${d1(ccDias(falta, cal))} dias úteis` : 'protegida'}</td></tr>`; };
+  box.innerHTML = resumo + '<h4>Corrente crítica (na ordem)</h4><table><thead><tr><th>#</th><th>Atividade</th><th>Duração (dias úteis)</th><th>Início</th><th>Término</th><th>Ligada por</th><th>%</th></tr></thead><tbody>' + r.cadeia.map(linhaC).join('') + '</tbody></table>'
+    + (r.alim.length ? '<h4>Pulmões de alimentação (onde outra cadeia entra na corrente)</h4><table><thead><tr><th>Entra na atividade da corrente</th><th>Última atividade da cadeia</th><th>Pulmão</th><th>Folga hoje</th><th>Situação</th></tr></thead><tbody>' + r.alim.slice(0, 300).map(linhaA).join('') + '</tbody></table>' : '');
+}
+$('cctab').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-t]'); if (!tr) return;
+  const t = taskByCode(tr.dataset.t); if (!t) return;
+  pick3d = new Set(); selTask = t; selWbs = null; selected = new Set(linkCount.get(t) || []);
+  if (selected.size) fitSel(); renderGantt(); paint(); showInfo();
+  status(`${t.code} ${t.name || ''}: ${selected.size} peça(s) ligada(s)`);
+});
+$('ccRun').onclick = runCC;
+$('ccCorte').onchange = e => { cc.corte = Math.min(90, Math.max(0, +e.target.value || 0)); saveCc(); if (ccRes) runCC(); };
+$('ccMet').onchange = e => { cc.metodo = e.target.value; saveCc(); if (xer) runCC(); else renderCC(); };
+$('ccPlan').onclick = ccGravarPlano;
+$('ccPonto').onclick = ccPonto;
+let ccDelArm = 0;
+$('ccDel').onclick = () => { if (!cc.plano) return; if (Date.now() - ccDelArm > 4000) { ccDelArm = Date.now(); status('Clique de novo em “Apagar plano” para confirmar: o plano e o histórico do gráfico de febre serão apagados'); return; } ccDelArm = 0; cc.plano = null; saveCc(); ccRes = ccCalcular(); renderCC(); status('Plano da corrente crítica apagado'); };
+$('ccXls').onclick = async () => {
+  if (!ccRes) return;
+  const r = ccRes, it = id => r.byId.get(id);
+  const s1 = { name: 'Corrente crítica', cols: [{ h: '#', w: 5 }, { h: 'Atividade', w: 18 }, { h: 'Nome', w: 46 }, { h: 'Duração original (d)', w: 12 }, { h: 'Duração agressiva (d)', w: 12 }, { h: 'Início', w: 12 }, { h: 'Término', w: 12 }, { h: 'Ligada por', w: 10 }, { h: '% concluído', w: 10 }],
+    rows: r.cadeia.map((id, k) => { const i = it(id); return [k + 1, i.ref.code, i.ref.name || '', Math.round(ccDias(i.full, i.cal) * 10) / 10, Math.round(ccDias(i.dur, i.cal) * 10) / 10, fromMin(i.es), fromMin(i.ef), k ? r.tipos[k - 1] : '', Math.round(i.ref.pctEff || 0)]; }) };
+  s1.rows.push([], ['', 'Pulmão do projeto (dias úteis)', '', '', Math.round(ccDias(r.pb, r.calFim) * 10) / 10], ['', 'Término prometido', '', '', '', '', fromMin(r.fimPrometido)]);
+  const s2 = { name: 'Pulmões de alimentação', cols: [{ h: 'Entra em', w: 18 }, { h: 'Nome', w: 40 }, { h: 'Fim da cadeia', w: 18 }, { h: 'Nome', w: 40 }, { h: 'Atividades na cadeia', w: 10 }, { h: 'Pulmão (d)', w: 10 }, { h: 'Folga hoje (d)', w: 10 }, { h: 'Antecipar (d)', w: 10 }],
+    rows: r.alim.map(a => { const j = it(a.junta).ref, f = it(a.fimId), c = f.cal; return [j.code, j.name || '', f.ref.code, f.ref.name || '', a.tarefas.length, Math.round(ccDias(a.fb, c) * 10) / 10, Math.round(ccDias(Math.max(0, a.folga), c) * 10) / 10, a.fb > a.folga ? Math.round(ccDias(a.fb - a.folga, c) * 10) / 10 : 0]; }) };
+  const sh = [s1, s2];
+  if (ccPlanoValido() && cc.plano.hist.length) sh.push({ name: 'Gráfico de febre', cols: [{ h: 'Data', w: 12 }, { h: 'Corrente concluída (%)', w: 14 }, { h: 'Pulmão consumido (%)', w: 14 }, { h: 'Zona', w: 10 }], rows: cc.plano.hist.map(p => [p.data.split('-').reverse().join('/'), Math.round(p.x * 1000) / 10, Math.round(p.y * 1000) / 10, zonaFebre(p.x, p.y)]) });
+  try { const path = await saveBytes('corrente-critica.xlsx', writeXlsx(sh), 'Planilha Excel', ['xlsx']); status(path ? 'Planilha salva: ' + path.split(/[\\/]/).pop() : 'Cancelado'); } catch (err) { status('Erro ao salvar: ' + err.message); }
+};
+new ResizeObserver(() => { if (bottomTab === 'cc') drawFebre($('ccCv'), ccPlanoValido() ? cc.plano : null, ccRes); }).observe($('ccCv'));
 // ---------- verificação de construtibilidade (sequência física x cronograma) ----------
 const DISC_ORD = { C: 0, S: 1, E: 1, M: 2 }; // C civil, S/E estrutura, M mecânica
 let seqRes = null, seqRow = -1, seqIgn = new Set(jget('p4d-seqign-v1', []));
@@ -4254,6 +4412,7 @@ $('seqXls').onclick = async () => {
     rows: seqRes.grupos.map(g => [Math.round(g.dias), g.cima, nmT(g.cima), dd(new Date(g.sCima)), g.apoio, nmT(g.apoio), dd(new Date(g.eApoio)), g.pecasCima.size, g.pecasApoio.size, g.lig ? (TIPO_TXT[g.lig.type] || g.lig.type) : '', seqIgn.has(g.k) ? 'ignorado' : 'aberto']) };
   try { const path = await saveBytes('sequencia-construtiva.xlsx', writeXlsx([sheet]), 'Planilha Excel', ['xlsx']); status(path ? 'Planilha salva: ' + path.split(/[\\/]/).pop() : 'Cancelado'); } catch (err) { status('Erro ao salvar: ' + err.message); }
 };
+CMD.ccTab = () => { setBottom('cc'); if (!ccRes && xer) runCC(); };
 CMD.seqTab = () => { setBottom('seq'); if (!seqRes && xer && elements.length) runSeq(); };
 // ---------- assistente (base de respostas local, como no FV Riscos / FV Custos / FV Change) ----------
 const asLink = (aba, cmd, txt) => `<a href="#" class="asIr" data-ir="${aba}"${cmd ? ` data-alvo="${cmd}"` : ''}>${txt} ›</a>`;
@@ -4267,7 +4426,7 @@ function asGo(aba, cmd) {
 const asCtx = {
   link: asLink, xer: () => xer, els: () => elements, linkCount: () => linkCount, selTask: () => selTask, selected: () => selected,
   cur: () => cur, cpmInfo: () => cpmInfo, base: () => curBase(), fromMin, fmt, brlK, taskCost: () => taskCost, costAt: () => (elements.length || xer) ? costAt() : '',
-  probRes: () => probRes, probMap: () => { if (probRes && !probMap) buildProbMap(); return probMap; }, ctests: () => ctests, levInfo: () => levInfo,
+  probRes: () => probRes, probMap: () => { if (probRes && !probMap) buildProbMap(); return probMap; }, ctests: () => ctests, levInfo: () => levInfo, ccInfo: () => { if (!ccRes && xer && cpmItems) ccRes = ccCalcular(); if (!ccRes) return null; const P = ccPlanoValido() ? cc.plano : null; return { n: ccRes.cadeia.length, rec: ccRes.tipos.filter(x => x === 'recurso').length, metodo: ccRes.metodo, corte: cc.corte, pbDias: ccDias(ccRes.pb, ccRes.calFim), ccFim: fromMin(ccRes.ccFim), prometido: fromMin(ccRes.fimPrometido), alim: ccRes.alim.length, ruins: ccRes.alim.filter(a => a.fb > 0 && a.folga < a.fb).length, plano: P ? { prometido: P.prometido, pts: P.hist.length } : null, febre: P && ccRes.febre ? { x: ccRes.febre.pctCadeia, y: ccRes.febre.consumo, zona: zonaFebre(ccRes.febre.pctCadeia, ccRes.febre.consumo) } : null }; },
   dataStatus, loaded: () => loaded, stAt, seqRes: () => seqRes, seqIgn: () => seqIgn, isManual: e => manual.has(keyOf(e)),
   taskById: () => new Map((xer?.tasks || []).map(t => [t.id, t])),
 };
