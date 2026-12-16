@@ -38,6 +38,7 @@ import { buildKb } from './assistkb.js';
 import { patchXer, encode1252 } from './xerw.js';
 import { parseDxf, dxfPieces, coreExtent, fillGeometry, lineGeometry, polyArea } from './plan2d.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { exportAR } from './arexp.js';
 import logoUrl from './assets/logo-fv.png';
 import conchaUrl from './assets/concha.png';
 
@@ -1771,6 +1772,110 @@ async function exportImage() {
   catch (err) { status('Erro ao salvar a imagem: ' + err.message); }
 }
 
+// ---------- exportar para realidade aumentada (FV AR): GLB/USDZ do construído ou do mapa de calor ----------
+const arOpt = { conteudo: 'construido', base: 'data', exec: false, semAtiv: false, cores: 'orig', calor: 'avanco', fmt: 'glb', juntar: false, centro: true, props: false, ...jget('p4d-ar-v1', {}) };
+const isoDia = d => { if (!d) return null; const x = new Date(d); return isNaN(x) ? null : `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const is2d = el => { let o = el.meshes[0]; while (o && o.parent !== root) o = o.parent; return !!o?.userData.flat2d; };
+function openAR(calor) {
+  if (!elements.length) { status('Abra um modelo antes de exportar para AR'); return; }
+  $('arCalor').innerHTML = Object.entries(HEAT).map(([k, h]) => `<option value="${k}">${esc(h.nome)}</option>`).join('');
+  if (calor) { arOpt.cores = 'calor'; if (cprof.on && cprof.modo === 'calor' && HEAT[cprof.calor]) arOpt.calor = cprof.calor; }
+  $('arConteudo').value = arOpt.conteudo; $('arBase').value = arOpt.base; $('arExec').checked = arOpt.exec; $('arSemAtiv').checked = arOpt.semAtiv;
+  $('arCores').value = arOpt.cores; $('arCalor').value = HEAT[arOpt.calor] ? arOpt.calor : 'avanco'; $('arFmt').value = arOpt.fmt;
+  $('arJuntar').checked = arOpt.juntar; $('arCentro').checked = arOpt.centro; $('arProps').checked = arOpt.props;
+  updAR(); $('arDlg').showModal();
+}
+function readAR() {
+  Object.assign(arOpt, { conteudo: $('arConteudo').value, base: $('arBase').value, exec: $('arExec').checked, semAtiv: $('arSemAtiv').checked, cores: $('arCores').value, calor: $('arCalor').value, fmt: $('arFmt').value, juntar: $('arJuntar').checked, centro: $('arCentro').checked, props: $('arProps').checked });
+  jset('p4d-ar-v1', arOpt);
+}
+function updAR() {
+  readAR();
+  const c = arOpt.conteudo === 'construido';
+  $('arBaseL').hidden = !c; $('arExecL').hidden = !c; $('arCalorL').hidden = arOpt.cores !== 'calor';
+  $('arBase').options[0].text = `a simulação na data atual (${xer && t1 > t0 ? fmt(new Date(cur)) : 'sem cronograma'} · ${VISTAS[simMode]})`;
+  let msg = '';
+  if (c && arOpt.base === 'data' && !xer) msg = 'Abra o cronograma para saber o que já está construído na data, ou use o avanço medido peça a peça. ';
+  if (c && arOpt.base === 'medido' && !medicao.size) msg = 'Nenhuma peça medida ainda (Planejamento › Avanço pelo modelo). ';
+  if (arOpt.cores === 'calor') { const m = HEAT[arOpt.calor]?.precisa?.(); if (m) msg += m + '. '; }
+  const sel = arPick();
+  const tri = sel.reduce((a, x) => a + x.parts.reduce((b, p) => b + triOf(p.mesh.geometry), 0), 0);
+  $('arInfo').textContent = msg + `${sel.length.toLocaleString('pt-BR')} peça(s) · ${Math.round(tri).toLocaleString('pt-BR')} triângulos` + (tri > 1.5e6 ? '. Modelo pesado para celular: considere exportar uma área (isole as peças e use "Exatamente o que está na tela") ou juntar as peças da mesma cor.' : '');
+  $('arGo').disabled = !sel.length;
+}
+const triOf = g => (g.index ? g.index.count : g.getAttribute('position')?.count || 0) / 3;
+// peças que entram e, de cada uma, as malhas (com a situação na data)
+function arPick() {
+  if (needApply || appliedMode !== simMode) applyMode(simMode);
+  const keep = vm; vm = simMode;
+  const out = [];
+  for (const el of elements) {
+    if (!el.meshes.length || is2d(el)) continue;
+    const st = !el.start ? 'unlinked' : stateOf(el), med = medicao.get(keyOf(el))?.pct;
+    let ok;
+    if (arOpt.conteudo === 'tela') ok = el.meshes.some(m => m.visible);
+    else {
+      if (hidden.has(el) || fHide.has(el) || (isolated && !isolated.has(el))) continue;
+      if (arOpt.conteudo === 'tudo') ok = true;
+      else if (arOpt.base === 'medido') ok = med != null ? med >= 99.5 || (arOpt.exec && med > 0) : !el.start && arOpt.semAtiv;
+      else ok = st === 'done' || (arOpt.exec && st === 'doing') || (st === 'unlinked' && arOpt.semAtiv);
+    }
+    if (!ok) continue;
+    const parts = el.meshes.filter(m => arOpt.conteudo !== 'tela' || m.visible).map(m => ({ mesh: m }));
+    if (parts.length) out.push({ el, st, med, parts });
+  }
+  vm = keep; return out;
+}
+async function exportAR3d() {
+  readAR();
+  const sel = arPick(); if (!sel.length) { status('Nenhuma peça para exportar com essas opções'); return; }
+  $('arGo').disabled = true; $('arInfo').textContent = 'Preparando o arquivo…'; await tick();
+  // cores do mapa de calor sem mexer no que está na tela
+  let heat = null, heatLeg = [];
+  if (arOpt.cores === 'calor') {
+    const keepP = cprof, keepM = cMap, keepL = cLegend;
+    cprof = { ...cprof, on: true, modo: 'calor', calor: arOpt.calor }; computeColorMap(); heat = cMap; heatLeg = cLegend;
+    cprof = keepP; cMap = keepM; cLegend = keepL;
+  }
+  const H = HEAT[arOpt.calor], faixaDe = cor => heatLeg.find(l => l[1] === cor)?.[0] || '';
+  const SIT = { done: 'construída', doing: 'em execução', before: 'não iniciada', unlinked: 'sem atividade' };
+  const itens = sel.map(({ el, st, med, parts }) => {
+    const ts = el.tasksAll || (el.task ? [el.task] : []), t = el.task || ts[0];
+    const x = { id: keyOf(el), nome: el.info.name || '', tag: el.info.tag || '', guid: el.info.guid || '', disciplina: el.info.disc || '', tipo: el.info.type || '', arquivo: el.file || '',
+      situacao: arOpt.base === 'medido' && arOpt.conteudo === 'construido' && med != null ? (med >= 99.5 ? 'construída' : med > 0 ? 'em execução' : 'não iniciada') : SIT[st] || '' };
+    if (t) Object.assign(x, { atividade: t.code, atividadeNome: t.name, inicio: isoDia(el.start), termino: isoDia(el.end), inicioReal: isoDia(el.rStart), terminoReal: isoDia(el.rEnd), avancoAtividade: Math.round((t.pctEff ?? t.pct ?? 0) * 10) / 10, critica: !!t.critical });
+    if (ts.length > 1) x.atividades = ts.map(a => a.code);
+    if (med != null) x.avancoMedido = med;
+    if (heat) {
+      const c = heat.get(el), v = H.porPeca ? H.val(el) : t ? H.val(t) : null;
+      x.mapaDeCalor = { indicador: H.nome, valor: v == null || !isFinite(v) ? null : Math.round(v * 100) / 100, faixa: c ? faixaDe(c) : 'sem valor', cor: c || '#c3c7d0' };
+    }
+    if (arOpt.props) x.propriedades = Object.fromEntries(Object.entries(el.props || {}).filter(([k, v]) => !k.startsWith('_') && v != null && typeof v !== 'object'));
+    const cor = m => arOpt.cores === 'calor' ? (heat.get(el) || '#c3c7d0') : arOpt.cores === 'tela' ? m.material : m.userData.orig || m.material;
+    const corNome = arOpt.cores === 'calor' ? (heat.get(el) ? faixaDe(heat.get(el)) : 'sem valor') : '';
+    return { nome: el.info.tag && el.info.name && !el.info.name.includes(el.info.tag) ? `${el.info.tag} ${el.info.name}` : el.info.name || el.info.tag || 'peça', extras: x, partes: parts.map(p => ({ mesh: p.mesh, cor: cor(p.mesh), corNome })) };
+  });
+  const CONT = { construido: arOpt.base === 'medido' ? 'construído (avanço medido por peça)' : 'construído na data da simulação', tudo: 'modelo inteiro', tela: 'como está na tela' };
+  const extras = { programa: 'FV Planner 4D', versao: document.querySelector('.rb-title small')?.textContent || '', projeto: xer?.project || files[0] || 'Modelo', arquivos: [...files],
+    gerado: new Date().toISOString(), dataSimulacao: xer && t1 > t0 ? isoDia(cur) : null, vista: VISTAS[simMode], conteudo: CONT[arOpt.conteudo] + (arOpt.conteudo === 'construido' && arOpt.exec ? ' + em execução' : ''),
+    cores: arOpt.cores === 'calor' ? 'mapa de calor' : arOpt.cores === 'tela' ? 'como na tela' : 'originais' };
+  if (heat) extras.mapaDeCalor = { indicador: H.nome, legenda: heatLeg.map(([faixa, cor, pecas]) => ({ faixa, cor, pecas })) };
+  try {
+    const t0x = performance.now();
+    const r = await exportAR(itens, { formato: arOpt.fmt, mpu: unitRef(), centrar: arOpt.centro, juntar: arOpt.juntar, extras });
+    const mb = (r.bytes.length / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+    const base = (xer?.project || files[0] || 'modelo').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 60);
+    const nome = `${base}-${arOpt.cores === 'calor' ? 'calor-' + arOpt.calor : arOpt.conteudo}${extras.dataSimulacao ? '-' + extras.dataSimulacao : ''}.${arOpt.fmt}`;
+    const path = await saveBytes(nome, r.bytes, arOpt.fmt === 'usdz' ? 'Modelo USDZ' : 'Modelo glTF binário', [arOpt.fmt]);
+    const txt = path ? `Modelo para AR salvo: ${path.split(/[\\/]/).pop()} · ${r.pecas.toLocaleString('pt-BR')} peças · ${r.tri.toLocaleString('pt-BR')} triângulos · ${mb} MB · ${(r.dim.x).toFixed(1)} × ${(r.dim.z).toFixed(1)} × ${(r.dim.y).toFixed(1)} m (${((performance.now() - t0x) / 1000).toFixed(1)} s)` : 'Exportação cancelada';
+    status(txt); $('arInfo').textContent = txt;
+    if (window.__p4d) window.__p4d.lastAR = { ...r, nome };
+  } catch (err) { console.error(err); $('arInfo').textContent = 'Erro ao exportar: ' + err.message; status('Erro ao exportar para AR: ' + err.message); }
+  finally { $('arGo').disabled = false; }
+}
+['arConteudo', 'arBase', 'arExec', 'arSemAtiv', 'arCores', 'arCalor', 'arFmt', 'arJuntar', 'arCentro', 'arProps'].forEach(id => $(id).addEventListener('change', updAR));
+$('arGo').onclick = () => exportAR3d();
+
 // ---------- visibilidade: ocultar, isolar, mostrar tudo ----------
 function hideSel() { if (!selected.size) return; for (const e of selected) if (e) hidden.add(e); selected = new Set(); afterVis(); }
 function isolateSel() { if (!selected.size) return; isolated = new Set([...selected].filter(Boolean)); for (const e of isolated) hidden.delete(e); afterVis(); }
@@ -2322,7 +2427,7 @@ const CMD = {
   tglGantt: b => { document.body.classList.toggle('nogantt'); b.classList.toggle('on', !document.body.classList.contains('nogantt')); },
   zoomIn: () => gantt?.zoomIn(), zoomOut: () => gantt?.zoomOut(), zoomFit: () => gantt?.zoomFit(), goToday: () => gantt?.scrollToDate(cur),
   about: () => $('aboutDlg').showModal(),
-  image: () => exportImage(), isolate: () => isolateSel(), hide: () => hideSel(), showAll: () => showAll(),
+  image: () => exportImage(), arExp: () => openAR(false), arExpCalor: () => openAR(true), isolate: () => isolateSel(), hide: () => hideSel(), showAll: () => showAll(),
   clip: () => toggleClip(), clipSel: () => clipToSel(), clipClear: () => clipClear(),
   measure: () => setMeasuring(!measuring), measureClear: () => clearMeasures(),
   fitSel: () => fitSel(), viewTop: () => viewDir(0, 1, 0.0001), viewFront: () => viewDir(0, 0, 1), viewIso: () => viewDir(1, 0.75, 1),
