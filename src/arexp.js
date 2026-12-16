@@ -15,7 +15,10 @@ function matFactory() {
     const key = typeof src === 'string' ? 'c:' + src.toLowerCase() + '|' + (nome || '') : 'm:' + src.uuid;
     let m = cache.get(key); if (m) return m;
     m = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
-    if (typeof src === 'string') { m.color.set(src); m.name = nome || src; }
+    if (typeof src === 'string') { // '#rrggbb' ou '#rrggbb@opacidade' (transparente: alphaMode BLEND no glTF)
+      const [c, op] = src.split('@'); m.color.set(c); m.name = nome || c;
+      if (op && +op < 0.999) { m.transparent = true; m.opacity = +op; m.depthWrite = false; }
+    }
     else {
       m.color.copy(src.color || new THREE.Color(CINZA)); m.name = src.name || '#' + m.color.getHexString();
       const op = src.opacity ?? 1;
@@ -136,6 +139,25 @@ export async function exportAR(itens, op) {
   } else {
     const buf = await new GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: false });
     bytes = new Uint8Array(buf);
+    if (op.draco) bytes = await dracoGlb(bytes);
   }
   return { bytes, pecas: pecas.length, tri: Math.round(tri), dim: size };
+}
+
+// compressão Draco (KHR_draco_mesh_compression), a que o FV AR leu no celular: o glTF Transform
+// reescreve o GLB e o codificador Draco (wasm, Apache-2.0) vai dentro do programa, sem internet
+let dracoEnc = null;
+async function dracoGlb(bytes) {
+  const [{ WebIO }, { KHRDracoMeshCompression }, { draco }, mod, wasm] = await Promise.all([
+    import('@gltf-transform/core'), import('@gltf-transform/extensions'), import('@gltf-transform/functions'),
+    import('draco3dgltf/draco_encoder_gltf_nodejs.js'), import('draco3dgltf/draco_encoder.wasm?url')]);
+  if (!dracoEnc) {
+    const wasmBinary = new Uint8Array(await (await fetch(wasm.default)).arrayBuffer());
+    const create = mod.default || mod;
+    dracoEnc = await create({ wasmBinary });
+  }
+  const io = new WebIO().registerExtensions([KHRDracoMeshCompression]).registerDependencies({ 'draco3d.encoder': dracoEnc });
+  const doc = await io.readBinary(bytes);
+  await doc.transform(draco({ method: 'edgebreaker', quantizePosition: 14, quantizeNormal: 10 }));
+  return io.writeBinary(doc);
 }
