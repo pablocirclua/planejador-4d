@@ -89,6 +89,14 @@ arquivos são abertos pela janela do Windows, e o projeto (`.p4d`) guarda o cami
   o instalador também vai para uma *Release* em rascunho.
 - **Rodar no seu computador (desenvolvimento):** instale Node 22 e Rust, depois `npm ci` e `npm run tauri dev`.
 
+## Modelos pesados (v0.45)
+
+FBX de centenas de MB a alguns GB não passam mais pela memória da janela. No desktop, ao abrir um FBX acima de 150 MB, o programa (Rust, `src-tauri/fvc`) mapeia o arquivo do disco e converte uma única vez para um cache compacto ao lado dele (`MODELO.fbx.fvc`): geometria triangulada, soldada e quantizada, em blocos de ~2 milhões de triângulos por área do modelo, mais a árvore de nós com as propriedades. As próximas aberturas leem o cache; se o FBX mudar, o cache é refeito. A janela abre só as áreas escolhidas (Arquivo › Áreas do modelo abre as outras depois), com barra de progresso. As peças, GUIDs e caminhos saem iguais aos do carregador de FBX, então vínculos e projetos antigos continuam valendo. O `.fvc` também abre no navegador.
+
+Teste (THYSSEN.fbx, 278 MB, 6,1 mi triângulos): conversão em 4 s, cache de 25 MB, abertura em 8 s com 710 MB de memória (antes: 40 s e 2,8 GB). Linha de comando para testar o conversor: `cargo run --release --manifest-path src-tauri/fvc/Cargo.toml -- MODELO.fbx`.
+
+Exportar para FV AR: opção de simplificar (meshoptimizer, MIT) para no máximo N milhões de triângulos por arquivo, mantendo as cores dos materiais, e de dividir em um arquivo por área, todos com a mesma origem.
+
 ## Projeto `.p4d`
 
 Arquivo JSON com: cronograma e modelos usados (nome, caminho absoluto e relativo ao projeto), vínculos manuais (por GUID),

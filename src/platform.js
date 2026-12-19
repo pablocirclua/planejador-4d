@@ -9,13 +9,49 @@ async function tauri() {
 }
 const baseName = p => p.split(/[\\/]/).pop();
 
-// lê um arquivo do disco pelo caminho (só no desktop); devolve um File com .path
+// lê um arquivo do disco pelo caminho (só no desktop); devolve um File com .path.
+// Arquivo grande (modelo pesado) não é lido aqui: vira um "arquivo preguiçoso" com .size e .path,
+// lido só quando alguém pede os bytes (ou em trechos, com slice), para não encher a memória da janela.
+const LAZY = 64 * 1048576;
 export async function readPath(path) {
   const { core } = await tauri();
+  const info = await core.invoke('info_arquivo', { caminho: path }).catch(() => null);
+  if (info && info.tamanho > LAZY) return lazyFile(path, info.tamanho);
   const buf = await core.invoke('ler_arquivo', { caminho: path });
   const f = new File([buf], baseName(path));
   f.path = path;
   return f;
+}
+function lazyFile(path, size) {
+  const ler = () => core.invoke('ler_arquivo', { caminho: path });
+  const trecho = (a, b) => ({ arrayBuffer: () => core.invoke('ler_trecho', { caminho: path, inicio: a, tamanho: Math.max(0, Math.min(b ?? size, size) - a) }) });
+  return { name: baseName(path), path, size, lazy: true, arrayBuffer: ler, text: async () => new TextDecoder().decode(await ler()), slice: trecho };
+}
+
+// modelos pesados: cache compacto (.fvc) ao lado do FBX, gerado pelo programa (Rust) lendo o FBX em partes
+export async function fbxCacheState(path) {
+  const { core } = await tauri();
+  return core.invoke('estado_cache', { caminho: path }); // { valido, cache }
+}
+export async function convertFbx(path, onProgress) {
+  const { core } = await tauri();
+  const { listen } = await import('@tauri-apps/api/event');
+  const off = await listen('fvc-progresso', e => { const p = e.payload || {}; if (p.caminho === path) onProgress?.(p.fase, p.feito, p.total); });
+  try { return await core.invoke('converter_fbx', { caminho: path }); } finally { off(); }
+}
+export function cacheSource(cachePath) {
+  return { nome: baseName(cachePath), trecho: async (o, n) => { const { core } = await tauri(); return core.invoke('ler_trecho', { caminho: cachePath, inicio: o, tamanho: n }); } };
+}
+// pasta para gravar vários arquivos (exportação dividida); no navegador devolve null (cada arquivo é baixado)
+export async function pickFolder(title) {
+  if (!isDesktop) return null;
+  const { dialog } = await tauri();
+  return (await dialog.open({ title, directory: true, multiple: false })) || false;
+}
+export async function writePath(path, bytes) {
+  const { core } = await tauri();
+  await core.invoke('gravar_arquivo', bytes, { headers: { caminho: encodeURIComponent(path) } });
+  return path;
 }
 
 // janela nativa de abrir; devolve Files com .path

@@ -8,3 +8,7 @@ dist/
 *.ifc
 *.mpp
 dados/
+
+# cache de modelo pesado (gerado ao lado do FBX) e compilação do conversor
+*.fvc
+src-tauri/fvc/target/
