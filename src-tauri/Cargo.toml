@@ -1,6 +1,6 @@
 [package]
 name = "planejador-4d"
-version = "0.42.0"
+version = "0.45.0"
 description = "FV Planner 4D: simulação 4D de obras (Future Vision Project Control)"
 edition = "2021"
 
@@ -14,6 +14,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+serde_json = "1"
+fvc = { path = "fvc" }
 
 [profile.release]
 codegen-units = 1

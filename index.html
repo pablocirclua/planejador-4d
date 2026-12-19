@@ -495,7 +495,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.42</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.45</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -521,6 +521,7 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">Projeto (.p4d)</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="openModels"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 12l9-5M12 12v10M12 12L3 7"/></svg>Abrir modelos</button>
+        <button class="rb" data-cmd="fvcAreas" title="Modelos grandes (FBX de centenas de MB ou GB): abrir outras áreas do modelo que ficaram de fora na abertura"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><path d="M17 14v6M14 17h6"/></svg>Áreas do modelo</button>
         <button class="rb" data-cmd="openSched"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M8 2v4M16 2v4M7 13h5M9 17h8"/></svg>Abrir cronograma</button>
         <button class="rb" data-cmd="replace"><svg viewBox="0 0 24 24"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9z"/><path d="M8 11a4 4 0 017-2.5M16 13a4 4 0 01-7 2.5"/><path d="M15 6v3h-3M9 18v-3h3"/></svg>Substituir modelo</button>
         <button class="rb" data-cmd="revTab"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="9" height="14" rx="1"/><rect x="13" y="5" width="9" height="14" rx="1"/><path d="M5 10h3M16 10h3M16 14h3M5 14h1"/></svg>Comparar revisões</button>
@@ -801,7 +802,7 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">FV Planner 4D</div></div>
     </div>
   </div>
-  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc,.skp,.glb,.gltf,.obj,.dxf,.pdf,.png,.jpg,.jpeg" multiple>
+  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.fvc,.ifc,.skp,.glb,.gltf,.obj,.dxf,.pdf,.png,.jpg,.jpeg" multiple>
   <input id="fXer" class="hide-input" type="file" accept=".xer,.xml,.mpp">
   <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
   <input id="fRepl" class="hide-input" type="file" accept=".fbx,.ifc">
@@ -994,6 +995,8 @@ body.dragging .tn{cursor:grabbing}
     <option value="usdz">USDZ: iPhone e iPad (Quick Look)</option></select></label>
   <label id="arDracoL" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arDraco" style="flex:none" checked> <span>Compactar com Draco (arquivo bem menor; o FV AR lê)</span></label>
   <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arJuntar" style="flex:none"> <span>Arquivo leve: juntar as peças da mesma cor (abre mais rápido no celular, mas o app não identifica cada peça; em SKP com peças repetidas o arquivo fica maior)</span></label>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arSimp" style="flex:none" checked> <span>Simplificar para o celular (modelo pesado): no máximo <input id="arAlvo" type="number" min="0.2" max="50" step="0.5" value="2" style="width:64px;border:1px solid var(--linha2);border-radius:5px;padding:2px 4px"> milhões de triângulos por arquivo, mantendo as cores; se ainda passar, as peças menores ficam de fora</span></label>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arDividir" style="flex:none"> <span>Dividir em vários arquivos, um por área do modelo (todos com a mesma origem, para se encaixarem no app); sem simplificar, a área que passar do limite vira mais de um arquivo</span></label>
   <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arCentro" style="flex:none" checked> <span>Centralizar na origem com a base no chão (a posição original fica gravada no arquivo)</span></label>
   <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arProps" style="flex:none"> <span>Gravar todas as propriedades do modelo em cada peça (arquivo maior)</span></label>
   <p id="arInfo" role="status" style="font-size:12.5px;color:var(--suave)"></p>

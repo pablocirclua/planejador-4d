@@ -101,13 +101,18 @@ export async function exportAR(itens, op) {
     if (ps.length) pecas.push({ it, ps });
   }
   if (!pecas.length) throw new Error('nenhuma peça para exportar');
-  // 2) origem: centro da planta no chão (y mínimo); a posição original fica nos extras da cena
+  // 1b) modelo pesado: simplifica (meshoptimizer) e, se ainda passar do alvo, deixa de fora as peças menores
+  let reducao = null;
+  if (op.alvoTri && tri > op.alvoTri) { reducao = await reduzir(pecas, op.alvoTri); tri = reducao.depois; box.makeEmpty(); for (const { ps } of pecas) for (const p of ps) { pb.copy(p.g.boundingBox).applyMatrix4(p.M); box.union(pb); } }
+  // 2) origem: centro da planta no chão (y mínimo); a posição original fica nos extras da cena.
+  // Arquivos divididos por área usam a mesma origem (op.desloc), para se encaixarem no app.
   const c = box.getCenter(new THREE.Vector3());
-  const off = op.centrar !== false ? new THREE.Vector3(-c.x, -box.min.y, -c.z) : new THREE.Vector3();
+  const off = op.desloc ? new THREE.Vector3().copy(op.desloc) : op.centrar !== false ? new THREE.Vector3(-c.x, -box.min.y, -c.z) : new THREE.Vector3();
   const T = new THREE.Matrix4().makeTranslation(off.x, off.y, off.z);
   const scene = new THREE.Scene(); scene.name = op.extras?.projeto || 'FV Planner 4D';
   const size = box.getSize(new THREE.Vector3());
-  scene.userData = { ...op.extras, unidade: 'm', eixoVertical: 'Y', triangulos: Math.round(tri), pecas: pecas.length,
+  if (reducao) scene.userData.simplificacao = { triangulosOriginais: Math.round(reducao.antes), alvo: op.alvoTri, pecasOmitidas: reducao.omitidas, ferramenta: 'meshoptimizer' };
+  scene.userData = { ...op.extras, ...scene.userData, unidade: 'm', eixoVertical: 'Y', triangulos: Math.round(tri), pecas: pecas.length,
     dimensoes: { x: +size.x.toFixed(3), y: +size.y.toFixed(3), z: +size.z.toFixed(3) },
     origemOriginal: { x: +(-off.x).toFixed(3), y: +(-off.y).toFixed(3), z: +(-off.z).toFixed(3) } };
   if (op.juntar) {
@@ -141,7 +146,7 @@ export async function exportAR(itens, op) {
     bytes = new Uint8Array(buf);
     if (op.draco) bytes = await dracoGlb(bytes);
   }
-  return { bytes, pecas: pecas.length, tri: Math.round(tri), dim: size };
+  return { bytes, pecas: pecas.length, tri: Math.round(tri), dim: size, reducao };
 }
 
 // compressão Draco (KHR_draco_mesh_compression), a que o FV AR leu no celular: o glTF Transform
@@ -161,3 +166,61 @@ async function dracoGlb(bytes) {
   await doc.transform(draco({ method: 'edgebreaker', quantizePosition: 14, quantizeNormal: 10 }));
   return io.writeBinary(doc);
 }
+
+// caixa (em metros) das peças, como a exportação calcula: para dar a mesma origem a vários arquivos
+export function caixaAR(itens, mpu) {
+  const S = new THREE.Matrix4().makeScale(mpu, mpu, mpu), M = new THREE.Matrix4(), b = new THREE.Box3(), box = new THREE.Box3();
+  for (const it of itens) for (const p of it.partes) {
+    const g = p.mesh.geometry; if (!g?.getAttribute('position')) continue;
+    if (!g.boundingBox) g.computeBoundingBox();
+    p.mesh.updateWorldMatrix(true, false);
+    b.copy(g.boundingBox).applyMatrix4(M.multiplyMatrices(S, p.mesh.matrixWorld)); box.union(b);
+  }
+  return box;
+}
+export const triItens = itens => itens.reduce((a, it) => a + it.partes.reduce((s, p) => { const g = p.mesh.geometry; return s + (g.index ? g.index.count : g.getAttribute('position')?.count || 0) / 3; }, 0), 0);
+
+// Reduz o total de triângulos até o alvo: 1) simplifica cada geometria (meshoptimizer, MIT; erro de 2%,
+// depois 5% e 15% do tamanho da peça, sem mexer nas cores, que ficam no material); 2) se ainda passar,
+// deixa de fora as peças menores (parafusos, chapas pequenas), que no celular nem aparecem.
+async function reduzir(pecas, alvo) {
+  const { MeshoptSimplifier: MS } = await import('meshoptimizer');
+  await MS.ready;
+  const usos = new Map(); // geometria -> instâncias
+  let antes = 0;
+  for (const { ps } of pecas) for (const p of ps) { usos.set(p.g, (usos.get(p.g) || 0) + 1); antes += triG(p.g); }
+  let total = antes;
+  const novo = new Map(), etapas = [antes];
+  for (const [erro, flags] of [[0.02, ['Prune']], [0.05, ['Prune', 'Permissive']], [0.15, ['Prune', 'Permissive']]]) {
+    if (total <= alvo) break;
+    const ratio = alvo / total;
+    for (const [g0] of usos) {
+      const g = novo.get(g0) || g0, n = triG(g);
+      if (n < 24) continue; // peça simples: não há o que tirar
+      const idx = Uint32Array.from(g.index ? g.index.array : [...Array(g.getAttribute('position').count).keys()]);
+      const pos = g.getAttribute('position');
+      const P = pos.array instanceof Float32Array && !pos.isInterleavedBufferAttribute && pos.itemSize === 3 ? pos.array : Float32Array.from({ length: pos.count * 3 }, (_, i) => pos.getComponent(Math.floor(i / 3), i % 3));
+      const [ni] = MS.simplify(idx, P, 3, Math.max(12, Math.floor(idx.length * ratio / 3) * 3), erro, flags);
+      if (ni.length >= idx.length || ni.length < 3) continue;
+      let s = new THREE.BufferGeometry();
+      s.setAttribute('position', pos); if (g.getAttribute('normal')) s.setAttribute('normal', g.getAttribute('normal'));
+      s.setIndex(new THREE.BufferAttribute(ni, 1));
+      s = compactUsed(s); s.computeBoundingBox();
+      novo.set(g0, s);
+    }
+    total = 0;
+    for (const { ps } of pecas) for (const p of ps) total += triG(novo.get(p.g) || p.g);
+    etapas.push(total);
+  }
+  for (const { ps } of pecas) for (const p of ps) { const s = novo.get(p.g); if (s) p.g = s; if (!p.g.boundingBox) p.g.computeBoundingBox(); }
+  let omitidas = 0;
+  if (total > alvo) { // peças menores saem primeiro
+    const tam = new THREE.Box3(), v = new THREE.Vector3();
+    const lista = pecas.map((pc, i) => { tam.makeEmpty(); let t = 0; for (const p of pc.ps) { tam.union(p.g.boundingBox.clone().applyMatrix4(p.M)); t += triG(p.g); } return { i, d: tam.getSize(v).length(), t }; }).sort((a, b) => a.d - b.d);
+    const fora = new Set();
+    for (const x of lista) { if (total <= alvo) break; fora.add(x.i); total -= x.t; omitidas++; }
+    let j = 0; for (let i = 0; i < pecas.length; i++) if (!fora.has(i)) pecas[j++] = pecas[i]; pecas.length = j;
+  }
+  return { antes, depois: total, omitidas, etapas };
+}
+const triG = g => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
