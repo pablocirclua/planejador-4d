@@ -495,7 +495,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.42</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.43</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -962,12 +962,13 @@ body.dragging .tn{cursor:grabbing}
   <span id="status"></span>
 </footer>
 
-<dialog id="vidDlg" aria-labelledby="vidH">
+<dialog id="vidDlg" aria-labelledby="vidH" style="max-width:min(860px,94vw);width:860px">
   <h2 id="vidH">Exportar vídeo da simulação</h2>
   <p id="vidInfo">O vídeo usa a vista atual da câmera e vai do início ao fim das atividades com peças, com a data na tela.</p>
   <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="vidAnim"> <span>Seguir o roteiro da animação (câmeras, datas e legendas da aba Animação)</span></label>
   <label>Resolução <select id="vidRes"><option value="1280x720">1280 × 720 (HD)</option><option value="1920x1080" selected>1920 × 1080 (Full HD)</option></select></label>
   <label>Duração <select id="vidLen"><option value="10">10 segundos</option><option value="20" selected>20 segundos</option><option value="40">40 segundos</option><option value="60">1 minuto</option></select></label>
+  <div id="vidPan" style="margin-top:6px"></div>
   <progress id="vidProg" value="0" max="1"></progress>
   <p id="vidMsg" role="status"></p>
   <div class="acts"><button id="vidGo" class="pri">Gerar vídeo</button><button id="vidClose">Fechar</button></div>

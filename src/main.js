@@ -17,6 +17,7 @@ import { parseCalendar, schedule, toMin, fromMin, levelStarts, resourceProfile }
 import { elementInfo, buildLinker } from './link.js';
 import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './platform.js';
 import { exportVideo } from './video.js';
+import { mountPanelUi, preparePanels, drawPanels, panelsReady, getPanelState, setPanelState } from './vpanels.js';
 import { createGantt } from './gantt.js';
 import { elementQty, sumQty, QTY } from './qto.js';
 import { writeXlsx } from './xlsxw.js';
@@ -1437,7 +1438,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, montagem, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, paineisVideo: getPanelState(), pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, montagem, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1465,6 +1466,7 @@ async function openProject(file) {
   progEdits = new Map(p.avanco || []); statusDate = p.dataStatus || ''; baselines = p.linhasDeBase || []; baseSel = p.linhaDeBaseAtiva || ''; saveProg(); updBaseUi();
   if (p.orcamento !== undefined) { budget = p.orcamento; saveBudget(); }
   if (p.objetosCriados) { for (const id of prims.keys()) { const g = root.children.find(x => x.name === 'obj:' + id); if (g) { root.remove(g); const el = elements.find(e => e.file === g.name); if (el) elements.splice(elements.indexOf(el), 1); } } prims = new Map(p.objetosCriados); savePrims(); }
+  if (p.paineisVideo) setPanelState(p.paineisVideo);
   if (p.animacao) { anim = { keys: p.animacao.keys || [] }; saveAnim(); animSel = -1; }
   if (Array.isArray(p.colunas)) { ganttCols = p.colunas; saveCols(); applyCols(); }
   if (Array.isArray(p.filtros)) userFilters = p.filtros;
@@ -1525,6 +1527,46 @@ function openVideo() {
   $('vidAnim').disabled = !ok; $('vidAnim').checked = ok;
   $('vidAnim').nextElementSibling.textContent = ok ? `Seguir o roteiro da animação (${anim.keys.length} quadros-chave, ${secTxt(animDur(anim))})` : 'Seguir o roteiro da animação (monte o roteiro na aba Animação, com 2 quadros-chave ou mais)';
   updVidUi(); $('vidDlg').showModal();
+  vidPrevBuild();
+}
+// painéis do vídeo (src/vpanels.js): dados do projeto num formato neutro, calculados uma vez por vídeo
+function vidPanelData() {
+  const b = curBase(), ds = dataStatus(), lk = elements.filter(e => e.start);
+  const w = t => taskCost.get(t.code) || Math.max(1, (t.durTotal ?? t.dur0 ?? t._dur ?? 480));
+  const tarefas = xer.tasks.filter(t => t.start && t.end).map(t => {
+    const bd = b?.datas[t.code], durH = Math.max(1, (t.durTotal || t._dur || 480) / 60);
+    const rec = (t.rsrc || []).filter(a => a.plan > 0).map(a => {
+      const r = xer.resources.get(a.r), un = unitOf(r);
+      return { nome: (r?.name && !/^\d+$/.test(r.name) ? r.name : r?.short || r?.name) || a.r, un, taxa: a.plan / Math.max(1 / 8, durH / 8), pessoas: r?.type === 'labor' && un === 'h' ? a.plan / durH : 0 };
+    });
+    return { nome: t.name, codigo: t.code, s: +t.start, e: +t.end, bs: bd ? +fromMin(bd[0]) : null, be: bd ? +fromMin(bd[1]) : null, pct: t.pctEff || 0, w: w(t), marco: /Mile/i.test(t.type || ''), crit: !!t.critical, ligada: linkCount.has(t), rec };
+  });
+  let histo = null;
+  if (hNodes()?.roots.length) {
+    if (!hNodes().nodes.get(hSel)) renderHList();
+    const H = histoData();
+    if (H) histo = { nome: H.name, un: H.unit, tipo: H.kind, B: H.B.map(p => ({ s: +fromMin(p.s), e: +fromMin(p.e), act: p.act, rem: p.rem, base: $('hBase').checked ? p.base : 0 })) };
+  }
+  const fv = [];
+  if (fvCustos) { const v = Object.values(fvCustos.ativ), sm = k => v.reduce((a, r) => a + (r[k] || 0), 0), ev = sm('ev'), ac = sm('ac'), pv = sm('pv'); fv.push(['CPI · FV Custos', n2(ac ? ev / ac : null)], ['SPI · FV Custos', n2(pv ? ev / pv : null)]); }
+  if (probRes?.prazo) fv.push(['P80 · FV Riscos', dd(isoDate(probRes.prazo.p80))]);
+  if (probRes?.capex?.p80) fv.push(['CAPEX P80 · FV Riscos', brlK(probRes.capex.p80)]);
+  try { if (ccPlanoValido()) { const r = ccCalcular(); if (r?.febre) fv.push(['Pulmão consumido', Math.round(r.febre.consumo * 100) + '%']); } } catch { /* sem corrente crítica */ }
+  if (sAnal) fv.push(['Schedule Analyzer', `${n1(sAnal.nota)}${sAnal.saude ? ' · ' + sAnal.saude : ''}`]);
+  const ends = lk.map(e => +e.end).sort((x, y) => x - y);
+  const construido = m => { if (!ends.length) return 0; let lo = 0, hi = ends.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (ends[mid] < m) lo = mid + 1; else hi = mid; } return lo / ends.length; };
+  const fim = xer.tasks.reduce((m, t) => t.end && +t.end > m ? +t.end : m, 0);
+  return { titulo: xer.project || loaded.schedule?.name || '', t0, t1, status: ds ? +ds : null, tarefas, histo, fv, construido, termino: fim || null };
+}
+let vidUi = null, vidPrev = null;
+async function vidPrevBuild() {
+  if (!vidUi) vidUi = mountPanelUi($('vidPan'), () => vidPrev);
+  await panelsReady();
+  const W = 960, H = 540, pr = renderer.getPixelRatio(), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  renderer.setPixelRatio(1); renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix();
+  try { drawComposite(cv.getContext('2d'), W, H, undefined, {}); } finally { renderer.setPixelRatio(pr); resize(); paint(); }
+  let P = null; try { P = preparePanels(vidPanelData()); } catch (err) { console.error(err); }
+  vidPrev = { img: cv, P, cur, fvLogo: logoImg }; vidUi.refresh();
 }
 function updVidUi() { const a = $('vidAnim').checked; $('vidLen').disabled = a; $('vidInfo').textContent = a ? 'O vídeo segue o roteiro: câmera, data da obra e legenda de cada quadro-chave, com transições entre eles.' : 'O vídeo usa a vista atual da câmera e vai do início ao fim das atividades com peças, com a data na tela.'; }
 $('vidAnim').onchange = updVidUi;
@@ -1534,6 +1576,8 @@ $('vidGo').onclick = async () => {
   const go = $('vidGo'); go.disabled = true; vidCancel = false; setPlaying(false); stopAnimPreview();
   const useAnim = $('vidAnim').checked && anim.keys.length >= 2;
   const saved = { cur, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), cam: camera.position.clone(), alvo: controls.target.clone() };
+  let PD = null; try { await panelsReady(); PD = preparePanels(vidPanelData()); } catch (err) { console.error(err); }
+  const over = { draw: (c, W, H, u) => drawPanels(c, W, H, u, PD, cur, logoImg) };
   renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   try {
     const r = await exportVideo({
@@ -1541,7 +1585,7 @@ $('vidGo').onclick = async () => {
       onProgress: f => { $('vidProg').value = f; $('vidMsg').textContent = `Gerando… ${Math.round(f * 100)}%`; },
       drawFrame: (i, n, ctx) => {
         if (useAnim) applyAnimAt(i / fps); else cur = t0 + (t1 - t0) * i / Math.max(1, n - 1);
-        drawComposite(ctx, w, h, i / Math.max(1, n - 1));
+        drawComposite(ctx, w, h, i / Math.max(1, n - 1), over);
       }
     });
     if (r) {
@@ -1725,7 +1769,7 @@ function renderFrame() {
   [simMode, simMode2].forEach((m, i) => { applyMode(m); renderer.setViewport(i * hw, 0, hw, H); renderer.setScissor(i * hw, 0, hw, H); drawScene(); });
   renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); needApply = true;
 }
-function drawComposite(ctx, w, h, progress) {
+function drawComposite(ctx, w, h, progress, over) { // over: { draw(ctx, w, h, u) } troca a logo fixa pelos painéis do vídeo
   const keep = selected; selected = new Set(); // a seleção (amarela) não entra na imagem nem no vídeo
   paint(); controls.update(); renderFrame();
   selected = keep;
@@ -1755,6 +1799,7 @@ function drawComposite(ctx, w, h, progress) {
     ctx.fillStyle = '#fff'; ctx.fillText(animCap, bx + 18 * u, by + 32 * u, w * 0.8);
   }
   if (progress !== undefined) { ctx.fillStyle = '#d6dcf0'; ctx.fillRect(0, h - 8 * u, w, 8 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(0, h - 8 * u, w * progress, 8 * u); }
+  if (over) { over.draw?.(ctx, w, h, u); return; }
   if (logoImg.complete && logoImg.naturalWidth) { const lh = 52 * u, lw = lh * logoImg.naturalWidth / logoImg.naturalHeight; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(w - lw - 44 * u, 24 * u, lw + 20 * u, lh + 16 * u); ctx.drawImage(logoImg, w - lw - 34 * u, 32 * u, lw, lh); }
 }
 async function exportImage() {
