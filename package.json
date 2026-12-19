@@ -1,6 +1,6 @@
 {
   "name": "planejador-4d",
-  "version": "0.42.0",
+  "version": "0.44.0",
   "description": "FV Planner 4D: planejamento e simulação 4D de obras (Future Vision Project Control)",
   "scripts": {
     "dev": "vite",
