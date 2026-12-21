@@ -2585,6 +2585,7 @@ dragSplit('splitH', e => { const r = ws.getBoundingClientRect(), top = Math.min(
 dragSplit('splitG', e => { const r = $('gwrap').getBoundingClientRect(); $('gwrap').style.setProperty('--gtw', Math.min(Math.max(160, e.clientX - r.left), r.width - 120) + 'px'); });
 $('logo').src = logoUrl; $('dropLogo').src = conchaUrl; $('aboutLogo').src = logoUrl;
 function loop(now) {
+  lod.tick(now);
   if (playing) {
     cur += (now - last) / 1000 * (+$('speed').value) * 864e5;
     if (cur >= t1) { cur = t1; setPlaying(false); }
@@ -2592,7 +2593,7 @@ function loop(now) {
   }
   last = now;
   if (walk) { walkStep(now); if (dirty) lod.moved(); } else controls.update();
-  if (dirty || playing) { dirty = false; lod.before(now, playing); const tq = performance.now(); renderFrame(); lod.after(now, performance.now() - tq); updMarks(); }
+  if (dirty || playing) { dirty = false; lod.before(now, playing); renderFrame(); lod.after(now); updMarks(); }
   else if (lod.idle(now)) dirty = true;
   
   requestAnimationFrame(loop);

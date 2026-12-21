@@ -180,12 +180,10 @@ export function createBatcher(scene, root) {
     hist.fill(0);
     const lista = [];
     for (const [, gs] of groups) for (const ch of gs.chunks) {
-      if (!orcamento && !ch.nCul) continue;
       if (!ch.cul) ch.cul = new Uint8Array(ch.meshes.length);
       if (!ch.sph) ch.sph = spheres(ch);
       if (!ch.bk) ch.bk = new Int8Array(ch.meshes.length);
       lista.push(ch);
-      if (!orcamento) continue;
       const { cls, sph, bk } = ch;
       for (let i = 0; i < cls.length; i++) {
         if (cls[i] < 0) { bk[i] = -1; continue; }
