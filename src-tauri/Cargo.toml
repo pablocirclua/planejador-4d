@@ -1,6 +1,6 @@
 [package]
 name = "planejador-4d"
-version = "0.45.0"
+version = "0.46.0"
 description = "FV Planner 4D: simulação 4D de obras (Future Vision Project Control)"
 edition = "2021"
 

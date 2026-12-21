@@ -30,6 +30,7 @@ import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import { createBatcher } from './batch.js';
+import { createLod } from './lod.js';
 import { createAssistant } from './assist.js';
 import { calcCC, febre, zonaFebre, minPorDia } from './ccpm.js';
 import { checkSequence } from './seq.js';
@@ -58,7 +59,7 @@ controls.enableDamping = true;
 controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; // segurar a roda do mouse arrasta a vista (a roda continua dando zoom)
 let batchStale = true; // lotes de desenho precisam ser conferidos
 let dirty = true; // só redesenha quando algo muda (poupa a placa de vídeo e a bateria)
-controls.addEventListener('change', () => { dirty = true; });
+controls.addEventListener('change', () => { dirty = true; lod.moved(); });
 renderer.domElement.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // sem a rolagem automática do Windows no botão do meio
 // materiais iguais viram um só (o FBX cria um material por malha)
 const matCache = new Map();
@@ -79,6 +80,7 @@ const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); re
 const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const batcher = createBatcher(scene, root);
 batcher.enabled = jget('p4d-batch-v1', true);
+const lod = createLod(); // modelo pesado: peças pequenas somem enquanto a vista se move
 let look = { ...LOOK0, ...jget('p4d-look-v1', {}) };
 let profiles = new Map(jget('p4d-prof-v1', [])); // código da atividade -> id do perfil (sem registro = construção)
 let profDefs = normalizeProfiles(jget('p4d-profdefs-v1', null), look);
@@ -234,7 +236,8 @@ async function loadFbx(file) {
 // No desktop, o FBX grande não passa pela memória da janela: o programa (Rust) lê o arquivo em partes e
 // grava uma vez um cache compacto ao lado dele (MODELO.fbx.fvc); a janela lê o cache em blocos, só das áreas
 // escolhidas, com barra de progresso. No navegador dá para abrir o .fvc direto (gerado no desktop).
-const FBX_GRANDE = 150 * 1048576, FBX_NAV_MAX = 600 * 1048576, FVC_PERGUNTA = 4e6; // bytes, bytes, triângulos
+const PERF = /[?&]perf\b/.test(location.search);
+const FBX_GRANDE = 150 * 1048576, FBX_NAV_MAX = 600 * 1048576, FVC_PERGUNTA = 4e6, FVC_PRE = 12e6; // bytes, bytes, triângulos, triângulos
 let fvcAreas = new Map(jget('p4d-fvc-areas-v1', [])); // arquivo -> nomes das áreas abertas (reabre igual)
 function fvcBar(v, max) { // barra de progresso ao lado da mensagem de status
   let b = document.getElementById('fvcProg');
@@ -277,15 +280,20 @@ async function loadFbxCache(file) {
     const com = ix.areas.filter(a => a.malhas > 0);
     const salvas = fvcAreas.get(nome);
     let quer = salvas ? new Set(com.filter(a => salvas.includes(a.nome)).map(a => a.i)) : null;
-    if (!quer?.size) quer = ix.triangulos > FVC_PERGUNTA && com.length > 1 ? await escolherAreas(ix, nome, new Set(com.map(a => a.i))) : new Set(com.map(a => a.i));
+    if (!quer?.size) { // modelo enorme: já vem marcado só o que cabe com folga (~12 mi de triângulos); o resto abre depois
+      let soma = 0; const pre = new Set(com.filter(a => (soma += a.tri) <= FVC_PRE || a === com[0]).map(a => a.i));
+      quer = ix.triangulos > FVC_PERGUNTA && com.length > 1 ? await escolherAreas(ix, nome, pre) : new Set(com.map(a => a.i));
+    }
     if (!quer) throw cancelado();
     const group = grupoDoModelo(ix, nome);
     root.add(group); files.push(nome);
     group.userData.rot0 = group.rotation.clone(); { const pl = placements.get(nome); if (pl) applyPlace(group, pl); }
-    await fvcMontar(group, ix, fonte, quer);
-    fit(); afterModelLoad(group);
-    applySplits(nome);
-    relink();
+    const T = (n, t) => { if (PERF) console.log('PERF', n, Math.round(performance.now() - t)); return performance.now(); };
+    let t = performance.now();
+    await fvcMontar(group, ix, fonte, quer); t = T('montar', t);
+    fit(); t = T('fit', t); afterModelLoad(group); t = T('after', t);
+    applySplits(nome); t = T('splits', t);
+    relink(); T('relink', t);
     const tri = [...group.userData.fvc.areas].reduce((s, i) => s + ix.areas[i].tri, 0);
     farNote = (farNote ? farNote + ' · ' : '') + `${nome}: ${group.userData.fvc.areas.size} de ${com.length} área(s), ${Math.round(tri).toLocaleString('pt-BR')} triângulos`;
   } finally { fvcBar(null); }
@@ -1792,8 +1800,9 @@ function setPlaying(on) {
 const setCur = t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); };
 // ---------- quadro composto (imagem e vídeo): vista 3D + data, avanço, legenda, logo e medidas ----------
 // desenha a cena: uma janela, ou duas lado a lado com a mesma câmera e modos diferentes
+const _lodV = new THREE.Vector2();
 function drawScene() { // lotes (BatchedMesh) desenham as peças em poucas chamadas; as malhas voltam logo depois
-  try { batcher.begin(batchStale); batchStale = false; renderer.render(scene, camera); } finally { batcher.end(); }
+  try { batcher.begin(batchStale); batchStale = false; lod.report(batcher.cull(camera, renderer.getSize(_lodV).y, lod.orcamento)); renderer.render(scene, camera); } finally { batcher.end(); }
 }
 function renderFrame() {
   const sz = renderer.getSize(new THREE.Vector2()), W = sz.x, H = sz.y;
@@ -2582,8 +2591,9 @@ function loop(now) {
     $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint();
   }
   last = now;
-  if (walk) walkStep(now); else controls.update();
-  if (dirty || playing) { dirty = false; renderFrame(); updMarks(); }
+  if (walk) { walkStep(now); if (dirty) lod.moved(); } else controls.update();
+  if (dirty || playing) { dirty = false; lod.before(now, playing); const tq = performance.now(); renderFrame(); lod.after(now, performance.now() - tq); updMarks(); }
+  else if (lod.idle(now)) dirty = true;
   
   requestAnimationFrame(loop);
 }
@@ -2732,7 +2742,7 @@ async function reportXlsx() {
   try { const path = await saveBytes(`fv-planner-4d-${d}.xlsx`, bytes, 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()} (${sheets.map(s => `${s.name} ${s.rows.length}`).join(', ')})` : 'Exportação cancelada'); }
   catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
 }
-if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, pickTask: code => { selTask = xer.tasks.find(t => t.code === code); selWbs = null; renderGantt(); showInfo(); return !!selTask; }, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; }, selectEls: a => select(a), setCur: t => setCur(t), durEdit: (code, d) => { durEdits.set(code, d); runCpm(); relink(); }, ccRes: () => ccRes };
+if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, lod, pickTask: code => { selTask = xer.tasks.find(t => t.code === code); selWbs = null; renderGantt(); showInfo(); return !!selTask; }, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; }, selectEls: a => select(a), setCur: t => setCur(t), durEdit: (code, d) => { durEdits.set(code, d); runCpm(); relink(); }, ccRes: () => ccRes };
 $('giroObj').addEventListener('change', e => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.giro = +e.target.value || 0; savePlace(g, false); paint(); status(`${g.name}: gira ${g.userData.giro}° durante a atividade`); });
 // ---------- histograma de recursos ----------
 const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
