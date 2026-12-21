@@ -16,6 +16,7 @@ import { readPmxml, isPmxml } from './pmxml.js';
 import { parseCalendar, schedule, toMin, fromMin, levelStarts, resourceProfile } from './cpm.js';
 import { elementInfo, buildLinker } from './link.js';
 import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath, fbxCacheState, convertFbx, cacheSource, pickFolder, writePath } from './platform.js';
+import { pecaPorNomes, limpaNome } from './nomes.js';
 import { fonteArquivo, abrirIndice, grupoDoModelo, montarAreas, escolherAreas, perguntar } from './fvcload.js';
 import { exportVideo } from './video.js';
 import { createGantt } from './gantt.js';
@@ -56,6 +57,7 @@ const camera = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
 camera.position.set(1000, 1000, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+controls.zoomToCursor = true; // a roda aproxima de onde o mouse aponta (obra grande: dá para chegar em qualquer canto)
 controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; // segurar a roda do mouse arrasta a vista (a roda continua dando zoom)
 let batchStale = true; // lotes de desenho precisam ser conferidos
 let dirty = true; // só redesenha quando algo muda (poupa a placa de vídeo e a bateria)
@@ -200,6 +202,7 @@ async function loadFbx(file) {
   group.name = file.name;
   group.userData.mpu = (meta.unitScale || 1) / 100; // FBX guarda centímetros por unidade
   const byNode = new Map(), byGen = new Map();
+  let semProps = true; for (const r of meta.values()) if (Object.keys(r).length > 1) { semProps = false; break; }
   const pathOf = n => { const a = []; while (n && n !== group) { a.unshift(n.name); n = n.parent; } return a.join('/'); };
   group.traverse(o => {
     if (o.isLine || o.isPoints) { o.visible = false; return; }
@@ -207,6 +210,12 @@ async function loadFbx(file) {
     o.material = shareMat(o.material); o.userData.orig = o.material;
     // a peça é o ancestral mais próximo com tag; sem tag, o ancestral mais próximo que tenha propriedades (peça genérica)
     let n = o, el = null, gen = null;
+    if (semProps) { // FBX só com nomes: a peça e os dados dela saem da árvore de nomes (nomes.js)
+      const cad = [], idx = []; for (let x = o; x && x !== group; x = x.parent) { cad.push(x.ID !== undefined ? meta.get(x.ID)?._name ?? x.name : x.name); idx.push(x); }
+      const p = pecaPorNomes(cad, cad[cad.length - 1]);
+      if (p) { const en = idx[p.i]; el = byNode.get(en); if (!el) { el = { info: elementInfo(p.rec), meshes: [], file: file.name, props: p.rec, path: pathOf(en), area: limpaNome(cad[cad.length - 1]).nome }; byNode.set(en, el); elements.push(el); } }
+      n = null;
+    }
     while (n && n !== group) {
       if (byNode.has(n)) { el = byNode.get(n); break; }
       const rec = n.ID !== undefined ? meta.get(n.ID) : null;

@@ -3,6 +3,7 @@
 // e só as áreas escolhidas entram na memória. As peças e os caminhos na árvore saem iguais aos do
 // carregador de FBX (mesmo GUID, tag, nome e caminho), então vínculos e projetos antigos continuam valendo.
 import * as THREE from 'three';
+import { pecaPorNomes, limpaNome } from './nomes.js';
 
 const dec = new TextDecoder('utf-8');
 
@@ -138,9 +139,19 @@ export async function montarAreas(ix, fonte, grupo, op) {
   const caminho = i => { const a = []; while (i >= 0) { a.unshift(nome[i]); i = nos[i][0]; } return a.join('/'); };
   const novosEls = [];
   const M = new THREE.Matrix4(), T = new THREE.Matrix4();
+  const semProps = !ix.chaves.length; // FBX só com nomes: a peça sai da árvore de nomes (nomes.js)
   for (const [no, gid, mid, mm] of malhas) {
     const g = st.geos.get(gid); if (!g) continue;
-    let n = no, el = null, gen = null;
+    let n = semProps ? -1 : no, el = null, gen = null;
+    if (semProps) {
+      const cadeia = [], idx = []; for (let x = no; x >= 0 && cadeia.length < 64; x = nos[x][0]) { cadeia.push(nos[x][1]); idx.push(x); }
+      const p = pecaPorNomes(cadeia, ix.areas[area[no]]?.nome);
+      if (p) {
+        const en = idx[p.i];
+        el = st.byNode.get(en);
+        if (!el) { el = { info: op.elementInfo(p.rec), meshes: [], file: op.arquivo, props: p.rec, path: caminho(en), area: limpaNome(ix.areas[area[en]]?.nome).nome }; st.byNode.set(en, el); novosEls.push(el); }
+      }
+    }
     while (n >= 0) {
       if (st.byNode.has(n)) { el = st.byNode.get(n); break; }
       const rec = recDe(n), info = op.elementInfo(rec);
@@ -184,7 +195,7 @@ export function escolherAreas(ix, nomeArquivo, marcadas, jaAbertas = new Set()) 
       <div class="acts" style="margin:10px 0 6px"><button type="button" data-a="todas">Marcar todas</button><button type="button" data-a="nenhuma">Desmarcar todas</button></div>
       <div class="fvc-lista" style="max-height:46vh;overflow:auto;border:1px solid var(--linha);border-radius:6px;padding:4px 8px">${areas.map(a => `
         <label style="display:flex;gap:8px;align-items:center;margin:4px 0;color:var(--texto)"><input type="checkbox" value="${a.i}" style="flex:none" ${jaAbertas.has(a.i) ? 'checked disabled' : marcadas.has(a.i) ? 'checked' : ''}>
-        <span style="flex:1">${esc(a.nome)}</span><span style="color:var(--suave);font-size:12px;white-space:nowrap">${fmtN(a.tri)} triângulos${jaAbertas.has(a.i) ? ' · aberta' : ''}</span></label>`).join('')}</div>
+        <span style="flex:1">${esc(limpaNome(a.nome).nome || a.nome)}</span><span style="color:var(--suave);font-size:12px;white-space:nowrap">${fmtN(a.tri)} triângulos${jaAbertas.has(a.i) ? ' · aberta' : ''}</span></label>`).join('')}</div>
       <p class="fvc-info" role="status" style="font-size:12.5px;color:var(--suave)"></p>
       <div class="acts"><button type="button" class="pri" data-a="ok">Abrir</button><button type="button" data-a="cancelar">Cancelar</button></div>`;
     document.body.append(d);
