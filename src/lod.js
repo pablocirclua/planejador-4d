@@ -17,6 +17,12 @@ export function createLod() {
     get estado() { return { orc: Math.round(used), msPorMi: +msPorMi.toFixed(1), total: Math.round(total), desenhados: Math.round(desenhados), faltam: Math.round(faltam), perdas }; },
     moved() { lastMove = performance.now(); },
     report(r) { if (r) { total = r.total || total; desenhados = r.desenhados || 0; corte = r.corte || 0; faltam = r.faltam || 0; } },
+    // orçamento de cada passada de uma imagem ou quadro de vídeo (fora do laço da tela)
+    get passada() { return msPorMi > 0 ? Math.max(MIN, PARADO_MS / msPorMi * 1e6) : SEGURO; },
+    // a tela foi limpa ou usada por outra coisa (imagem, vídeo, novo tamanho): não completa o quadro antigo nem mede esse intervalo
+    limpou() { pend = false; limitado = false; pedeRefino = false; foiMovendo = false; },
+    // algo mudou na cena: o próximo quadro é inteiro, não uma passada por cima do anterior
+    mudou() { pedeRefino = false; },
     // a placa de vídeo reiniciou (quadro longo demais): daqui em diante, orçamento menor
     perdeu() { perdas++; msPorMi = Math.max(msPorMi * 4, 50); },
     // a cada volta do laço (requestAnimationFrame): o intervalo depois de um quadro desenhado é o custo dele,

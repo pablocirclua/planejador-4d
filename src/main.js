@@ -61,6 +61,7 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.zoomToCursor = true; // a roda aproxima de onde o mouse aponta (obra grande: dá para chegar em qualquer canto)
 controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; // segurar a roda do mouse arrasta a vista (a roda continua dando zoom)
+let gravando = false; // vídeo sendo gravado (o laço da tela não desenha)
 let batchStale = true; // lotes de desenho precisam ser conferidos
 let dirty = true; // só redesenha quando algo muda (poupa a placa de vídeo e a bateria)
 controls.addEventListener('change', () => { dirty = true; lod.moved(); });
@@ -194,7 +195,8 @@ const status = s => { $('status').textContent = s; };
 const tick = () => new Promise(r => setTimeout(r, 30));
 
 function resize() {
-  dirty = true;
+  if (gravando) return; // o vídeo usa a tela no tamanho dele
+  dirty = true; lod?.limpou();
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
 }
@@ -1675,8 +1677,7 @@ function vidPanelData() {
   if (probRes?.capex?.p80) fv.push(['CAPEX P80 · FV Riscos', brlK(probRes.capex.p80)]);
   try { if (ccPlanoValido()) { const r = ccCalcular(); if (r?.febre) fv.push(['Pulmão consumido', Math.round(r.febre.consumo * 100) + '%']); } } catch { /* sem corrente crítica */ }
   if (sAnal) fv.push(['Schedule Analyzer', `${n1(sAnal.nota)}${sAnal.saude ? ' · ' + sAnal.saude : ''}`]);
-  const ends = lk.map(e => +e.end).sort((x, y) => x - y);
-  const construido = m => { if (!ends.length) return 0; let lo = 0, hi = ends.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (ends[mid] < m) lo = mid + 1; else hi = mid; } return lo / ends.length; };
+  const construido = () => hudStats(simMode).pc / 100; // na data do quadro, pela vista da janela 1 (igual ao painel da vista 3D)
   const fim = xer.tasks.reduce((m, t) => t.end && +t.end > m ? +t.end : m, 0);
   return { titulo: xer.project || loaded.schedule?.name || '', t0, t1, status: ds ? +ds : null, tarefas, histo, fv, construido, termino: fim || null };
 }
@@ -1686,7 +1687,7 @@ async function vidPrevBuild() {
   await panelsReady();
   const W = 960, H = 540, pr = renderer.getPixelRatio(), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   renderer.setPixelRatio(1); renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix();
-  try { drawComposite(cv.getContext('2d'), W, H, undefined, {}); } finally { renderer.setPixelRatio(pr); resize(); paint(); }
+  try { drawComposite(cv.getContext('2d'), W, H, undefined, { previa: true }); } finally { renderer.setPixelRatio(pr); resize(); paint(); }
   let P = null; try { P = preparePanels(vidPanelData()); } catch (err) { console.error(err); }
   vidPrev = { img: cv, P, cur, fvLogo: logoImg }; vidUi.refresh();
 }
@@ -1699,8 +1700,8 @@ $('vidGo').onclick = async () => {
   const useAnim = $('vidAnim').checked && anim.keys.length >= 2;
   const saved = { cur, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), cam: camera.position.clone(), alvo: controls.target.clone() };
   let PD = null; try { await panelsReady(); PD = preparePanels(vidPanelData()); } catch (err) { console.error(err); }
-  const over = { draw: (c, W, H, u) => drawPanels(c, W, H, u, PD, cur, logoImg) };
-  renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  const over = { piso: 24, /* peças com menos de ~1 px de raio não entram no vídeo */ draw: (c, W, H, u) => drawPanels(c, W, H, u, PD, cur, logoImg) };
+  renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); gravando = true;
   try {
     const r = await exportVideo({
       width: w, height: h, fps, frames: (useAnim ? Math.max(1, Math.round(animDur(anim) * fps)) : secs * fps), isCancelled: () => vidCancel,
@@ -1716,7 +1717,7 @@ $('vidGo').onclick = async () => {
       $('vidMsg').textContent = path ? `Vídeo salvo: ${path.split(/[\\/]/).pop()} (${(r.bytes.length / 1e6).toFixed(1)} MB)` : 'Cancelado';
     } else $('vidMsg').textContent = 'Cancelado';
   } catch (err) { console.error(err); $('vidMsg').textContent = 'Erro: ' + err.message; }
-  animCap = ''; renderer.setPixelRatio(saved.pr); resize(); cur = saved.cur; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
+  gravando = false; animCap = ''; renderer.setPixelRatio(saved.pr); resize(); cur = saved.cur; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
   if (useAnim) { camera.position.copy(saved.cam); controls.target.copy(saved.alvo); controls.update(); }
   paint();
   go.disabled = false;
@@ -1878,6 +1879,7 @@ const setCur = t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1
 // desenha a cena: uma janela, ou duas lado a lado com a mesma câmera e modos diferentes
 const _lodV = new THREE.Vector2();
 function drawScene() { // lotes (BatchedMesh) desenham as peças em poucas chamadas; as malhas voltam logo depois
+  if (capt) { drawCaptura(); return; }
   const ref = lod.refinando && batcher.enabled, esc = [];
   try {
     batcher.begin(batchStale); batchStale = false;
@@ -1888,6 +1890,29 @@ function drawScene() { // lotes (BatchedMesh) desenham as peças em poucas chama
     }
     renderer.render(scene, camera);
   } finally { renderer.autoClear = true; for (const o of esc) o.visible = true; batcher.end(); }
+}
+// Imagem e vídeo: o quadro sai completo já na primeira vez, mas em passadas curtas (nenhuma longa o bastante
+// para o Windows reiniciar a placa de vídeo num modelo pesado). capt.piso deixa de fora as peças minúsculas;
+// capt.previa faz só a primeira passada. Modelo leve cabe numa passada e sai como sempre.
+let capt = null; // captura em andamento
+function drawCaptura() {
+  const H = renderer.getSize(_lodV).y, gl = renderer.getContext();
+  let teto = 64;
+  for (let n = 0; ; n++) {
+    const esc = [];
+    let r;
+    try {
+      batcher.begin(batchStale); batchStale = false;
+      r = batcher.cull(camera, H, lod.passada, teto, capt.piso || 0);
+      if (n) {
+        for (const o of scene.children) if (o.visible && o !== batcher.holder && !o.isLight) { o.visible = false; esc.push(o); }
+        renderer.autoClear = false;
+      }
+      renderer.render(scene, camera);
+    } finally { renderer.autoClear = true; for (const o of esc) o.visible = true; batcher.end(); }
+    if (!(r.faltam > 0) || capt.previa || r.corte >= teto) break;
+    teto = r.corte; gl.finish(); // espera a placa terminar antes da próxima passada
+  }
 }
 function renderFrame() {
   const sz = renderer.getSize(new THREE.Vector2()), W = sz.x, H = sz.y;
@@ -1903,8 +1928,8 @@ function renderFrame() {
 }
 function drawComposite(ctx, w, h, progress, over) { // over: { draw(ctx, w, h, u) } troca a logo fixa pelos painéis do vídeo
   const keep = selected; selected = new Set(); // a seleção (amarela) não entra na imagem nem no vídeo
-  paint(); controls.update(); renderFrame();
-  selected = keep;
+  capt = { piso: over?.piso, previa: over?.previa };
+  try { paint(); controls.update(); renderFrame(); } finally { capt = null; selected = keep; lod.limpou(); }
   { const gr = ctx.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#f9fafc'); gr.addColorStop(1, '#e9ecf2'); ctx.fillStyle = gr; ctx.fillRect(0, 0, w, h); }
   ctx.drawImage(renderer.domElement, 0, 0, w, h);
   const u = Math.sqrt(w * h / (1280 * 720)), F = (px, wt = '') => `${wt} ${px * u}px "Segoe UI", system-ui, sans-serif`, lk = elements.filter(e => e.start);
@@ -1916,15 +1941,23 @@ function drawComposite(ctx, w, h, progress, over) { // over: { draw(ctx, w, h, u
     ctx.fillStyle = '#fff'; ctx.fillText(t, x - tw / 2, y + 5 * u);
   }
   if (xer && lk.length) {
-    const done = lk.filter(e => cur > e.end).length, title = xer.project || loaded.schedule?.name || '';
+    const pc = hudStats(simMode).pc, title = xer.project || loaded.schedule?.name || '';
     ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(24 * u, 24 * u, 430 * u, 104 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(24 * u, 24 * u, 6 * u, 104 * u);
     ctx.fillStyle = '#0b0b0f'; ctx.font = F(34, 600); ctx.fillText(fmt(new Date(cur)), 44 * u, 70 * u);
     ctx.font = F(18); ctx.fillStyle = '#5a6072';
-    ctx.fillText(`${Math.round(done / lk.length * 100)}% construído · ${title}`.slice(0, 48), 44 * u, 104 * u);
+    ctx.fillText(`${pc}% construído · ${title}`.slice(0, 48), 44 * u, 104 * u);
     let x = 24 * u; ctx.font = F(16);
-    const items = legendItems().map(([n, c]) => [n.replace(' em execução', ''), c]);
+    const usa = m => simMode === m || (split && simMode2 === m);
+    const items = simMode === 'rtarde' && !split ? [] : legendItems().map(([n, c]) => [n.replace(' em execução', ''), c]);
+    if (usa('comparar')) items.push(['Adiantado', '#06b6d4'], ['Atrasado', '#dc2626']);
+    if (usa('rtarde')) items.push(...Object.values(SIT));
     for (const [nm, c] of items) { ctx.fillStyle = c; ctx.fillRect(x, h - 40 * u, 14 * u, 14 * u); ctx.fillStyle = '#0b0b0f'; ctx.fillText(nm, x + 20 * u, h - 28 * u); x += ctx.measureText(nm).width + 48 * u; }
   }
+  if (split && xer && lk.length) [simMode, simMode2].forEach((m, i) => { // nome e avanço de cada janela
+    const t = `${VISTAS[m]} · ${hudStats(m).pc}% construído`; ctx.font = F(15, 600);
+    const tw = Math.min(ctx.measureText(t).width, w / 2 - 40 * u), x = w / 4 + i * w / 2 - tw / 2;
+    ctx.fillStyle = 'rgba(38,38,42,.85)'; ctx.fillRect(x - 10 * u, h - 74 * u, tw + 20 * u, 26 * u); ctx.fillStyle = '#fff'; ctx.fillText(t, x, h - 56 * u, tw);
+  });
   if (animCap) { // legenda do roteiro da animação
     ctx.font = F(26, 600); const tw = Math.min(ctx.measureText(animCap).width, w * 0.8), bx = (w - tw) / 2 - 18 * u, by = h - 120 * u;
     ctx.fillStyle = 'rgba(38,38,42,.85)'; ctx.fillRect(bx, by, tw + 36 * u, 46 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(bx, by, 5 * u, 46 * u);
@@ -2670,7 +2703,9 @@ dragSplit('splitV', e => { const r = ws.getBoundingClientRect(); ws.style.setPro
 dragSplit('splitH', e => { const r = ws.getBoundingClientRect(), top = Math.min(Math.max(120, e.clientY - r.top), r.height - 120); ws.style.setProperty('--topH', top + 'px'); ws.style.setProperty('--botH', (r.height - top - 6) + 'px'); });
 dragSplit('splitG', e => { const r = $('gwrap').getBoundingClientRect(); $('gwrap').style.setProperty('--gtw', Math.min(Math.max(160, e.clientX - r.left), r.width - 120) + 'px'); });
 $('logo').src = logoUrl; $('dropLogo').src = conchaUrl; $('aboutLogo').src = logoUrl;
+let pedido = false; // quadro pedido pelo próprio orçamento (vista parada), sem mudança na cena
 function loop(now) {
+  if (gravando) { last = now; requestAnimationFrame(loop); return; }
   lod.tick(now);
   if (playing) {
     cur += (now - last) / 1000 * (+$('speed').value) * 864e5;
@@ -2679,9 +2714,8 @@ function loop(now) {
   }
   last = now;
   if (walk) { walkStep(now); if (dirty) lod.moved(); } else controls.update();
-  if (dirty || playing) { dirty = false; lod.before(now, playing, !split); renderFrame(); lod.after(now); updMarks(); }
-  else if (lod.idle(now)) dirty = true;
-  
+  if (dirty || playing || pedido) { if (dirty || playing) lod.mudou(); dirty = pedido = false; lod.before(now, playing, !split); renderFrame(); lod.after(now); updMarks(); }
+  else if (lod.idle(now)) pedido = true;
   requestAnimationFrame(loop);
 }
 // ---------- relatórios: PDF de situação 4D e planilha Excel ----------

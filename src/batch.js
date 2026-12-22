@@ -170,8 +170,9 @@ export function createBatcher(scene, root) {
   }
   // orcamento: triângulos a desenhar (0 = tudo). teto: só peças de faixa (tamanho na tela) abaixo dele,
   // para completar em passadas um quadro já desenhado (as maiores já estão na tela).
+  // piso: faixa mínima (imagem e vídeo: peças menores que isso na tela ficam de fora de vez).
   // Devolve { total, desenhados, corte, faltam } dentro da vista (faltam = triângulos que ficaram de fora).
-  function cull(camera, H, orcamento, teto = 64) {
+  function cull(camera, H, orcamento, teto = 64, piso = 0) {
     const res = { total: 0, desenhados: 0, corte: 0, faltam: 0 };
     if (!enabled) return res;
     const persp = camera.isPerspectiveCamera;
@@ -197,11 +198,11 @@ export function createBatcher(scene, root) {
         if (persp) { const dx = x - cx, dy = y - cy, dz = z - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz); px = d > r ? r * k / d : 1e6; }
         else px = r * k;
         const b = px > 0 ? Math.max(0, Math.min(63, Math.floor((Math.log2(px) + 6) * 4))) : 0; // 1/64 px a 1024 px, 4 faixas por dobra; px NaN (geometria ruim): faixa 0
-        bk[i] = b; res.total += sph[o + 4]; if (b < teto) hist[b] += sph[o + 4];
+        bk[i] = b; res.total += sph[o + 4]; if (b < teto && b >= piso) hist[b] += sph[o + 4];
       }
     }
     // limite: das peças maiores para as menores até o orçamento
-    let corte = 0, resto = 0;
+    let corte = piso, resto = 0;
     for (let b = 0; b < teto; b++) resto += hist[b];
     if (orcamento && resto > orcamento) {
       let acc = 0;
@@ -209,7 +210,7 @@ export function createBatcher(scene, root) {
     }
     for (let b = 0; b < corte; b++) res.faltam += hist[b];
     res.corte = corte;
-    const parcial = !!orcamento || teto < 64;
+    const parcial = !!orcamento || teto < 64 || piso > 0;
     for (const ch of lista) {
       const { cls, ids, cul, bk, sph } = ch;
       let nc = 0;
