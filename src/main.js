@@ -2041,6 +2041,63 @@ function arPick() {
   }
   vm = keep; return out;
 }
+// FV AR: custo (FV Custos) e risco (FV Riscos) da atividade de cada peça, nos extras da peça
+const r2 = v => v == null || !isFinite(v) ? null : Math.round(v * 100) / 100;
+function arCustoRisco(t) {
+  const o = {}, c = fvCustos?.ativ?.[t.code];
+  if (c) Object.assign(o, { custoOrcado: r2(c.bac), custoReal: c.ac ? r2(c.ac) : null, valorAgregado: c.ac || c.ev ? r2(c.ev) : null, cpi: r2(c.cpi), spi: r2(c.spi) }); // sem custo real (ainda não começou): só o orçado
+  else if (taskCost.get(t.code)) o.custoOrcado = r2(taskCost.get(t.code)); // sem FV Custos: só o orçado do orçamento importado (o app pinta de azul)
+  if (probRes) {
+    if (!arRiscoMap) arRiscoMap = new Map((probRes.atividades || []).map(a => [String(a.id), a]));
+    const a = arRiscoMap.get(t.code), p = a?.p80 ? isoDate(a.p80[1]) : null;
+    if (p) { o.riscoTerminoP80 = isoDia(p); const fim = isoDate(a.termino) || t.end; if (fim) o.riscoAtrasoP80 = Math.max(0, Math.round((+p - +fim) / DAY)); }
+  }
+  for (const k in o) if (o[k] == null) delete o[k];
+  return o;
+}
+let arRiscoMap = null;
+// FV AR: curvas acumuladas por semana (físico em %, financeiro em R$), previsto e real até a data de status
+function arCurvas() {
+  if (!xer) return null;
+  arRiscoMap = null;
+  const base = curBase(), ds = dataStatus(), DIA = DAY;
+  const datasDe = t => { const d = base?.datas?.[t.code]; return d ? [+fromMin(d[0]), +fromMin(d[1])] : t.start && t.end ? [+t.start, +t.end] : null; };
+  const ts = xer.tasks.filter(t => datasDe(t));
+  if (!ts.length) return null;
+  const lin = (m, a, b) => m < a ? 0 : m >= b ? 1 : b > a ? (m - a) / (b - a) : 1;
+  // real de cada atividade: linha reta do início real ao término real; em andamento, chega ao % físico na data de status
+  const dt = v => v ? +new Date(String(v).replace(' ', 'T')) : null, sd = ds ? +ds : null;
+  const realFr = (t, m) => {
+    const as = dt(t.as), ae = dt(t.ae), k = t.ae ? 1 : Math.min(100, t.pctEff || 0) / 100;
+    if (!as || !k) return 0;
+    if (ae) return lin(m, as, ae);
+    return sd && sd > as ? lin(m, as, sd) * k : (m >= as ? k : 0);
+  };
+  let tA = Infinity, tB = -Infinity; for (const t of ts) { const [a, b] = datasDe(t); tA = Math.min(tA, a); tB = Math.max(tB, b, t.end ? +t.end : b); }
+  const dia0 = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return +x; };
+  const datas = []; for (let m = dia0(tA); m < tB + 7 * DIA; m += 7 * DIA) datas.push(m);
+  if (sd && sd > datas[0] && sd < datas.at(-1) && !datas.some(m => Math.abs(m - dia0(sd)) < DIA / 2)) { datas.push(dia0(sd)); datas.sort((a, b) => a - b); } // a data de status entra na lista
+  const fimDe = m => m + DIA - 1; // valor no fim do dia
+  // físico: atividades sem marcos, peso = custo da atividade (com orçamento) ou duração (o mesmo critério da curva S do book)
+  const fis = ts.filter(t => !/Mile/i.test(t.type || ''));
+  const w = t => taskCost.get(t.code) || Math.max(1, (t.durTotal ?? t.dur0 ?? t._dur ?? 480));
+  const W = fis.reduce((a, t) => a + w(t), 0) || 1;
+  const reais = sd ? datas.filter(m => m <= dia0(sd)) : [];
+  const out = { moeda: 'BRL', datas: datas.map(m => isoDia(m)), criterioFisico: taskCost.size ? 'peso = custo da atividade' : 'peso = duração da atividade', previstoPela: base ? 'linha de base ' + (base.nome || '') : 'cronograma atual' };
+  out.fisicoPrevisto = datas.map(m => r2(100 * fis.reduce((a, t) => { const [s, e] = datasDe(t); return a + w(t) * lin(fimDe(m), s, e); }, 0) / W));
+  const fisReal = m => 100 * fis.reduce((a, t) => a + w(t) * realFr(t, fimDe(m)), 0) / W;
+  if (reais.length) { out.fisicoReal = reais.map(m => r2(fisReal(m))); out.dataStatus = isoDia(sd); }
+  // financeiro: custo de cada atividade em linha reta entre início e término; itens do orçamento sem atividade, no prazo do projeto
+  if (budget && taskCost.size) {
+    const tot = budget.itens.filter(it => !it.grupo).reduce((a, it) => a + (itemTotal(it, qtyOfCode) || 0), 0);
+    const lig = [...taskCost.values()].reduce((a, v) => a + v, 0), solto = Math.max(0, tot - lig);
+    const cts = [...taskCost].map(([c, v]) => [taskByCode(c), v]).filter(([t]) => t && datasDe(t));
+    out.financeiroPrevisto = datas.map(m => r2(cts.reduce((a, [t, v]) => { const [s, e] = datasDe(t); return a + v * lin(fimDe(m), s, e); }, 0) + solto * lin(fimDe(m), tA, tB)));
+    if (reais.length) out.financeiroReal = reais.map(m => r2(cts.reduce((a, [t, v]) => a + v * realFr(t, fimDe(m)), 0) + solto * lin(fimDe(m), tA, tB)));
+    out.criterioFinanceiro = 'previsto: custo da atividade em linha reta entre início e término' + (solto ? '; itens sem atividade distribuídos no prazo do projeto' : '') + '; real: custo orçado × avanço real' + (solto ? ' (itens sem atividade: no ritmo do prazo)' : '');
+  }
+  return out;
+}
 async function exportAR3d() {
   readAR();
   const sel = arPick(); if (!sel.length) { status('Nenhuma peça para exportar com essas opções'); return; }
@@ -2066,6 +2123,7 @@ async function exportAR3d() {
       const c = heat.get(el), v = H.porPeca ? H.val(el) : t ? H.val(t) : null;
       x.mapaDeCalor = { indicador: H.nome, valor: v == null || !isFinite(v) ? null : Math.round(v * 100) / 100, faixa: c ? faixaDe(c) : 'sem valor', cor: c || '#c3c7d0' };
     }
+    if (t) Object.assign(x, arCustoRisco(t));
     for (const k in x) if (x[k] === '' || x[k] == null) delete x[k]; // campos vazios não vão (o arquivo fica menor)
     if (arOpt.props) x.propriedades = Object.fromEntries(Object.entries(el.props || {}).filter(([k, v]) => !k.startsWith('_') && v != null && typeof v !== 'object'));
     const sc = SIT_COR[x.situacao] || SIT_COR['sem atividade'];
@@ -2078,6 +2136,7 @@ async function exportAR3d() {
     gerado: new Date().toISOString(), dataSimulacao: xer && t1 > t0 ? isoDia(cur) : null, vista: VISTAS[simMode], conteudo: CONT[arOpt.conteudo] + (arOpt.conteudo === 'construido' && arOpt.exec ? ' + em execução' : ''),
     cores: arOpt.cores === 'calor' ? 'mapa de calor' : arOpt.cores === 'situacao' ? 'situação' : arOpt.cores === 'tela' ? 'como na tela' : 'originais', compressao: arOpt.fmt === 'glb' && arOpt.draco ? 'KHR_draco_mesh_compression' : 'nenhuma' };
   if (arOpt.cores === 'situacao') extras.legendaSituacao = Object.entries(SIT_COR).map(([s, c]) => ({ situacao: s, cor: c.split('@')[0], opacidade: c.includes('@') ? +c.split('@')[1] : 1, pecas: itens.filter(i => (i.extras.situacao || 'sem atividade') === s).length }));
+  { const cv = arCurvas(); if (cv) extras.curvas = cv; } // curva S e curva financeira para o FV AR
   if (heat) extras.mapaDeCalor = { indicador: H.nome, legenda: heatLeg.map(([faixa, cor, pecas]) => ({ faixa, cor, pecas })) };
   if (arOpt.dividir) { try { await exportARDividido(itens, extras); } catch (err) { console.error(err); $('arInfo').textContent = 'Erro ao exportar: ' + err.message; status('Erro ao exportar para AR: ' + err.message); } finally { $('arGo').disabled = false; } return; }
   try {
