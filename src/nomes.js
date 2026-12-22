@@ -29,7 +29,14 @@ export function pecaPorNomes(nomes, area) {
     i = k; break;
   }
   if (i < 0) return null;
-  const { nome, guid } = limpaNome(nomes[i]);
+  return { i, rec: dadosDosNomes(nomes, i, area) };
+}
+
+// dados da peça que está na posição i da lista de nomes (da malha até a raiz)
+export function dadosDosNomes(nomes, i, area) {
+  let { nome, guid } = limpaNome(nomes[i]);
+  if (!nome) for (let k = i + 1; k < nomes.length && !nome; k++) nome = limpaNome(nomes[k]).nome; // nó sem nome: usa o do pai
+  nome = nome || 'peça';
   const rec = { _name: nome, _generic: true, 'Item - Name': nome };
   if (guid) rec['Item - GUID'] = guid;
   const id = nome.match(/:(\d{3,})$/); if (id) rec['Element ID - Value'] = id[1];
@@ -50,5 +57,5 @@ export function pecaPorNomes(nomes, area) {
   }
   const sub = String(area || '').match(/^\d{4}/); if (sub) rec['AutoCAD - PBSSubarea'] = sub[0];
   if (area) rec['Área do modelo'] = limpaNome(area).nome;
-  return { i, rec };
+  return rec;
 }

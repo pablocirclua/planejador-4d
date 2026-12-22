@@ -4,6 +4,7 @@
 // carregador de FBX (mesmo GUID, tag, nome e caminho), então vínculos e projetos antigos continuam valendo.
 import * as THREE from 'three';
 import { pecaPorNomes, limpaNome } from './nomes.js';
+import { pecaPelaEstrutura, contarNiveis } from './estrutura.js';
 
 const dec = new TextDecoder('utf-8');
 
@@ -143,12 +144,25 @@ export async function montarAreas(ix, fonte, grupo, op) {
   const novosEls = [];
   const M = new THREE.Matrix4(), T = new THREE.Matrix4();
   const semProps = !ix.chaves.length; // FBX só com nomes: a peça sai da árvore de nomes (nomes.js)
+  if (op.estrutura !== undefined && !st.areas.size) st.est = op.estrutura && op.estrutura.modo !== 'auto' ? op.estrutura : null; // vale para as áreas abertas depois
+  const est = st.est || null;
   for (const [no, gid, mid, mm] of malhas) {
     const g = st.geos.get(gid); if (!g) continue;
     const c = g.userData.centro;
     if (!isFinite(c[0]) || (mm && !mm.every(Number.isFinite))) continue; // geometria/matriz ruim no arquivo: a malha não entra
     let n = semProps ? -1 : no, el = null, gen = null;
-    if (semProps) {
+    if (est) { // peças pela árvore do arquivo (nível escolhido na importação), ou o arquivo inteiro numa peça
+      const cadeia = [], idx = []; for (let x = no; x >= 0 && cadeia.length < 64; x = nos[x][0]) { cadeia.push(nos[x][1]); idx.push(x); }
+      const p = pecaPelaEstrutura(est, cadeia, op.arquivo, ix.areas[area[no]]?.nome);
+      const en = p.i < 0 ? -1 : idx[p.i];
+      el = st.byNode.get(en);
+      if (!el) {
+        const props = en >= 0 && !semProps ? { ...recDe(en), ...p.rec } : p.rec;
+        el = { info: op.elementInfo(props), meshes: [], file: op.arquivo, props, path: en >= 0 ? caminho(en) : op.arquivo, arvore: p.arvore, area: en >= 0 ? limpaNome(ix.areas[area[en]]?.nome).nome : undefined };
+        st.byNode.set(en, el); novosEls.push(el);
+      }
+      n = -1;
+    } else if (semProps) {
       const cadeia = [], idx = []; for (let x = no; x >= 0 && cadeia.length < 64; x = nos[x][0]) { cadeia.push(nos[x][1]); idx.push(x); }
       const p = pecaPorNomes(cadeia, ix.areas[area[no]]?.nome);
       if (p) {
@@ -180,6 +194,13 @@ export async function montarAreas(ix, fonte, grupo, op) {
   }
   for (const a of novas) st.areas.add(a);
   return novosEls;
+}
+
+// contagem de peças por nível da árvore (janela "Como montar as peças"), com todas as malhas do arquivo
+export function niveisFvc(ix) {
+  const nos = ix.nos;
+  function* cadeias() { for (const m of ix.malhas) { const c = []; for (let x = m[0]; x >= 0 && c.length < 64; x = nos[x][0]) c.push(x); yield c; } }
+  return contarNiveis(cadeias(), id => nos[id][1]);
 }
 
 // ---------- janela de escolha das áreas (modelo grande) ----------

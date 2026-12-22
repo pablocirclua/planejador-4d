@@ -101,6 +101,8 @@ Exportar para FV AR: opção de simplificar (meshoptimizer, MIT) para no máximo
 
 Desenho em modelo pesado (v0.46–v0.49): cada quadro do 3D tem um orçamento de triângulos medido na placa de vídeo (as peças que aparecem maiores entram primeiro). Nenhum quadro passa de ~250 ms de placa, porque um quadro longo faz o Windows reiniciar a placa de vídeo e o 3D congela; com a vista parada, as peças que ficaram de fora entram em passadas por cima do quadro já desenhado até completar. Enquadrar ignora peças com coordenadas inválidas e não deixa terreno gigante esticar a vista.
 
+Peças do modelo (v0.52): ao abrir um FBX, o programa pergunta como ele vira peças: automático (propriedades ou nomes), pela árvore do arquivo até um nível N (cada item do nível N vira uma peça com tudo abaixo dele; a árvore de peças mostra os níveis acima como pastas), árvore completa ou sem árvore (o arquivo inteiro numa peça). A janela mostra quantas peças cada nível dá. Arquivo › Peças do modelo muda depois; a escolha fica no projeto (`estruturaModelos`). Código em `src/estrutura.js`.
+
 ## Projeto `.p4d`
 
 Arquivo JSON com: cronograma e modelos usados (nome, caminho absoluto e relativo ao projeto), vínculos manuais (por GUID),
