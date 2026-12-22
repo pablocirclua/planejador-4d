@@ -42,6 +42,7 @@ import { patchXer, encode1252 } from './xerw.js';
 import { parseDxf, dxfPieces, coreExtent, fillGeometry, lineGeometry, polyArea } from './plan2d.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { exportAR, caixaAR, triItens } from './arexp.js';
+import { calcBanana, datasDasPecas, situacaoBanana, SIT, drawBanana, resumo as banResumo, bananaSheet, BASES as BAN_BASES, fmtPct as banPct } from './banana.js';
 import logoUrl from './assets/logo-fv.png';
 import conchaUrl from './assets/concha.png';
 
@@ -133,12 +134,13 @@ let montagem = jget('p4d-mont-v1', 'juntas'); // montagem dentro da atividade: '
 let lev = { on: false, limites: {}, ...jget('p4d-lev-v1', {}) }, levInfo = null; // nivelamento de recursos: limite por dia útil de cada recurso
 let statusDate = jget('p4d-status-v1', '') || ''; // data de status escolhida aqui ('' = a do arquivo)
 let baselines = jget('p4d-bases-v1', []), baseSel = jget('p4d-basesel-v1', '') || ''; // [{id, nome, criada, datas: {código: [início, fim] em minutos}}]
-let simMode = 'atual', cpmStart = 0, cpmItems = null;
+let simMode = 'atual', cpmStart = 0, cpmItems = null, cpmVer = 0;
+let ban = { base: 'plano', ...jget('p4d-ban-v1', {}) }, banRes = null, banKey = '', banHover = null; // curva banana
 function n1(v) { return v == null ? '—' : (Math.round(v * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1 }); }
 let sAnal = jget('p4d-sa-v1', null), saMap = null; // avaliação de qualidade do Schedule Analyzer (PDF lido)
 let cc = { corte: 50, metodo: '', plano: null, ...jget('p4d-cc-v1', {}) }, ccRes = null; // corrente crítica: parâmetros e plano gravado (pulmões e gráfico de febre) // janela 1: 'atual' | 'base' | 'real' | 'comparar' | 'p50' | 'p80' | 'p90'
 let simMode2 = 'real', split = false, vm = 'atual', probRes = jget('p4d-risk-v1', null), probMap = null; // janela 2, duas janelas, modo que está sendo pintado agora
-const VISTAS = { atual: 'Planejado (cronograma atual)', base: 'Linha de base', real: 'Realizado (avanço até a data de status)', comparar: 'Planejado x linha de base', p50: 'Probabilístico P50', p80: 'Probabilístico P80', p90: 'Probabilístico P90' };
+const VISTAS = { atual: 'Planejado (cronograma atual)', base: 'Linha de base', real: 'Realizado (avanço até a data de status)', comparar: 'Planejado x linha de base', p50: 'Probabilístico P50', p80: 'Probabilístico P80', p90: 'Probabilístico P90', cedo: 'Mais cedo possível', tarde: 'Mais tarde possível', rtarde: 'Realizado x mais cedo e mais tarde' };
 const saveProg = () => { jset('p4d-prog-v1', [...progEdits]); jset('p4d-status-v1', statusDate); jset('p4d-bases-v1', baselines); jset('p4d-basesel-v1', baseSel); };
 const curBase = () => baselines.find(b => b.id === baseSel) || null;
 
@@ -181,7 +183,7 @@ function runCpm() {
     levInfo = { atrasadas: L.starts.size, finish0, overload: L.overload };
   }
   for (const i of items) { const t = i.ref; t._cal = i.cal; t._as = i.actStart; t._ae = i.actEnd; t._es = i.es; t._ef = i.ef; t._dur = i.dur; t.edited = progEdits.has(t.code); t._lev = i.notBefore != null && i.notBefore > (i._es0 ?? -Infinity); t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.done = !!i.done; t.active = !!i.active; t.critical = !i.done && i.tf <= 0; t.calDay = 480; }
-  hVer++; if (histoOn) renderHList();
+  hVer++; cpmVer++; if (histoOn) renderHList();
   if (!cpmInfo) cpmInfo = { finish0: r.finish };
   cpmInfo.finish = r.finish; cpmInfo.loops = r.loops;
   $('proj').textContent = (xer.project ? '· ' + xer.project + ' ' : '') + '· término ' + fmt(fromMin(r.finish)) + (levInfo ? ' · nivelado' : '');
@@ -726,7 +728,7 @@ function relink() {
   tasksLinked = [...tm.values()].sort((a, b) => a.t.start - b.t.start);
   linkCount = new Map(tasksLinked.map(r => [r.t, r.els]));
   computeSeqRank();
-  computeAgg(); computeBaseEls(); computeProbEls(); applyBudget();
+  computeAgg(); computeBaseEls(); computeProbEls(); applyBudget(); banCalc(true);
   const allT = (xer?.tasks || []).filter(t => t.start && t.end);
   if (linked.length || allT.length) {
     // a simulação vai do início ao término do cronograma inteiro (não só das atividades com peças)
@@ -734,6 +736,7 @@ function relink() {
     for (const e of linked) { t0 = Math.min(t0, +e.start); t1 = Math.max(t1, +e.end); }
     for (const t of allT) { t0 = Math.min(t0, +t.start); t1 = Math.max(t1, +t.end); }
     for (const e of linked) if (e.bStart) { t0 = Math.min(t0, +e.bStart); t1 = Math.max(t1, +e.bEnd); }
+    for (const e of linked) if (e.lEnd) { t0 = Math.min(t0, +e.eStart); t1 = Math.max(t1, +e.lEnd); }
     for (const e of linked) if (e.prob?.p90) { t0 = Math.min(t0, +e.prob.p50[0]); t1 = Math.max(t1, +e.prob.p90[1]); }
     cur = cur > 0 ? Math.min(Math.max(cur, t0), t1) : t0; $('slider').disabled = $('play').disabled = false; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
   }
@@ -761,8 +764,10 @@ function updLegend() {
   if (rev) { $('legend').innerHTML = Object.entries(REV_CAT).filter(([k]) => revShow.has(k)).map(([, [t, c]]) => `<span><i style="background:${c}"></i>${t}</span>`).join(''); $('legend').hidden = false; return; }
   if (clashView) { $('legend').innerHTML = '<span><i style="background:#e11d2a"></i>Peça A</span><span><i style="background:#16a34a"></i>Peça B</span><span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Demais peças</span>'; return; }
   if (cprof.on && cLegend.length) { $('legend').innerHTML = `<b class="lgt">${esc(cprof.modo === 'calor' ? 'Mapa de calor: ' + (HEAT[cprof.calor]?.nome || '') : cprof.modo === 'filtros' ? 'Cor por filtro' : 'Cor por ' + (pieceFields().find(f => f.id === cprof.campo)?.label || 'propriedade'))}</b>` + cLegend.slice(0, 24).map(([n, c, k]) => `<span><i style="background:${c}"></i>${esc(n)} <small>${k}</small></span>`).join('') + (cLegend.length > 24 ? `<span>+${cLegend.length - 24}</span>` : ''); return; }
+  if (simMode === 'rtarde' && !split) { $('legend').innerHTML = '<b class="lgt">Realizado x mais cedo e mais tarde</b>' + Object.values(SIT).map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('') + '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>'; return; }
   $('legend').innerHTML = legendItems().map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('') +
     (simMode === 'comparar' || (split && simMode2 === 'comparar') ? '<span><i style="background:#06b6d4"></i>Adiantado em relação à linha de base</span><span><i style="background:#dc2626"></i>Atrasado</span>' : '') +
+    (simMode === 'rtarde' || (split && simMode2 === 'rtarde') ? Object.values(SIT).map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('') : '') +
     '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>';
 }
 // materiais dos perfis: um por cor e transparência (arredondada), e cópias com plano de corte para o crescimento
@@ -808,7 +813,8 @@ const dataStatus = () => { const v = statusDate || xer?.dataDate; return v ? new
 // período da peça no modo em pintura (vm)
 function winOf(el) {
   if (vm === 'base' && curBase()) return seqWin(el, el.bStart ? [el.bStart, el.bEnd] : null);
-  if (vm === 'real') return el.rStart ? [el.rStart, el.rEnd] : null;
+  if (vm === 'real' || vm === 'rtarde') return el.rStart ? [el.rStart, el.rEnd] : null;
+  if (vm === 'cedo' || vm === 'tarde') { banCalc(); const k = vm === 'cedo' ? ['eStart', 'eEnd'] : ['lStart', 'lEnd']; return seqWin(el, el[k[0]] ? [el[k[0]], el[k[1]]] : null); }
   if (/^p\d+$/.test(vm)) return seqWin(el, el.prob?.[vm] || (el.start ? [el.start, el.end] : null));
   return seqWin(el, el.start ? [el.start, el.end] : null);
 }
@@ -838,12 +844,12 @@ function computeSeqRank() {
 }
 function stateOf(el) {
   if (!el.start) return 'unlinked';
-  if (vm === 'real') { if (!el.rStart || cur < el.rStart) return 'before'; return el.rEnd && cur > el.rEnd ? 'done' : 'doing'; }
+  if (vm === 'real' || vm === 'rtarde') { if (!el.rStart || cur < el.rStart) return 'before'; return el.rEnd && cur > el.rEnd ? 'done' : 'doing'; }
   const w = winOf(el); return w ? stAt(w[0], w[1]) : 'before';
 }
 // fração executada da peça na data (para crescimento e transições do perfil)
 function fracOf(el) {
-  if (vm === 'real') {
+  if (vm === 'real' || vm === 'rtarde') {
     if (!el.rStart) return 0;
     if (el.rEnd) return el.rEnd > el.rStart ? Math.min(1, Math.max(0, (cur - el.rStart) / (el.rEnd - el.rStart))) : 1;
     const sd = dataStatus(), k = (el.rPct || 0) / 100; // em andamento: chega ao % físico na data de status e para
@@ -855,6 +861,11 @@ function fracOf(el) {
 const RANK = { before: 0, doing: 1, done: 2 };
 // comparação com a linha de base na data da simulação: adiantada, atrasada ou no prazo
 function cmpOf(el) {
+  if (vm === 'rtarde') { // realizado x mais cedo e mais tarde possível (curva banana no modelo)
+    if (!el.lStart || !el.start) return '';
+    const r = RANK[stateOf(el)], w = (a, b) => { const x = seqWin(el, [a, b]); return RANK[stAt(x[0], x[1])]; };
+    return situacaoBanana(r, w(el.eStart, el.eEnd), w(el.lStart, el.lEnd));
+  }
   if (vm !== 'comparar' || !el.bStart || !el.start) return '';
   const d = RANK[stAt(el.start, el.end)] - RANK[stAt(el.bStart, el.bEnd)];
   return d > 0 ? 'ahead' : d < 0 ? 'late' : '';
@@ -865,10 +876,10 @@ function computeBaseEls() {
   for (const el of elements) { // realizado: datas reais das atividades ligadas
     el.rStart = el.rEnd = null; el.rPct = 0;
     const ts = el.tasksAll || []; if (!ts.length) continue;
-    const as = ts.map(t => dt(t.as)).filter(Boolean), ae = ts.map(t => dt(t.ae));
+    const as = ts.map(t => t._as != null ? fromMin(t._as) : dt(t.as)).filter(Boolean), ae = ts.map(t => t._ae != null ? fromMin(t._ae) : t._as !== undefined ? null : dt(t.ae)); // datas reais com o avanço editado aqui
     if (as.length) el.rStart = new Date(Math.min(...as));
     if (ae.every(Boolean)) el.rEnd = new Date(Math.max(...ae));
-    el.rPct = ts.reduce((a, t) => a + (t.ae ? 100 : t.pctEff || 0), 0) / ts.length;
+    el.rPct = ts.reduce((a, t) => a + ((t._ae ?? (t._as === undefined ? t.ae : null)) != null ? 100 : t.pctEff || 0), 0) / ts.length;
     if (el.rPct > 0 && !el.rStart) el.rStart = dt(ts[0].start); // tem avanço mas o arquivo não traz início real
   }
   for (const el of elements) {
@@ -880,6 +891,7 @@ function computeBaseEls() {
   }
 }
 let needApply = true, appliedMode = null;
+const CMPMAT = { ahead: M.ahead, late: M.late, ...Object.fromEntries(Object.entries(SIT).map(([k, [, c]]) => [k, new THREE.MeshLambertMaterial({ color: c })])) };
 function applyMode(mode) {
   vm = mode; appliedMode = mode; needApply = false; batchStale = true;
   const ghost = $('ghost').checked;
@@ -890,8 +902,7 @@ function applyMode(mode) {
     let mat = m.userData.orig, vis = true;
     const cp = el ? cmpOf(el) : '';
     if (selected.has(el)) mat = M.sel;
-    else if (cp === 'ahead') mat = M.ahead;
-    else if (cp === 'late') mat = M.late;
+    else if (cp) mat = CMPMAT[cp];
     else if (st === 'unlinked' && (el?.prim || el?._len2 !== undefined)) mat = m.userData.orig; // objeto criado ou desenho 2D ainda sem atividade: fica com a cor dele
     else if (st === 'unlinked' || (!el && xer)) { if (unlinkedLook === 'orig') mat = m.userData.orig; else if (unlinkedLook === 'oculto') vis = false; else mat = M.unlinked; }
     else if (el && el.start && st !== 'orig') [mat, vis] = lookAt(el, m, profDef(profOf(el)), st);
@@ -926,6 +937,7 @@ function paint() {
   if (cprof.on) computeColorMap(); else if (fHide.size || fGhost.size) { fHide = new Set(); fGhost = new Set(); }
   applyObjMotion(); updPartPlanes();
   if (histoOn) drawHistoNow();
+  if (bottomTab === 'ban') drawBananaNow();
   needApply = true;
   const hs = hudStats(simMode);
   const lk = hs.lk;
@@ -2781,7 +2793,7 @@ function setBottom(tab) {
   bottomTab = tab; histoOn = tab === 'histo';
   $('paneGantt').dataset.tab = tab;
   document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === tab));
-  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else if (tab === 'rev') renderRev(); else if (tab === 'seq') renderSeq(); else if (tab === 'cc') renderCC(); else renderGantt();
+  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else if (tab === 'rev') renderRev(); else if (tab === 'seq') renderSeq(); else if (tab === 'cc') renderCC(); else if (tab === 'ban') renderBanana(); else renderGantt();
 }
 const setHisto = on => setBottom(on ? 'histo' : 'gantt');
 document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setBottom(b.dataset.btab));
@@ -4844,5 +4856,84 @@ requestAnimationFrame(loop);
 renderGantt();
 showInfo();
 applyLook(); updBaseUi();
+
+// ---------- curva banana (mais cedo x mais tarde possível) e o mais tarde no modelo ----------
+let banCost = null;
+function banCalc(pieces) {
+  if (!xer || !cpmItems) { if (banRes) { banRes = null; banKey = ''; datasDasPecas(elements, null); } return null; }
+  const sd = dataStatus(), key = `${cpmVer}|${ban.base}|${sd ? +sd : ''}`;
+  if (key !== banKey || banCost !== taskCost) {
+    banKey = key; banCost = taskCost; pieces = true;
+    const weight = t => taskCost.get(t.code) || Math.max(0, t.durTotal || t.dur0 || t._dur || 0);
+    try { banRes = calcBanana(cpmItems, { base: ban.base, lagCal: xer.lagCal, statusMs: sd ? +sd : Date.now(), weight }); } catch (err) { console.error(err); banRes = null; }
+  }
+  if (pieces) datasDasPecas(elements, banRes);
+  return banRes;
+}
+function drawBananaNow() { if (bottomTab === 'ban') drawBanana($('banCv'), banCalc(), { cur: xer && t1 > t0 ? cur : null, hover: banHover }); }
+// atividades que já passaram das datas mais tarde na data de status (são as que empurram o término)
+function banAtrasadas(r) {
+  if (!r || r.ind?.antes) return [];
+  const sd = r.sd, out = [];
+  for (const x of r.rows) {
+    const t = x.t; if (x.p >= 1) continue;
+    let dias = 0, o = '';
+    if (x.as == null && x.l0 < sd) { dias = (sd - x.l0) / 864e5; o = 'não iniciou até o início mais tarde'; }
+    if (x.l1 < sd) { const d = (sd - x.l1) / 864e5; if (d >= dias) { dias = d; o = 'não terminou até o término mais tarde'; } }
+    if (dias >= 1) out.push({ t, dias: Math.floor(dias), o, lim: o.startsWith('não iniciou') ? x.l0 : x.l1, l0: x.l0, l1: x.l1, p: x.p, w: x.w });
+  }
+  return out.sort((a, b) => b.dias - a.dias || b.w - a.w);
+}
+function renderBanana() {
+  if (bottomTab !== 'ban') return;
+  $('banBase').value = ban.base;
+  const r = banCalc(); drawBananaNow();
+  const box = $('bantab'), dd = ms => fmt(new Date(ms));
+  $('banXls').disabled = !r?.pts?.length; $('ban3d').disabled = $('banSplit').disabled = !r;
+  if (!r) { box.innerHTML = '<p class="vazio">Abra um cronograma (XER, XML do P6 ou do MS Project). A curva banana mostra o avanço acumulado se todas as atividades começassem o <b>mais cedo possível</b> e o <b>mais tarde possível</b> sem atrasar o término. O realizado deve ficar entre as duas curvas: abaixo da curva do mais tarde, o término já está em risco.</p>'; $('bansum').textContent = ''; return; }
+  const i = r.ind, peso = taskCost.size ? 'custo' : 'duração';
+  $('bansum').textContent = `${r.rows.length} atividades · peso = ${peso} · término ${dd(+fromMin(r.finish))}`;
+  let h = '';
+  if (i && !i.antes) {
+    h += `<div class="kp"><div><span>Mais cedo</span><b style="color:#2563eb">${banPct(i.cedo)}</b></div><div><span>Mais tarde</span><b style="color:#d9480f">${banPct(i.tarde)}</b></div><div><span>Realizado</span><b>${banPct(i.real)}</b></div></div>`;
+    h += `<p class="banres">Na data de status (${dd(i.data)}): ${banResumo(i)}</p>`;
+  } else h += `<p class="banres">${banResumo(i)}</p>`;
+  h += `<p class="bannota">${ban.base === 'plano' ? 'Curvas do plano: caminho crítico recalculado com as durações totais desde o início do projeto, sem o avanço.' : 'Curvas do cronograma atual: antes da data de status as três curvas são o realizado; depois, o que falta pelo mais cedo e pelo mais tarde.'} Clique no gráfico para levar a simulação 3D àquela data.</p>`;
+  const at = banAtrasadas(r);
+  if (at.length) h += `<h4>Já passaram do mais tarde (${at.length})</h4><table><thead><tr><th>Atividade</th><th title="Dias além da data mais tarde">Dias</th><th title="Início mais tarde (se não começou) ou término mais tarde">Limite</th><th>%</th></tr></thead><tbody>` +
+    at.slice(0, 200).map(a => `<tr data-t="${esc(a.t.code)}" title="${esc(a.t.name || '')}: ${esc(a.o)}"><td><b>${esc(a.t.code)}</b> ${esc(String(a.t.name || '').slice(0, 30))}</td><td class="num bz-atras">${a.dias}</td><td class="num">${new Date(a.lim).toLocaleDateString('pt-BR')}</td><td class="num">${Math.round(a.p * 100)}</td></tr>`).join('') + '</tbody></table>';
+  else if (i && !i.antes) h += '<p class="bannota">Nenhuma atividade passou das datas mais tarde na data de status.</p>';
+  box.innerHTML = h;
+}
+$('banBase').onchange = e => { ban.base = e.target.value; jset('p4d-ban-v1', ban); banCalc(); relink(); renderBanana(); };
+$('banCv').addEventListener('mousemove', e => { const b = e.currentTarget.getBoundingClientRect(); banHover = e.clientX - b.left; drawBananaNow(); });
+$('banCv').addEventListener('mouseleave', () => { banHover = null; drawBananaNow(); });
+$('banCv').addEventListener('click', e => {
+  const g = e.currentTarget._geo; if (!g) return; const b = e.currentTarget.getBoundingClientRect(), x = e.clientX - b.left;
+  if (x < g.L || x > g.R) return; setCur(g.t0 + (g.t1 - g.t0) * (x - g.L) / (g.R - g.L));
+});
+new ResizeObserver(() => drawBananaNow()).observe($('banCv'));
+$('bantab').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-t]'); if (!tr) return;
+  const t = taskByCode(tr.dataset.t); if (!t) return;
+  pick3d = new Set(); selTask = t; selWbs = null; selected = new Set(linkCount.get(t) || []);
+  if (selected.size) fitSel(); renderGantt(); paint(); showInfo();
+  status(`${t.code} ${t.name || ''}: ${selected.size} peça(s) ligada(s)`);
+});
+const banSetMode = (m1, m2) => {
+  simMode = m1; $('simMode').value = m1; split = !!m2; $('splitOn').checked = split; if (m2) { simMode2 = m2; $('simMode2').value = m2; }
+  const sd = dataStatus(); relink(); if (sd) setCur(+sd); resize(); updLegend(); paint();
+};
+$('ban3d').onclick = () => { banSetMode('rtarde'); status('Modelo na data de status: vermelho = atrás do mais tarde (empurra o término), amarelo = atrás do mais cedo mas dentro da folga, verde = em dia com o mais cedo'); };
+$('banSplit').onclick = () => { banSetMode('real', 'tarde'); status('Janela 1: realizado · janela 2: mais tarde possível. Mova a data para comparar'); };
+$('banXls').onclick = async () => {
+  const r = banCalc(); if (!r?.pts?.length) return;
+  const at = banAtrasadas(r), sheets = [bananaSheet(r)];
+  sheets.push({ name: 'Datas mais tarde', cols: [{ h: 'Código', w: 20 }, { h: 'Atividade', w: 50 }, { h: 'Início mais cedo', w: 13, t: 'd' }, { h: 'Término mais cedo', w: 13, t: 'd' }, { h: 'Início mais tarde', w: 13, t: 'd' }, { h: 'Término mais tarde', w: 13, t: 'd' }, { h: 'Avanço', w: 9, t: 'pct' }, { h: 'Dias além do mais tarde', w: 12, t: 'n' }],
+    rows: r.rows.slice().sort((a, b) => a.e0 - b.e0).map(x => { const a = at.find(y => y.t === x.t); return [x.t.code, x.t.name || '', new Date(x.e0), new Date(x.e1), new Date(x.l0), new Date(x.l1), x.p, a ? a.dias : null]; }) });
+  try { const path = await saveBytes(`curva-banana-${new Date().toISOString().slice(0, 10)}.xlsx`, writeXlsx(sheets), 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()}` : 'Exportação cancelada'); }
+  catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
+};
+CMD.banana = () => setBottom('ban');
 
 }

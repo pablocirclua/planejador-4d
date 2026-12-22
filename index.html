@@ -142,6 +142,21 @@ button.pri:hover{background:#c80076!important}
 #rwrap{display:none;flex:1;min-height:0;flex-direction:column}
 #ccwrap{display:none;flex:1;min-height:0;flex-direction:column}
 #paneGantt[data-tab=cc] #ccwrap{display:flex}
+#banwrap{display:none;flex:1;min-height:0;flex-direction:column}
+#paneGantt[data-tab=ban] #banwrap{display:flex}
+.bangrid{flex:1;min-height:0;display:flex}
+.bancv{flex:1;min-width:0;padding:4px 6px;display:flex}
+.bancv canvas{width:100%;height:100%;min-height:170px;cursor:crosshair}
+#bantab{flex:0 0 460px;border-left:1px solid var(--linha)}
+#bantab .kp{display:flex;gap:16px;padding:8px 10px 2px}
+#bantab .kp span{display:block;font-size:11px;color:var(--suave)}
+#bantab .kp b{font-size:18px}
+#bantab .banres{margin:4px 10px;font-size:12.5px;line-height:1.5}
+#bantab .bannota{margin:4px 10px 8px;font-size:11.5px;color:var(--suave);line-height:1.45}
+#bantab h4{margin:8px 10px 4px;font-size:12px;color:var(--grafite)}
+#bantab td.num{text-align:right;white-space:nowrap}
+#bantab tr[data-t]{cursor:pointer}
+.bz-atras{color:#dc2626}.bz-folga{color:#b45309}.bz-emdia{color:#15803d}
 .ccgrid{flex:1;min-height:0;display:flex;gap:0}
 .ccfeb{flex:0 0 340px;border-right:1px solid var(--linha);padding:6px;display:flex}
 .ccfeb canvas{width:100%;height:100%;min-height:180px}
@@ -606,8 +621,8 @@ body.dragging .tn{cursor:grabbing}
         <label><button class="rbx" data-cmd="med0">Desmarcar</button><button class="rbx" data-cmd="medVer">Resumo</button></label>
       </div><div class="cap">Avanço pelo modelo</div></div>
       <div class="grp"><div class="col">
-        <label>Janela 1 <select id="simMode" aria-label="O que a janela 1 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real">realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option></select></label>
-        <label><input type="checkbox" id="splitOn"> Janela 2 <select id="simMode2" aria-label="O que a janela 2 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real" selected>realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option></select></label>
+        <label>Janela 1 <select id="simMode" aria-label="O que a janela 1 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real">realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option><option value="cedo">mais cedo possível</option><option value="tarde">mais tarde possível</option><option value="rtarde">realizado x mais cedo e mais tarde</option></select></label>
+        <label><input type="checkbox" id="splitOn"> Janela 2 <select id="simMode2" aria-label="O que a janela 2 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real" selected>realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option><option value="cedo">mais cedo possível</option><option value="tarde">mais tarde possível</option><option value="rtarde">realizado x mais cedo e mais tarde</option></select></label>
         <span style="font-size:11.5px;color:var(--suave);max-width:260px;white-space:normal">Duas janelas lado a lado, com a mesma câmera e a mesma data. Planejado x linha de base: azul-claro = adiantado, vermelho = atrasado.</span>
       </div><div class="cap">Vistas 4D</div></div>
       <div class="grp"><div class="its">
@@ -621,7 +636,8 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">Recursos</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="ccTab" title="Corrente crítica (CCPM): durações agressivas, pulmão do projeto e de alimentação, e gráfico de febre"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="6" height="4"/><rect x="9" y="10" width="6" height="4"/><rect x="16" y="15" width="6" height="4" fill="currentColor" opacity=".35"/><path d="M8 7h1v5M15 12h1v5"/></svg>Corrente crítica</button>
-      </div><div class="cap">Corrente crítica</div></div>
+        <button class="rb" data-cmd="banana" title="Curva banana: avanço acumulado mais cedo x mais tarde possível, com o realizado comparado, e o mais tarde no modelo 3D"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M4 19C9 18 11 6 20 5"/><path d="M4 19C13 18 15 9 20 5"/><circle cx="12" cy="13" r="1.6"/></svg>Curva banana</button>
+      </div><div class="cap">Corrente crítica e banana</div></div>
     </div>
     <div class="rb-pane" data-pane="custos">
       <div class="grp"><div class="its">
@@ -856,7 +872,7 @@ body.dragging .tn{cursor:grabbing}
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
   <section class="pane" id="paneGantt" aria-label="Gantt" data-tab="gantt">
-    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Interferências</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button><button role="tab" data-btab="vp" aria-selected="false">Pontos de vista</button><button role="tab" data-btab="rev" aria-selected="false">Revisões</button><button role="tab" data-btab="seq" aria-selected="false">Sequência construtiva</button><button role="tab" data-btab="cc" aria-selected="false">Corrente crítica</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
+    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Interferências</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button><button role="tab" data-btab="vp" aria-selected="false">Pontos de vista</button><button role="tab" data-btab="rev" aria-selected="false">Revisões</button><button role="tab" data-btab="seq" aria-selected="false">Sequência construtiva</button><button role="tab" data-btab="cc" aria-selected="false">Corrente crítica</button><button role="tab" data-btab="ban" aria-selected="false">Curva banana</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
         <select id="gFiltro" aria-label="Filtro de atividades" title="Filtro de atividades"></select>
         <button data-cmd="filtros" title="Criar e editar filtros">Filtros…</button><button data-cmd="colunas" title="Escolher as colunas do Gantt">Colunas…</button>
@@ -917,6 +933,12 @@ body.dragging .tn{cursor:grabbing}
         <span class="sep"></span><button id="ccPlan" title="Guarda a corrente, as durações agressivas e os pulmões de hoje para acompanhar o consumo">Gravar plano</button><button id="ccPonto" disabled title="Registra a data de status atual no gráfico de febre">Registrar no gráfico de febre</button><button id="ccDel" disabled>Apagar plano</button><button id="ccXls" disabled>Excel</button>
         <span class="sum" id="ccsum"></span></div>
       <div class="ccgrid"><div class="ccfeb"><canvas id="ccCv" aria-label="Gráfico de febre"></canvas></div><div class="xtab" id="cctab"></div></div>
+    </div>
+    <div id="banwrap">
+      <div class="xbar"><label title="De onde vêm as datas mais cedo e mais tarde">Curvas do <select id="banBase" aria-label="Base das curvas"><option value="plano">plano sem avanço (desde o início)</option><option value="atual">cronograma atual (a partir da data de status)</option></select></label>
+        <span class="sep"></span><button class="pri" id="ban3d" title="Pinta o modelo na data de status: atrás do mais tarde, dentro da folga ou em dia">Ver no 3D: realizado x mais tarde</button><button id="banSplit" title="Duas janelas: realizado e mais tarde possível na mesma data">Realizado e mais tarde lado a lado</button><button id="banXls">Excel</button>
+        <span class="sum" id="bansum"></span></div>
+      <div class="bangrid"><div class="bancv"><canvas id="banCv" aria-label="Curva banana: avanço acumulado mais cedo, mais tarde e realizado"></canvas></div><div class="xtab" id="bantab"></div></div>
     </div>
     <div id="swrap">
       <div class="xbar"><button class="pri" id="seqRun">Verificar sequência</button>
