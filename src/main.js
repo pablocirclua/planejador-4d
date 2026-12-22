@@ -17,7 +17,8 @@ import { parseCalendar, schedule, toMin, fromMin, levelStarts, resourceProfile }
 import { elementInfo, buildLinker } from './link.js';
 import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath, fbxCacheState, convertFbx, cacheSource, pickFolder, writePath } from './platform.js';
 import { pecaPorNomes, limpaNome } from './nomes.js';
-import { fonteArquivo, abrirIndice, grupoDoModelo, montarAreas, escolherAreas, perguntar } from './fvcload.js';
+import { fonteArquivo, abrirIndice, grupoDoModelo, montarAreas, escolherAreas, perguntar, niveisFvc } from './fvcload.js';
+import { escolherEstrutura, pecaPelaEstrutura, contarNiveis, MODOS as MODOS_EST } from './estrutura.js';
 import { exportVideo } from './video.js';
 import { mountPanelUi, preparePanels, drawPanels, panelsReady, getPanelState, setPanelState } from './vpanels.js';
 import { createGantt } from './gantt.js';
@@ -212,13 +213,28 @@ async function loadFbx(file) {
   const byNode = new Map(), byGen = new Map();
   let semProps = true; for (const r of meta.values()) if (Object.keys(r).length > 1) { semProps = false; break; }
   const pathOf = n => { const a = []; while (n && n !== group) { a.unshift(n.name); n = n.parent; } return a.join('/'); };
+  const nomeDe = x => x.ID !== undefined ? meta.get(x.ID)?._name ?? x.name : x.name;
+  const cadeiaDe = o => { const cad = [], idx = []; for (let x = o; x && x !== group; x = x.parent) { cad.push(nomeDe(x)); idx.push(x); } return { cad, idx }; };
+  const est0 = await estruturaDe(file.name, () => { const cs = []; group.traverse(o => { if (o.isMesh) cs.push(cadeiaDe(o).idx); }); return contarNiveis(cs, nomeDe); });
+  const est = est0 && est0.modo !== 'auto' ? est0 : null;
   group.traverse(o => {
     if (o.isLine || o.isPoints) { o.visible = false; return; }
     if (!o.isMesh) return;
     o.material = shareMat(o.material); o.userData.orig = o.material;
     // a peça é o ancestral mais próximo com tag; sem tag, o ancestral mais próximo que tenha propriedades (peça genérica)
     let n = o, el = null, gen = null;
-    if (semProps) { // FBX só com nomes: a peça e os dados dela saem da árvore de nomes (nomes.js)
+    if (est) { // peças pela árvore do arquivo até o nível escolhido, ou o arquivo inteiro numa peça
+      const { cad, idx } = cadeiaDe(o);
+      const p = pecaPelaEstrutura(est, cad, file.name, cad[cad.length - 1]);
+      const en = p.i < 0 ? group : idx[p.i];
+      el = byNode.get(en);
+      if (!el) {
+        const props = p.i >= 0 && !semProps && en.ID !== undefined ? { ...(meta.get(en.ID) || {}), ...p.rec } : p.rec;
+        el = { info: elementInfo(props), meshes: [], file: file.name, props, path: p.i < 0 ? file.name : pathOf(en), arvore: p.arvore };
+        byNode.set(en, el); elements.push(el);
+      }
+      n = null;
+    } else if (semProps) { // FBX só com nomes: a peça e os dados dela saem da árvore de nomes (nomes.js)
       const cad = [], idx = []; for (let x = o; x && x !== group; x = x.parent) { cad.push(x.ID !== undefined ? meta.get(x.ID)?._name ?? x.name : x.name); idx.push(x); }
       const p = pecaPorNomes(cad, cad[cad.length - 1]);
       if (p) { const en = idx[p.i]; el = byNode.get(en); if (!el) { el = { info: elementInfo(p.rec), meshes: [], file: file.name, props: p.rec, path: pathOf(en), area: limpaNome(cad[cad.length - 1]).nome }; byNode.set(en, el); elements.push(el); } }
@@ -263,8 +279,20 @@ function fvcBar(v, max) { // barra de progresso ao lado da mensagem de status
   b.hidden = false; b.max = max || 1; b.value = Math.min(v, max || 1);
 }
 const cancelado = () => Object.assign(new Error('abertura cancelada'), { cancel: true });
+// como cada modelo vira peças (estrutura.js): arquivo -> { modo, nivel }. Perguntado ao abrir um modelo novo; fica no projeto.
+let estrutura = new Map(jget('p4d-estrutura-v1', [])), perguntaEstrutura = false;
+const abertos = new Map(); // arquivo -> File, para remontar as peças sem pedir o arquivo de novo
+async function estruturaDe(nome, contar) {
+  if (estrutura.has(nome) || !perguntaEstrutura) return estrutura.get(nome) || null;
+  status(`${nome}: escolha como montar as peças…`);
+  const r = await escolherEstrutura(nome, contar(), null, null);
+  if (!r) throw cancelado();
+  estrutura.set(nome, r); jset('p4d-estrutura-v1', [...estrutura]);
+  return r;
+}
 async function loadModelFbx(file) {
   const fvc = /\.fvc$/i.test(file.name);
+  abertos.set(file.name.replace(/\.fvc$/i, ''), file);
   if (fvc || (isDesktop && file.path && file.size >= FBX_GRANDE)) return loadFbxCache(file);
   const gb = (file.size / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
   if (isDesktop && !file.path && file.size >= FBX_GRANDE) throw new Error(`modelo grande (${gb} GB): abra pelo botão Abrir modelos (em vez de arrastar), para o programa ler o arquivo em partes`);
@@ -302,12 +330,13 @@ async function loadFbxCache(file) {
       quer = ix.triangulos > FVC_PERGUNTA && com.length > 1 ? await escolherAreas(ix, nome, pre) : new Set(com.map(a => a.i));
     }
     if (!quer) throw cancelado();
+    const est = await estruturaDe(nome, () => niveisFvc(ix));
     const group = grupoDoModelo(ix, nome);
     root.add(group); files.push(nome);
     group.userData.rot0 = group.rotation.clone(); { const pl = placements.get(nome); if (pl) applyPlace(group, pl); }
     const T = (n, t) => { if (PERF) console.log('PERF', n, Math.round(performance.now() - t)); return performance.now(); };
     let t = performance.now();
-    await fvcMontar(group, ix, fonte, quer); t = T('montar', t);
+    await fvcMontar(group, ix, fonte, quer, est); t = T('montar', t);
     fit(); t = T('fit', t); afterModelLoad(group); t = T('after', t);
     applySplits(nome); t = T('splits', t);
     relink(); T('relink', t);
@@ -315,9 +344,9 @@ async function loadFbxCache(file) {
     farNote = (farNote ? farNote + ' · ' : '') + `${nome}: ${group.userData.fvc.areas.size} de ${com.length} área(s), ${Math.round(tri).toLocaleString('pt-BR')} triângulos`;
   } finally { fvcBar(null); }
 }
-async function fvcMontar(group, ix, fonte, quer) {
+async function fvcMontar(group, ix, fonte, quer, est) {
   let ultimo = 0;
-  const els = await montarAreas(ix, fonte, group, { areas: quer, arquivo: group.name, elementInfo, shareMat,
+  const els = await montarAreas(ix, fonte, group, { areas: quer, arquivo: group.name, elementInfo, shareMat, estrutura: est,
     progresso: (feito, total) => { fvcBar(feito, total); const agora = performance.now(); if (agora - ultimo > 250) { ultimo = agora; status(`Abrindo ${group.name}… ${total ? Math.round(feito / total * 100) : 100}%`); } } });
   for (const el of els) elements.push(el);
   fvcAreas.set(group.name, [...group.userData.fvc.areas].map(i => ix.areas[i].nome)); jset('p4d-fvc-areas-v1', [...fvcAreas]);
@@ -334,6 +363,42 @@ async function fvcMaisAreas() { // abre outras áreas de um modelo grande já ab
   for (const e of elements) if (e.file === g.name) e.qty = null;
   hVer++; relink(); fit(); paint();
   status(`${g.name}: ${st.areas.size} área(s) abertas`);
+}
+
+// Arquivo › Peças do modelo: muda como um modelo aberto vira peças (automático, até um nível da árvore,
+// árvore completa, sem árvore) e remonta só esse modelo, mantendo a vista
+async function pecasDoModelo() {
+  const nomes = files.filter(f => abertos.has(f) && root.children.some(g => g.name === f));
+  if (!nomes.length) { status('Abra um modelo FBX para escolher como ele vira peças'); return; }
+  const sel = [...selected][0]?.file;
+  let nome = nomes.includes(sel) ? sel : nomes[0];
+  if (nomes.length > 1 && !nomes.includes(sel)) {
+    const lista = nomes.slice(0, 5), r = await perguntar('Peças do modelo', 'Qual modelo? (dica: selecione uma peça do modelo antes)', [...lista, 'Cancelar']);
+    if (r < 0 || r >= lista.length) return; nome = lista[r];
+  }
+  const g = root.children.find(x => x.name === nome);
+  let cont;
+  if (g.userData.fvc) cont = niveisFvc(g.userData.fvc.ix);
+  else { const cs = []; g.traverse(o => { if (!o.isMesh) return; const c = []; for (let x = o; x && x !== g; x = x.parent) c.push(x); cs.push(c); }); cont = contarNiveis(cs, x => x.name); }
+  const autoN = !estrutura.get(nome) || estrutura.get(nome).modo === 'auto' ? elements.filter(e => e.file === nome).length : null;
+  const r = await escolherEstrutura(nome, cont, estrutura.get(nome) || { modo: 'auto' }, autoN);
+  if (!r) return;
+  estrutura.set(nome, r); jset('p4d-estrutura-v1', [...estrutura]);
+  await remontar(nome);
+}
+async function remontar(nome) {
+  const file = abertos.get(nome), g = root.children.find(c => c.name === nome); if (!file || !g) return;
+  const view0 = { root: root.position.clone(), cam: camera.position.clone(), tgt: controls.target.clone(), near: camera.near, far: camera.far };
+  root.remove(g); g.traverse(o => o.geometry?.dispose());
+  elements = elements.filter(e => e.file !== nome); files = files.filter(f => f !== nome);
+  selected = new Set(); hidden = new Set([...hidden].filter(e => e.file !== nome)); isolated = null; selTask = null; selWbs = null;
+  batchStale = true; tree = null;
+  try { await loadModelFbx(file); } catch (err) { status(`Erro ao remontar ${nome}: ${err.message}`); relink(); return; }
+  root.position.copy(view0.root); root.updateMatrixWorld(true); camera.position.copy(view0.cam); controls.target.copy(view0.tgt);
+  camera.near = view0.near; camera.far = view0.far; camera.updateProjectionMatrix(); controls.update(); updClip();
+  hVer++; relink(); paint(); renderTree?.(); fvcBar(null);
+  const est = estrutura.get(nome), n = elements.filter(e => e.file === nome).length;
+  status(`${nome}: ${n.toLocaleString('pt-BR')} peça(s) — ${MODOS_EST[est.modo]}${est.modo === 'nivel' ? ' ' + est.nivel : ''}`); farNote = '';
 }
 
 // glTF/GLB e OBJ: objetos de canteiro (guindaste, andaime, contêiner). Cada objeto de primeiro nível vira uma peça.
@@ -1522,7 +1587,7 @@ renderer.domElement.addEventListener('pointerup', e => {
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 
 // arquivos
-async function handle(list) {
+async function handle(list, doProjeto = false) {
   const arr = [...list];
   const mppMsg = arr.some(f => /\.mpp$/i.test(f.name)) ? 'Arquivo .mpp: no MS Project use Arquivo › Salvar como › XML (*.xml) e abra aqui o .xml (formato fechado da Microsoft)' : '';
   if (mppMsg && arr.every(f => /\.mpp$/i.test(f.name))) { status(mppMsg); return; }
@@ -1541,7 +1606,9 @@ async function handle(list) {
   }
   for (const f of arr.filter(f => /\.(fbx|fvc|ifc|glb|gltf|obj|skp|dxf|pdf|png|jpe?g)$/i.test(f.name))) {
     if (files.includes(f.name.replace(/\.fvc$/i, ''))) { status(`${f.name} já está aberto`); continue; }
+    perguntaEstrutura = !doProjeto; // modelo novo: pergunta como montar as peças; ao reabrir projeto, usa o que está salvo
     try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj|skp)$/i.test(f.name) ? loadMesh(f) : /\.(dxf|pdf|png|jpe?g)$/i.test(f.name) ? load2d(f) : loadModelFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(err.cancel ? 'Abertura cancelada' : `Erro ao ler ${f.name}: ${err.message}`); return; }
+    finally { perguntaEstrutura = false; }
   }
   buildPrims(); relink();
   status(mppMsg || `${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}` + (farNote ? ' · ' + farNote : '')); farNote = '';
@@ -1562,7 +1629,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, paineisVideo: getPanelState(), pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, montagem, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, paineisVideo: getPanelState(), pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, montagem, estruturaModelos: [...estrutura], ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1613,6 +1680,7 @@ async function openProject(file) {
   if (Array.isArray(p.testesInterferencia)) { ctests = p.testesInterferencia; ctSel = ctests[0]?.id || ''; clashView = null; saveCtests(); }
   if (p.riscos !== undefined) { probRes = p.riscos; probMap = null; try { p.riscos ? jset('p4d-risk-v1', p.riscos) : localStorage.removeItem('p4d-risk-v1'); } catch { /* grande demais */ } updRiskUi(); }
   if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
+  if (p.estruturaModelos) { for (const [k, v] of p.estruturaModelos) estrutura.set(k, v); jset('p4d-estrutura-v1', [...estrutura]); }
   splits = new Map(p.divisoes || []); jset('p4d-split-v1', [...splits]);
   look = { ...LOOK0, ...(p.aparencia || {}) }; profDefs = normalizeProfiles(p.perfisDef || null, look); applyLook();
   if (file.path) projPath = file.path;
@@ -1626,7 +1694,7 @@ async function openProject(file) {
       for (const c of [r.relativo && joinPath(file.path, r.relativo), r.caminho].filter(Boolean)) { try { status(`Lendo ${r.nome}…`); f = await readPath(c); break; } catch { /* tenta o próximo */ } }
       f ? got.push(f) : missing.push(r.nome);
     }
-    if (got.length) await handle(got);
+    if (got.length) await handle(got, true);
   } else for (const r of want) if (r === p.cronograma ? loaded.schedule?.name !== r.nome : !files.includes(r.nome)) missing.push(r.nome);
   if (xer) { cpmInfo = null; runCpm(); }
   buildPrims(); relink();
@@ -2304,9 +2372,10 @@ function buildTree() {
   for (const el of elements) {
     if (unl && el.start) continue;
     const i = el.info;
-    const path = el.prim ? ['Objetos criados', i.type || 'Objeto', i.name] : [el.file, i.disc ? (DISC[i.disc]?.[0] || i.disc) : (i.ifc || 'Outros'), i.tag || i.layer || '(sem tag)'];
+    const path = el.prim ? ['Objetos criados', i.type || 'Objeto', i.name] : el.arvore ? [el.file, ...el.arvore] : [el.file, i.disc ? (DISC[i.disc]?.[0] || i.disc) : (i.ifc || 'Outros'), i.tag || i.layer || '(sem tag)'];
     let n = tree; n.els.push(el);
-    for (const p of path) { let k = n.kids.get(p); if (!k) n.kids.set(p, k = { id: n.id + '/' + p, label: p, kids: new Map(), els: [] }); n = k; n.els.push(el); }
+    for (const p of path) { let k = n.kids.get(p); if (!k) n.kids.set(p, k = { id: n.id + '/' + p, label: p, kids: new Map(), els: [], own: [] }); n = k; n.els.push(el); }
+    n.own.push(el); // a peça fica neste nó (na árvore do arquivo pode haver peças e pastas lado a lado)
   }
 }
 const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -2340,10 +2409,9 @@ function renderTree() {
       add({ node: k, els: k.els }, depth, k.label, k.els.length, k.els, open, false);
       if (!open) continue;
       if (k.kids.size) walk(k, depth + 1);
-      else {
-        for (const e of k.els.slice(0, 300)) add({ els: [e] }, depth + 1, leafName(e), undefined, [e], false, true);
-        if (k.els.length > 300) { const p = document.createElement('p'); p.className = 'tmore'; p.textContent = `e mais ${k.els.length - 300} peças`; list.append(p); }
-      }
+      const own = k.own || [];
+      for (const e of own.slice(0, 300)) add({ els: [e] }, depth + 1, leafName(e), undefined, [e], false, true);
+      if (own.length > 300) { const p = document.createElement('p'); p.className = 'tmore'; p.textContent = `e mais ${own.length - 300} peças`; list.append(p); }
     }
   };
   walk(tree, 0);
@@ -2749,6 +2817,7 @@ const CMD = {
   selUnlinked: () => { const s = elements.filter(e => !e.start); selected = new Set(s); selTask = null; selWbs = null; renderGantt(); paint(); showInfo(); status(`${s.length} peça(s) sem atividade selecionada(s)`); }
 };
 CMD.fvcAreas = () => fvcMaisAreas();
+CMD.pecasModelo = () => pecasDoModelo();
 document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && !b.disabled && CMD[b.dataset.cmd]) CMD[b.dataset.cmd](b); });
 // ---------- divisórias arrastáveis ----------
 function dragSplit(id, fn) {
