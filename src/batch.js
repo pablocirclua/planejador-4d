@@ -128,13 +128,14 @@ export function createBatcher(scene, root) {
         const { meshes, ids, cls, col } = ch;
         for (let i = 0; i < meshes.length; i++) {
           const m = meshes[i], id = ids[i];
-          if (moved) { ch.base.setMatrixAt(id, m.matrixWorld); for (const v of ch.views) if (v) v.setMatrixAt(id, m.matrixWorld); }
+          if (moved) { ch.base.setMatrixAt(id, m.matrixWorld); for (const v of ch.views) if (v) v.setMatrixAt(id, m.matrixWorld); ch.sph = null; }
           const vis = gv && chainVisible(m, g);
           const k = vis ? classOf(m.material) : -1;
           if (vis && k < 0) avu++;
           const cur = cls[i];
           if (k !== cur) {
             if (cur >= 0) { ch.views[cur].setVisibleAt(id, false); ch.vcount[cur]--; }
+            if (ch.cul) ch.cul[i] = 0; // a peça mudou de lote: o corte por tamanho é refeito no próximo quadro
             if (k >= 0) { view(ch, k).setVisibleAt(id, true); ch.vcount[k]++; col[i * 4] = -1; }
             cls[i] = k;
           }
@@ -152,11 +153,85 @@ export function createBatcher(scene, root) {
     }
     Object.assign(stats, { lotes, instancias: inst, agrupadas: agr, avulsas: avu });
   }
+  // Modelo pesado: enquanto a vista se move, só um orçamento de triângulos é desenhado, começando pelas
+  // peças que aparecem maiores na tela (as pequenas somem por um instante); parada a vista, volta tudo.
+  // Esfera de cada peça no mundo e triângulos dela, calculados uma vez.
+  const _s = new THREE.Sphere(), _f = new THREE.Frustum(), _m = new THREE.Matrix4(), hist = new Float64Array(64);
+  function spheres(ch) {
+    const n = ch.meshes.length, a = new Float32Array(n * 5);
+    for (let i = 0; i < n; i++) {
+      const m = ch.meshes[i], g = m.geometry;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      _s.copy(g.boundingSphere).applyMatrix4(m.matrixWorld);
+      a[i * 5] = _s.center.x; a[i * 5 + 1] = _s.center.y; a[i * 5 + 2] = _s.center.z; a[i * 5 + 3] = _s.radius;
+      a[i * 5 + 4] = (g.index ? g.index.count : g.attributes.position.count) / 3;
+    }
+    return a;
+  }
+  // orcamento: triângulos a desenhar (0 = tudo). teto: só peças de faixa (tamanho na tela) abaixo dele,
+  // para completar em passadas um quadro já desenhado (as maiores já estão na tela).
+  // piso: faixa mínima (imagem e vídeo: peças menores que isso na tela ficam de fora de vez).
+  // Devolve { total, desenhados, corte, faltam } dentro da vista (faltam = triângulos que ficaram de fora).
+  function cull(camera, H, orcamento, teto = 64, piso = 0) {
+    const res = { total: 0, desenhados: 0, corte: 0, faltam: 0 };
+    if (!enabled) return res;
+    const persp = camera.isPerspectiveCamera;
+    const k = persp ? H / 2 / Math.tan(camera.fov * Math.PI / 360) : H * camera.zoom / (camera.top - camera.bottom);
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+    _f.setFromProjectionMatrix(_m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const pl = _f.planes;
+    hist.fill(0);
+    const lista = [];
+    for (const [, gs] of groups) for (const ch of gs.chunks) {
+      if (!ch.cul) ch.cul = new Uint8Array(ch.meshes.length);
+      if (!ch.sph) ch.sph = spheres(ch);
+      if (!ch.bk) ch.bk = new Int8Array(ch.meshes.length);
+      lista.push(ch);
+      const { cls, sph, bk } = ch;
+      for (let i = 0; i < cls.length; i++) {
+        if (cls[i] < 0) { bk[i] = -1; continue; }
+        const o = i * 5, x = sph[o], y = sph[o + 1], z = sph[o + 2], r = sph[o + 3];
+        let fora = false;
+        for (let j = 0; j < 6; j++) { const p = pl[j]; if (p.normal.x * x + p.normal.y * y + p.normal.z * z + p.constant < -r) { fora = true; break; } }
+        if (fora) { bk[i] = -1; continue; } // fora da vista: o three.js já não desenha
+        let px;
+        if (persp) { const dx = x - cx, dy = y - cy, dz = z - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz); px = d > r ? r * k / d : 1e6; }
+        else px = r * k;
+        const b = px > 0 ? Math.max(0, Math.min(63, Math.floor((Math.log2(px) + 6) * 4))) : 0; // 1/64 px a 1024 px, 4 faixas por dobra; px NaN (geometria ruim): faixa 0
+        bk[i] = b; res.total += sph[o + 4]; if (b < teto && b >= piso) hist[b] += sph[o + 4];
+      }
+    }
+    // limite: das peças maiores para as menores até o orçamento
+    let corte = piso, resto = 0;
+    for (let b = 0; b < teto; b++) resto += hist[b];
+    if (orcamento && resto > orcamento) {
+      let acc = 0;
+      for (let b = teto - 1; b >= 0; b--) { if (acc + hist[b] > orcamento && acc > 0) { corte = b + 1; break; } acc += hist[b]; }
+    }
+    for (let b = 0; b < corte; b++) res.faltam += hist[b];
+    res.corte = corte;
+    const parcial = !!orcamento || teto < 64 || piso > 0;
+    for (const ch of lista) {
+      const { cls, ids, cul, bk, sph } = ch;
+      let nc = 0;
+      for (let i = 0; i < cls.length; i++) {
+        const c = cls[i];
+        if (c < 0) { cul[i] = 0; continue; }
+        const small = parcial && bk[i] >= 0 && (bk[i] < corte || bk[i] >= teto);
+        if (small !== (cul[i] === 1)) { ch.views[c].setVisibleAt(ids[i], !small); cul[i] = small ? 1 : 0; }
+        if (small) nc++; else if (parcial && bk[i] >= 0) res.desenhados += sph[i * 5 + 4];
+      }
+      ch.nCul = nc;
+    }
+    if (!parcial) res.desenhados = res.total;
+    return res;
+  }
+
   // Depois de desenhar: as malhas voltam a ficar visíveis (seleção, medição e raios dependem disso).
   function end() { for (const m of hidden) m.visible = true; }
 
   return {
-    begin, end, stats,
+    begin, end, cull, stats, holder,
     get enabled() { return enabled; },
     set enabled(v) { enabled = !!v; holder.visible = enabled; hidden.length = 0; if (!enabled) begin(); },
   };

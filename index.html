@@ -142,6 +142,21 @@ button.pri:hover{background:#c80076!important}
 #rwrap{display:none;flex:1;min-height:0;flex-direction:column}
 #ccwrap{display:none;flex:1;min-height:0;flex-direction:column}
 #paneGantt[data-tab=cc] #ccwrap{display:flex}
+#banwrap{display:none;flex:1;min-height:0;flex-direction:column}
+#paneGantt[data-tab=ban] #banwrap{display:flex}
+.bangrid{flex:1;min-height:0;display:flex}
+.bancv{flex:1;min-width:0;padding:4px 6px;display:flex}
+.bancv canvas{width:100%;height:100%;min-height:170px;cursor:crosshair}
+#bantab{flex:0 0 460px;border-left:1px solid var(--linha)}
+#bantab .kp{display:flex;gap:16px;padding:8px 10px 2px}
+#bantab .kp span{display:block;font-size:11px;color:var(--suave)}
+#bantab .kp b{font-size:18px}
+#bantab .banres{margin:4px 10px;font-size:12.5px;line-height:1.5}
+#bantab .bannota{margin:4px 10px 8px;font-size:11.5px;color:var(--suave);line-height:1.45}
+#bantab h4{margin:8px 10px 4px;font-size:12px;color:var(--grafite)}
+#bantab td.num{text-align:right;white-space:nowrap}
+#bantab tr[data-t]{cursor:pointer}
+.bz-atras{color:#dc2626}.bz-folga{color:#b45309}.bz-emdia{color:#15803d}
 .ccgrid{flex:1;min-height:0;display:flex;gap:0}
 .ccfeb{flex:0 0 340px;border-right:1px solid var(--linha);padding:6px;display:flex}
 .ccfeb canvas{width:100%;height:100%;min-height:180px}
@@ -495,7 +510,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.41</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.50</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -521,6 +536,7 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">Projeto (.p4d)</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="openModels"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 12l9-5M12 12v10M12 12L3 7"/></svg>Abrir modelos</button>
+        <button class="rb" data-cmd="fvcAreas" title="Modelos grandes (FBX de centenas de MB ou GB): abrir outras áreas do modelo que ficaram de fora na abertura"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><path d="M17 14v6M14 17h6"/></svg>Áreas do modelo</button>
         <button class="rb" data-cmd="openSched"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M8 2v4M16 2v4M7 13h5M9 17h8"/></svg>Abrir cronograma</button>
         <button class="rb" data-cmd="replace"><svg viewBox="0 0 24 24"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9z"/><path d="M8 11a4 4 0 017-2.5M16 13a4 4 0 01-7 2.5"/><path d="M15 6v3h-3M9 18v-3h3"/></svg>Substituir modelo</button>
         <button class="rb" data-cmd="revTab"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="9" height="14" rx="1"/><rect x="13" y="5" width="9" height="14" rx="1"/><path d="M5 10h3M16 10h3M16 14h3M5 14h1"/></svg>Comparar revisões</button>
@@ -530,6 +546,7 @@ body.dragging .tn{cursor:grabbing}
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="video" id="vidBtn"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="1"/><path d="M16 10l6-3v10l-6-3"/></svg>Exportar vídeo</button>
         <button class="rb" data-cmd="image"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="9" cy="10" r="2"/><path d="M3 18l6-5 4 3 3-2 5 4"/></svg>Exportar imagem</button>
+        <button class="rb" data-cmd="arExp" title="Modelo 3D para o FV AR e outros apps de realidade aumentada (GLB ou USDZ): só o que já está construído, o modelo inteiro ou como está na tela, com as cores originais ou do mapa de calor"><svg viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 012-2h3M16 3h3a2 2 0 012 2v3M21 16v3a2 2 0 01-2 2h-3M8 21H5a2 2 0 01-2-2v-3"/><path d="M12 6l5 3v6l-5 3-5-3V9z"/><path d="M12 12l5-3M12 12v6M12 12L7 9"/></svg>Exportar para FV AR</button>
       </div><div class="cap">Exportar</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="book" title="PDF executivo do mês: avanço físico planejado x realizado (curva S), término e desvios em relação ao mês anterior, imagens 4D planejado x realizado x próximo mês, atrasos, caminho crítico, sequência construtiva, CPI/SPI e riscos"><svg viewBox="0 0 24 24"><path d="M4 4h7a3 3 0 013 3v14a2 2 0 00-2-2H4z"/><path d="M20 4h-6a3 3 0 00-3 3v14"/><path d="M14 19h6V4"/><path d="M6 14l2-3 2 2 2-4"/></svg>Book mensal</button>
@@ -604,8 +621,8 @@ body.dragging .tn{cursor:grabbing}
         <label><button class="rbx" data-cmd="med0">Desmarcar</button><button class="rbx" data-cmd="medVer">Resumo</button></label>
       </div><div class="cap">Avanço pelo modelo</div></div>
       <div class="grp"><div class="col">
-        <label>Janela 1 <select id="simMode" aria-label="O que a janela 1 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real">realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option></select></label>
-        <label><input type="checkbox" id="splitOn"> Janela 2 <select id="simMode2" aria-label="O que a janela 2 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real" selected>realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option></select></label>
+        <label>Janela 1 <select id="simMode" aria-label="O que a janela 1 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real">realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option><option value="cedo">mais cedo possível</option><option value="tarde">mais tarde possível</option><option value="rtarde">realizado x mais cedo e mais tarde</option></select></label>
+        <label><input type="checkbox" id="splitOn"> Janela 2 <select id="simMode2" aria-label="O que a janela 2 mostra"><option value="atual">planejado (cronograma atual)</option><option value="base">linha de base</option><option value="real" selected>realizado (avanço real)</option><option value="comparar">planejado x linha de base</option><option value="p50">probabilístico P50</option><option value="p80">probabilístico P80</option><option value="p90">probabilístico P90</option><option value="cedo">mais cedo possível</option><option value="tarde">mais tarde possível</option><option value="rtarde">realizado x mais cedo e mais tarde</option></select></label>
         <span style="font-size:11.5px;color:var(--suave);max-width:260px;white-space:normal">Duas janelas lado a lado, com a mesma câmera e a mesma data. Planejado x linha de base: azul-claro = adiantado, vermelho = atrasado.</span>
       </div><div class="cap">Vistas 4D</div></div>
       <div class="grp"><div class="its">
@@ -619,7 +636,8 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">Recursos</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="ccTab" title="Corrente crítica (CCPM): durações agressivas, pulmão do projeto e de alimentação, e gráfico de febre"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="6" height="4"/><rect x="9" y="10" width="6" height="4"/><rect x="16" y="15" width="6" height="4" fill="currentColor" opacity=".35"/><path d="M8 7h1v5M15 12h1v5"/></svg>Corrente crítica</button>
-      </div><div class="cap">Corrente crítica</div></div>
+        <button class="rb" data-cmd="banana" title="Curva banana: avanço acumulado mais cedo x mais tarde possível, com o realizado comparado, e o mais tarde no modelo 3D"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M4 19C9 18 11 6 20 5"/><path d="M4 19C13 18 15 9 20 5"/><circle cx="12" cy="13" r="1.6"/></svg>Curva banana</button>
+      </div><div class="cap">Corrente crítica e banana</div></div>
     </div>
     <div class="rb-pane" data-pane="custos">
       <div class="grp"><div class="its">
@@ -691,7 +709,8 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">Câmera</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="image"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="9" cy="10" r="2"/><path d="M3 18l6-5 4 3 3-2 5 4"/></svg>Exportar imagem</button>
-      </div><div class="cap">Imagem</div></div>
+        <button class="rb" data-cmd="arExp" title="Modelo 3D para o FV AR e outros apps de realidade aumentada (GLB ou USDZ): só o que já está construído, o modelo inteiro ou como está na tela, com as cores originais ou do mapa de calor"><svg viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 012-2h3M16 3h3a2 2 0 012 2v3M21 16v3a2 2 0 01-2 2h-3M8 21H5a2 2 0 01-2-2v-3"/><path d="M12 6l5 3v6l-5 3-5-3V9z"/><path d="M12 12l5-3M12 12v6M12 12L7 9"/></svg>Exportar para FV AR</button>
+      </div><div class="cap">Imagem e AR</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="vpSave"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>Salvar ponto de vista</button>
         <button class="rb" data-cmd="redline"><svg viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg>Marcação</button>
@@ -748,6 +767,7 @@ body.dragging .tn{cursor:grabbing}
         <div class="col"><label title="Pinta cada peça pelo número da atividade dela: folga, atraso, risco, custo, avanço ou prazo para começar">Mapa de calor <select id="heatSel" aria-label="Mapa de calor"></select></label></div>
         <button class="rb" data-cmd="cprof" id="cpBtn"><svg viewBox="0 0 24 24"><circle cx="8" cy="9" r="4"/><circle cx="16" cy="9" r="4"/><circle cx="12" cy="16" r="4"/></svg>Cor por propriedade</button>
         <button class="rb" data-cmd="cprofTgl"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="16" cy="12" r="2.5"/></svg>Ligar/desligar cores</button>
+        <button class="rb" data-cmd="arExpCalor" title="Modelo 3D para o FV AR e outros apps de realidade aumentada (GLB ou USDZ): só o que já está construído, o modelo inteiro ou como está na tela, com as cores originais ou do mapa de calor"><svg viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 012-2h3M16 3h3a2 2 0 012 2v3M21 16v3a2 2 0 01-2 2h-3M8 21H5a2 2 0 01-2-2v-3"/><path d="M12 6l5 3v6l-5 3-5-3V9z"/><path d="M12 12l5-3M12 12v6M12 12L7 9"/></svg>Mapa de calor para FV AR</button>
       </div><div class="cap">Aparência</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="colunas"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M9 4v16M15 4v16"/></svg>Colunas</button>
@@ -798,7 +818,7 @@ body.dragging .tn{cursor:grabbing}
       </div><div class="cap">FV Planner 4D</div></div>
     </div>
   </div>
-  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.ifc,.skp,.glb,.gltf,.obj,.dxf,.pdf,.png,.jpg,.jpeg" multiple>
+  <input id="fFbx" class="hide-input" type="file" accept=".fbx,.fvc,.ifc,.skp,.glb,.gltf,.obj,.dxf,.pdf,.png,.jpg,.jpeg" multiple>
   <input id="fXer" class="hide-input" type="file" accept=".xer,.xml,.mpp">
   <input id="fPrj" class="hide-input" type="file" accept=".p4d,.json">
   <input id="fRepl" class="hide-input" type="file" accept=".fbx,.ifc">
@@ -852,7 +872,7 @@ body.dragging .tn{cursor:grabbing}
   </section>
   <div class="split h" id="splitH" role="separator" aria-orientation="horizontal" aria-label="Redimensionar Gantt"></div>
   <section class="pane" id="paneGantt" aria-label="Gantt" data-tab="gantt">
-    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Interferências</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button><button role="tab" data-btab="vp" aria-selected="false">Pontos de vista</button><button role="tab" data-btab="rev" aria-selected="false">Revisões</button><button role="tab" data-btab="seq" aria-selected="false">Sequência construtiva</button><button role="tab" data-btab="cc" aria-selected="false">Corrente crítica</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
+    <div class="ph"><div class="btabs" role="tablist"><button role="tab" data-btab="gantt" aria-selected="true">Gantt</button><button role="tab" data-btab="histo" aria-selected="false" id="tabHisto">Histograma de recursos</button><button role="tab" data-btab="qto" aria-selected="false">Quantitativos</button><button role="tab" data-btab="orc" aria-selected="false">Orçamento</button><button role="tab" data-btab="conf" aria-selected="false">Interferências</button><button role="tab" data-btab="anim" aria-selected="false">Animação</button><button role="tab" data-btab="vp" aria-selected="false">Pontos de vista</button><button role="tab" data-btab="rev" aria-selected="false">Revisões</button><button role="tab" data-btab="seq" aria-selected="false">Sequência construtiva</button><button role="tab" data-btab="cc" aria-selected="false">Corrente crítica</button><button role="tab" data-btab="ban" aria-selected="false">Curva banana</button></div><span id="gTitle">Gantt</span><span class="sp"></span>
       <div class="gtools"><input id="q" type="search" placeholder="Buscar atividade (código ou nome)" aria-label="Buscar atividade">
         <select id="gFiltro" aria-label="Filtro de atividades" title="Filtro de atividades"></select>
         <button data-cmd="filtros" title="Criar e editar filtros">Filtros…</button><button data-cmd="colunas" title="Escolher as colunas do Gantt">Colunas…</button>
@@ -914,6 +934,12 @@ body.dragging .tn{cursor:grabbing}
         <span class="sum" id="ccsum"></span></div>
       <div class="ccgrid"><div class="ccfeb"><canvas id="ccCv" aria-label="Gráfico de febre"></canvas></div><div class="xtab" id="cctab"></div></div>
     </div>
+    <div id="banwrap">
+      <div class="xbar"><label title="De onde vêm as datas mais cedo e mais tarde">Curvas do <select id="banBase" aria-label="Base das curvas"><option value="plano">plano sem avanço (desde o início)</option><option value="atual">cronograma atual (a partir da data de status)</option></select></label>
+        <span class="sep"></span><button class="pri" id="ban3d" title="Pinta o modelo na data de status: atrás do mais tarde, dentro da folga ou em dia">Ver no 3D: realizado x mais tarde</button><button id="banSplit" title="Duas janelas: realizado e mais tarde possível na mesma data">Realizado e mais tarde lado a lado</button><button id="banXls">Excel</button>
+        <span class="sum" id="bansum"></span></div>
+      <div class="bangrid"><div class="bancv"><canvas id="banCv" aria-label="Curva banana: avanço acumulado mais cedo, mais tarde e realizado"></canvas></div><div class="xtab" id="bantab"></div></div>
+    </div>
     <div id="swrap">
       <div class="xbar"><button class="pri" id="seqRun">Verificar sequência</button>
         <label title="Quanto uma peça pode começar antes da peça de apoio terminar sem ser apontada">Tolerância <input id="seqDias" type="number" min="0" step="1" value="0" style="width:52px" aria-label="Tolerância em dias"> dias</label>
@@ -959,15 +985,45 @@ body.dragging .tn{cursor:grabbing}
   <span id="status"></span>
 </footer>
 
-<dialog id="vidDlg" aria-labelledby="vidH">
+<dialog id="vidDlg" aria-labelledby="vidH" style="max-width:min(860px,94vw);width:860px">
   <h2 id="vidH">Exportar vídeo da simulação</h2>
   <p id="vidInfo">O vídeo usa a vista atual da câmera e vai do início ao fim das atividades com peças, com a data na tela.</p>
   <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="vidAnim"> <span>Seguir o roteiro da animação (câmeras, datas e legendas da aba Animação)</span></label>
   <label>Resolução <select id="vidRes"><option value="1280x720">1280 × 720 (HD)</option><option value="1920x1080" selected>1920 × 1080 (Full HD)</option></select></label>
   <label>Duração <select id="vidLen"><option value="10">10 segundos</option><option value="20" selected>20 segundos</option><option value="40">40 segundos</option><option value="60">1 minuto</option></select></label>
+  <div id="vidPan" style="margin-top:6px"></div>
   <progress id="vidProg" value="0" max="1"></progress>
   <p id="vidMsg" role="status"></p>
   <div class="acts"><button id="vidGo" class="pri">Gerar vídeo</button><button id="vidClose">Fechar</button></div>
+</dialog>
+<dialog id="arDlg" aria-labelledby="arH" style="max-width:560px">
+  <h2 id="arH">Exportar modelo para realidade aumentada (FV AR)</h2>
+  <label>O que exportar <select id="arConteudo">
+    <option value="construido">Só o que já está construído</option>
+    <option value="tudo">Modelo inteiro</option>
+    <option value="tela">Exatamente o que está na tela</option></select></label>
+  <label id="arBaseL">Construído segundo <select id="arBase">
+    <option value="data">a simulação na data atual</option>
+    <option value="medido">o avanço medido peça a peça (Planejamento › Avanço pelo modelo)</option></select></label>
+  <label id="arExecL" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arExec" style="flex:none"> <span>Incluir também as peças em execução</span></label>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arSemAtiv" style="flex:none"> <span>Incluir peças sem atividade (existentes, canteiro)</span></label>
+  <label>Cores <select id="arCores">
+    <option value="orig">Originais do modelo</option>
+    <option value="situacao">Situação: uma cor por status (construída, em execução, não iniciada)</option>
+    <option value="calor">Mapa de calor</option>
+    <option value="tela">Como estão na tela</option></select></label>
+  <label id="arCalorL">Mapa de calor <select id="arCalor"></select></label>
+  <label>Formato <select id="arFmt">
+    <option value="glb">GLB (glTF binário): FV AR, Android, Unity, navegador</option>
+    <option value="usdz">USDZ: iPhone e iPad (Quick Look)</option></select></label>
+  <label id="arDracoL" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arDraco" style="flex:none" checked> <span>Compactar com Draco (arquivo bem menor; o FV AR lê)</span></label>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arJuntar" style="flex:none"> <span>Arquivo leve: juntar as peças da mesma cor (abre mais rápido no celular, mas o app não identifica cada peça; em SKP com peças repetidas o arquivo fica maior)</span></label>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arSimp" style="flex:none" checked> <span>Simplificar para o celular (modelo pesado): no máximo <input id="arAlvo" type="number" min="0.2" max="50" step="0.5" value="2" style="width:64px;border:1px solid var(--linha2);border-radius:5px;padding:2px 4px"> milhões de triângulos por arquivo, mantendo as cores; se ainda passar, as peças menores ficam de fora</span></label>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arDividir" style="flex:none"> <span>Dividir em vários arquivos, um por área do modelo (todos com a mesma origem, para se encaixarem no app); sem simplificar, a área que passar do limite vira mais de um arquivo</span></label>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arCentro" style="flex:none" checked> <span>Centralizar na origem com a base no chão (a posição original fica gravada no arquivo)</span></label>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="arProps" style="flex:none"> <span>Gravar todas as propriedades do modelo em cada peça (arquivo maior)</span></label>
+  <p id="arInfo" role="status" style="font-size:12.5px;color:var(--suave)"></p>
+  <div class="acts"><button id="arGo" class="pri">Exportar</button><button onclick="this.closest('dialog').close()">Fechar</button></div>
 </dialog>
 <div id="dropHint"></div>
 <dialog id="replDlg" aria-labelledby="replH">

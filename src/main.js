@@ -15,8 +15,11 @@ import { writeMspdi } from './mspdiw.js';
 import { readPmxml, isPmxml } from './pmxml.js';
 import { parseCalendar, schedule, toMin, fromMin, levelStarts, resourceProfile } from './cpm.js';
 import { elementInfo, buildLinker } from './link.js';
-import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath } from './platform.js';
+import { isDesktop, pickFiles, readPath, saveBytes, relPath, joinPath, fbxCacheState, convertFbx, cacheSource, pickFolder, writePath } from './platform.js';
+import { pecaPorNomes, limpaNome } from './nomes.js';
+import { fonteArquivo, abrirIndice, grupoDoModelo, montarAreas, escolherAreas, perguntar } from './fvcload.js';
 import { exportVideo } from './video.js';
+import { mountPanelUi, preparePanels, drawPanels, panelsReady, getPanelState, setPanelState } from './vpanels.js';
 import { createGantt } from './gantt.js';
 import { elementQty, sumQty, QTY } from './qto.js';
 import { writeXlsx } from './xlsxw.js';
@@ -29,6 +32,7 @@ import { resourceTree, leavesOf, unitOf, TIPO, computeHisto, drawHisto, histoCsv
 import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, previewRule } from './rules.js';
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import { createBatcher } from './batch.js';
+import { createLod } from './lod.js';
 import { createAssistant } from './assist.js';
 import { calcCC, febre, zonaFebre, minPorDia } from './ccpm.js';
 import { checkSequence } from './seq.js';
@@ -38,6 +42,8 @@ import { buildKb } from './assistkb.js';
 import { patchXer, encode1252 } from './xerw.js';
 import { parseDxf, dxfPieces, coreExtent, fillGeometry, lineGeometry, polyArea } from './plan2d.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { exportAR, caixaAR, triItens } from './arexp.js';
+import { calcBanana, datasDasPecas, situacaoBanana, SIT, drawBanana, resumo as banResumo, bananaSheet, BASES as BAN_BASES, fmtPct as banPct } from './banana.js';
 import logoUrl from './assets/logo-fv.png';
 import conchaUrl from './assets/concha.png';
 
@@ -53,10 +59,12 @@ const camera = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
 camera.position.set(1000, 1000, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+controls.zoomToCursor = true; // a roda aproxima de onde o mouse aponta (obra grande: dá para chegar em qualquer canto)
 controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; // segurar a roda do mouse arrasta a vista (a roda continua dando zoom)
+let gravando = false; // vídeo sendo gravado (o laço da tela não desenha)
 let batchStale = true; // lotes de desenho precisam ser conferidos
 let dirty = true; // só redesenha quando algo muda (poupa a placa de vídeo e a bateria)
-controls.addEventListener('change', () => { dirty = true; });
+controls.addEventListener('change', () => { dirty = true; lod.moved(); });
 renderer.domElement.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // sem a rolagem automática do Windows no botão do meio
 // materiais iguais viram um só (o FBX cria um material por malha)
 const matCache = new Map();
@@ -77,6 +85,10 @@ const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); re
 const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const batcher = createBatcher(scene, root);
 batcher.enabled = jget('p4d-batch-v1', true);
+// quadro longo demais faz o Windows reiniciar a placa de vídeo e o 3D congela: avisa, volta a desenhar com orçamento menor
+renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); lod.perdeu(); status('A placa de vídeo reiniciou o 3D (quadro pesado demais). Retomando com menos detalhe por quadro…'); });
+renderer.domElement.addEventListener('webglcontextrestored', () => { batchStale = true; dirty = true; status('3D retomado'); });
+const lod = createLod(); // modelo pesado: peças pequenas somem enquanto a vista se move
 let look = { ...LOOK0, ...jget('p4d-look-v1', {}) };
 let profiles = new Map(jget('p4d-prof-v1', [])); // código da atividade -> id do perfil (sem registro = construção)
 let profDefs = normalizeProfiles(jget('p4d-profdefs-v1', null), look);
@@ -124,12 +136,13 @@ let montagem = jget('p4d-mont-v1', 'juntas'); // montagem dentro da atividade: '
 let lev = { on: false, limites: {}, ...jget('p4d-lev-v1', {}) }, levInfo = null; // nivelamento de recursos: limite por dia útil de cada recurso
 let statusDate = jget('p4d-status-v1', '') || ''; // data de status escolhida aqui ('' = a do arquivo)
 let baselines = jget('p4d-bases-v1', []), baseSel = jget('p4d-basesel-v1', '') || ''; // [{id, nome, criada, datas: {código: [início, fim] em minutos}}]
-let simMode = 'atual', cpmStart = 0, cpmItems = null;
+let simMode = 'atual', cpmStart = 0, cpmItems = null, cpmVer = 0;
+let ban = { base: 'plano', ...jget('p4d-ban-v1', {}) }, banRes = null, banKey = '', banHover = null; // curva banana
 function n1(v) { return v == null ? '—' : (Math.round(v * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1 }); }
 let sAnal = jget('p4d-sa-v1', null), saMap = null; // avaliação de qualidade do Schedule Analyzer (PDF lido)
 let cc = { corte: 50, metodo: '', plano: null, ...jget('p4d-cc-v1', {}) }, ccRes = null; // corrente crítica: parâmetros e plano gravado (pulmões e gráfico de febre) // janela 1: 'atual' | 'base' | 'real' | 'comparar' | 'p50' | 'p80' | 'p90'
 let simMode2 = 'real', split = false, vm = 'atual', probRes = jget('p4d-risk-v1', null), probMap = null; // janela 2, duas janelas, modo que está sendo pintado agora
-const VISTAS = { atual: 'Planejado (cronograma atual)', base: 'Linha de base', real: 'Realizado (avanço até a data de status)', comparar: 'Planejado x linha de base', p50: 'Probabilístico P50', p80: 'Probabilístico P80', p90: 'Probabilístico P90' };
+const VISTAS = { atual: 'Planejado (cronograma atual)', base: 'Linha de base', real: 'Realizado (avanço até a data de status)', comparar: 'Planejado x linha de base', p50: 'Probabilístico P50', p80: 'Probabilístico P80', p90: 'Probabilístico P90', cedo: 'Mais cedo possível', tarde: 'Mais tarde possível', rtarde: 'Realizado x mais cedo e mais tarde' };
 const saveProg = () => { jset('p4d-prog-v1', [...progEdits]); jset('p4d-status-v1', statusDate); jset('p4d-bases-v1', baselines); jset('p4d-basesel-v1', baseSel); };
 const curBase = () => baselines.find(b => b.id === baseSel) || null;
 
@@ -172,7 +185,7 @@ function runCpm() {
     levInfo = { atrasadas: L.starts.size, finish0, overload: L.overload };
   }
   for (const i of items) { const t = i.ref; t._cal = i.cal; t._as = i.actStart; t._ae = i.actEnd; t._es = i.es; t._ef = i.ef; t._dur = i.dur; t.edited = progEdits.has(t.code); t._lev = i.notBefore != null && i.notBefore > (i._es0 ?? -Infinity); t.start = fromMin(i.es); t.end = fromMin(i.ef); t.tf = i.tf; t.done = !!i.done; t.active = !!i.active; t.critical = !i.done && i.tf <= 0; t.calDay = 480; }
-  hVer++; if (histoOn) renderHList();
+  hVer++; cpmVer++; if (histoOn) renderHList();
   if (!cpmInfo) cpmInfo = { finish0: r.finish };
   cpmInfo.finish = r.finish; cpmInfo.loops = r.loops;
   $('proj').textContent = (xer.project ? '· ' + xer.project + ' ' : '') + '· término ' + fmt(fromMin(r.finish)) + (levInfo ? ' · nivelado' : '');
@@ -182,7 +195,8 @@ const status = s => { $('status').textContent = s; };
 const tick = () => new Promise(r => setTimeout(r, 30));
 
 function resize() {
-  dirty = true;
+  if (gravando) return; // o vídeo usa a tela no tamanho dele
+  dirty = true; lod?.limpou();
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
 }
@@ -196,6 +210,7 @@ async function loadFbx(file) {
   group.name = file.name;
   group.userData.mpu = (meta.unitScale || 1) / 100; // FBX guarda centímetros por unidade
   const byNode = new Map(), byGen = new Map();
+  let semProps = true; for (const r of meta.values()) if (Object.keys(r).length > 1) { semProps = false; break; }
   const pathOf = n => { const a = []; while (n && n !== group) { a.unshift(n.name); n = n.parent; } return a.join('/'); };
   group.traverse(o => {
     if (o.isLine || o.isPoints) { o.visible = false; return; }
@@ -203,6 +218,12 @@ async function loadFbx(file) {
     o.material = shareMat(o.material); o.userData.orig = o.material;
     // a peça é o ancestral mais próximo com tag; sem tag, o ancestral mais próximo que tenha propriedades (peça genérica)
     let n = o, el = null, gen = null;
+    if (semProps) { // FBX só com nomes: a peça e os dados dela saem da árvore de nomes (nomes.js)
+      const cad = [], idx = []; for (let x = o; x && x !== group; x = x.parent) { cad.push(x.ID !== undefined ? meta.get(x.ID)?._name ?? x.name : x.name); idx.push(x); }
+      const p = pecaPorNomes(cad, cad[cad.length - 1]);
+      if (p) { const en = idx[p.i]; el = byNode.get(en); if (!el) { el = { info: elementInfo(p.rec), meshes: [], file: file.name, props: p.rec, path: pathOf(en), area: limpaNome(cad[cad.length - 1]).nome }; byNode.set(en, el); elements.push(el); } }
+      n = null;
+    }
     while (n && n !== group) {
       if (byNode.has(n)) { el = byNode.get(n); break; }
       const rec = n.ID !== undefined ? meta.get(n.ID) : null;
@@ -226,6 +247,93 @@ async function loadFbx(file) {
   fit(); afterModelLoad(group);
   applySplits(file.name);
   relink();
+}
+
+// ---------- modelos pesados (FBX de centenas de MB a alguns GB) ----------
+// No desktop, o FBX grande não passa pela memória da janela: o programa (Rust) lê o arquivo em partes e
+// grava uma vez um cache compacto ao lado dele (MODELO.fbx.fvc); a janela lê o cache em blocos, só das áreas
+// escolhidas, com barra de progresso. No navegador dá para abrir o .fvc direto (gerado no desktop).
+const PERF = /[?&]perf\b/.test(location.search);
+const FBX_GRANDE = 150 * 1048576, FBX_NAV_MAX = 600 * 1048576, FVC_PERGUNTA = 4e6, FVC_PRE = 12e6; // bytes, bytes, triângulos, triângulos
+let fvcAreas = new Map(jget('p4d-fvc-areas-v1', [])); // arquivo -> nomes das áreas abertas (reabre igual)
+function fvcBar(v, max) { // barra de progresso ao lado da mensagem de status
+  let b = document.getElementById('fvcProg');
+  if (!b) { b = document.createElement('progress'); b.id = 'fvcProg'; b.style.cssText = 'width:160px;height:10px;margin-left:10px;vertical-align:middle'; $('status').after(b); }
+  if (v == null) { b.hidden = true; return; }
+  b.hidden = false; b.max = max || 1; b.value = Math.min(v, max || 1);
+}
+const cancelado = () => Object.assign(new Error('abertura cancelada'), { cancel: true });
+async function loadModelFbx(file) {
+  const fvc = /\.fvc$/i.test(file.name);
+  if (fvc || (isDesktop && file.path && file.size >= FBX_GRANDE)) return loadFbxCache(file);
+  const gb = (file.size / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  if (isDesktop && !file.path && file.size >= FBX_GRANDE) throw new Error(`modelo grande (${gb} GB): abra pelo botão Abrir modelos (em vez de arrastar), para o programa ler o arquivo em partes`);
+  if (!isDesktop && file.size >= FBX_NAV_MAX) {
+    const ok = await perguntar('Modelo muito grande para o navegador', `${file.name} tem ${gb} GB. No navegador ele precisa caber inteiro na memória da página, que costuma fechar acima de ~600 MB. Use o programa desktop (ele converte o FBX em partes para um cache compacto) ou abra aqui o .fvc gerado por ele.`, ['Tentar mesmo assim', 'Cancelar']);
+    if (ok !== 0) throw cancelado();
+  }
+  return loadFbx(file);
+}
+async function loadFbxCache(file) {
+  const fvc = /\.fvc$/i.test(file.name), nome = fvc ? file.name.replace(/\.fvc$/i, '') : file.name;
+  let fonte;
+  if (fvc) fonte = file.path ? cacheSource(file.path) : fonteArquivo(file);
+  else {
+    let st = await fbxCacheState(file.path);
+    if (!st.valido) {
+      const gb = (file.size / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+      const r = await perguntar('Modelo grande', `${file.name} tem ${gb} GB. Para abrir sem estourar a memória, o programa vai ler o FBX em partes e gravar uma única vez um cache compacto ao lado dele (${file.name}.fvc). Leva cerca de 15 a 30 segundos por GB; as próximas aberturas usam o cache e são rápidas. Se o FBX mudar, o cache é refeito sozinho.`, ['Converter e abrir', 'Cancelar']);
+      if (r !== 0) throw cancelado();
+      const FASE = { lendo: 'lendo a estrutura', geometria: 'convertendo a geometria', gravando: 'gravando o cache', pronto: 'pronto' };
+      const t = performance.now();
+      st = { cache: await convertFbx(file.path, (fase, feito, total) => { status(`Convertendo ${file.name}: ${FASE[fase] || fase}… ${total ? Math.round(feito / total * 100) : 0}%`); fvcBar(feito, total); }) };
+      farNote = (farNote ? farNote + ' · ' : '') + `cache criado em ${((performance.now() - t) / 1000).toFixed(0)} s`;
+    }
+    fonte = cacheSource(st.cache);
+  }
+  status(`Lendo ${nome}…`); fvcBar(0, 1);
+  try {
+    const ix = await abrirIndice(fonte);
+    const com = ix.areas.filter(a => a.malhas > 0);
+    const salvas = fvcAreas.get(nome);
+    let quer = salvas ? new Set(com.filter(a => salvas.includes(a.nome)).map(a => a.i)) : null;
+    if (!quer?.size) { // modelo enorme: já vem marcado só o que cabe com folga (~12 mi de triângulos); o resto abre depois
+      let soma = 0; const pre = new Set(com.filter(a => (soma += a.tri) <= FVC_PRE || a === com[0]).map(a => a.i));
+      quer = ix.triangulos > FVC_PERGUNTA && com.length > 1 ? await escolherAreas(ix, nome, pre) : new Set(com.map(a => a.i));
+    }
+    if (!quer) throw cancelado();
+    const group = grupoDoModelo(ix, nome);
+    root.add(group); files.push(nome);
+    group.userData.rot0 = group.rotation.clone(); { const pl = placements.get(nome); if (pl) applyPlace(group, pl); }
+    const T = (n, t) => { if (PERF) console.log('PERF', n, Math.round(performance.now() - t)); return performance.now(); };
+    let t = performance.now();
+    await fvcMontar(group, ix, fonte, quer); t = T('montar', t);
+    fit(); t = T('fit', t); afterModelLoad(group); t = T('after', t);
+    applySplits(nome); t = T('splits', t);
+    relink(); T('relink', t);
+    const tri = [...group.userData.fvc.areas].reduce((s, i) => s + ix.areas[i].tri, 0);
+    farNote = (farNote ? farNote + ' · ' : '') + `${nome}: ${group.userData.fvc.areas.size} de ${com.length} área(s), ${Math.round(tri).toLocaleString('pt-BR')} triângulos`;
+  } finally { fvcBar(null); }
+}
+async function fvcMontar(group, ix, fonte, quer) {
+  let ultimo = 0;
+  const els = await montarAreas(ix, fonte, group, { areas: quer, arquivo: group.name, elementInfo, shareMat,
+    progresso: (feito, total) => { fvcBar(feito, total); const agora = performance.now(); if (agora - ultimo > 250) { ultimo = agora; status(`Abrindo ${group.name}… ${total ? Math.round(feito / total * 100) : 100}%`); } } });
+  for (const el of els) elements.push(el);
+  fvcAreas.set(group.name, [...group.userData.fvc.areas].map(i => ix.areas[i].nome)); jset('p4d-fvc-areas-v1', [...fvcAreas]);
+  batchStale = true; dirty = true;
+}
+async function fvcMaisAreas() { // abre outras áreas de um modelo grande já aberto
+  const gs = root.children.filter(g => g.userData.fvc);
+  if (!gs.length) { status('Nenhum modelo grande aberto: as áreas existem nos FBX grandes abertos pelo cache (.fvc)'); return; }
+  const el = [...selected][0]; const g = gs.find(x => el && el.file === x.name) || gs[0];
+  const st = g.userData.fvc, faltam = st.ix.areas.filter(a => a.malhas > 0 && !st.areas.has(a.i));
+  if (!faltam.length) { status(`${g.name}: todas as áreas já estão abertas`); return; }
+  const quer = await escolherAreas(st.ix, g.name, new Set(), st.areas); if (!quer?.size) return;
+  try { await fvcMontar(g, st.ix, st.fonte, quer); } catch (err) { status('Erro ao abrir as áreas: ' + err.message); return; } finally { fvcBar(null); }
+  for (const e of elements) if (e.file === g.name) e.qty = null;
+  hVer++; relink(); fit(); paint();
+  status(`${g.name}: ${st.areas.size} área(s) abertas`);
 }
 
 // glTF/GLB e OBJ: objetos de canteiro (guindaste, andaime, contêiner). Cada objeto de primeiro nível vira uma peça.
@@ -542,12 +650,20 @@ function coreOf(meshes) {
   const cs = [], box = new THREE.Box3(), v = new THREE.Vector3(), boxes = [];
   for (const m of meshes) { // só a geometria da própria malha (setFromObject somaria os filhos, que no FBX podem ser outras peças)
     if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
-    box.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); if (!box.isEmpty()) { boxes.push(box.clone()); cs.push(box.getCenter(new THREE.Vector3())); } }
+    box.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld);
+    // caixa com NaN/infinito (geometria ou matriz ruim no arquivo) estragaria o enquadramento inteiro
+    if (!box.isEmpty() && isFinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z)) { boxes.push(box.clone()); cs.push(box.getCenter(new THREE.Vector3())); } }
   if (!cs.length) return null;
   const q = (ax, f) => { const a = cs.map(c => c[ax]).sort((x, y) => x - y); return a[Math.floor((a.length - 1) * f)]; };
   const lo = new THREE.Vector3(q('x', .05), q('y', .05), q('z', .05)), hi = new THREE.Vector3(q('x', .95), q('y', .95), q('z', .95));
   const core = new THREE.Box3();
   boxes.forEach((b, i) => { v.copy(cs[i]); if (v.x >= lo.x - 1 && v.y >= lo.y - 1 && v.z >= lo.z - 1 && v.x <= hi.x + 1 && v.y <= hi.y + 1 && v.z <= hi.z + 1) core.union(b); });
+  if (core.isEmpty()) return null;
+  // peça enorme com o centro no miolo (terreno, malha de topografia) não estica a vista: corta a caixa a
+  // meia largura do miolo (ou 2x o tamanho das peças maiores) para cada lado
+  const ds = boxes.map(b => b.getSize(v).length()).sort((x, y) => x - y), dMed = ds[Math.floor((ds.length - 1) * 0.9)];
+  const ext = hi.clone().sub(lo), m = Math.max(Math.max(ext.x, ext.y, ext.z) * 0.5, dMed * 2, 1);
+  core.intersect(new THREE.Box3(lo.clone().subScalar(m), hi.clone().addScalar(m)));
   return core.isEmpty() ? null : core;
 }
 let coreBox = null; // miolo do modelo, em coordenadas do grupo raiz (para a caixa de corte)
@@ -615,7 +731,7 @@ function relink() {
   tasksLinked = [...tm.values()].sort((a, b) => a.t.start - b.t.start);
   linkCount = new Map(tasksLinked.map(r => [r.t, r.els]));
   computeSeqRank();
-  computeAgg(); computeBaseEls(); computeProbEls(); applyBudget();
+  computeAgg(); computeBaseEls(); computeProbEls(); applyBudget(); banCalc(true);
   const allT = (xer?.tasks || []).filter(t => t.start && t.end);
   if (linked.length || allT.length) {
     // a simulação vai do início ao término do cronograma inteiro (não só das atividades com peças)
@@ -623,6 +739,7 @@ function relink() {
     for (const e of linked) { t0 = Math.min(t0, +e.start); t1 = Math.max(t1, +e.end); }
     for (const t of allT) { t0 = Math.min(t0, +t.start); t1 = Math.max(t1, +t.end); }
     for (const e of linked) if (e.bStart) { t0 = Math.min(t0, +e.bStart); t1 = Math.max(t1, +e.bEnd); }
+    for (const e of linked) if (e.lEnd) { t0 = Math.min(t0, +e.eStart); t1 = Math.max(t1, +e.lEnd); }
     for (const e of linked) if (e.prob?.p90) { t0 = Math.min(t0, +e.prob.p50[0]); t1 = Math.max(t1, +e.prob.p90[1]); }
     cur = cur > 0 ? Math.min(Math.max(cur, t0), t1) : t0; $('slider').disabled = $('play').disabled = false; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
   }
@@ -650,8 +767,10 @@ function updLegend() {
   if (rev) { $('legend').innerHTML = Object.entries(REV_CAT).filter(([k]) => revShow.has(k)).map(([, [t, c]]) => `<span><i style="background:${c}"></i>${t}</span>`).join(''); $('legend').hidden = false; return; }
   if (clashView) { $('legend').innerHTML = '<span><i style="background:#e11d2a"></i>Peça A</span><span><i style="background:#16a34a"></i>Peça B</span><span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Demais peças</span>'; return; }
   if (cprof.on && cLegend.length) { $('legend').innerHTML = `<b class="lgt">${esc(cprof.modo === 'calor' ? 'Mapa de calor: ' + (HEAT[cprof.calor]?.nome || '') : cprof.modo === 'filtros' ? 'Cor por filtro' : 'Cor por ' + (pieceFields().find(f => f.id === cprof.campo)?.label || 'propriedade'))}</b>` + cLegend.slice(0, 24).map(([n, c, k]) => `<span><i style="background:${c}"></i>${esc(n)} <small>${k}</small></span>`).join('') + (cLegend.length > 24 ? `<span>+${cLegend.length - 24}</span>` : ''); return; }
+  if (simMode === 'rtarde' && !split) { $('legend').innerHTML = '<b class="lgt">Realizado x mais cedo e mais tarde</b>' + Object.values(SIT).map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('') + '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>'; return; }
   $('legend').innerHTML = legendItems().map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('') +
     (simMode === 'comparar' || (split && simMode2 === 'comparar') ? '<span><i style="background:#06b6d4"></i>Adiantado em relação à linha de base</span><span><i style="background:#dc2626"></i>Atrasado</span>' : '') +
+    (simMode === 'rtarde' || (split && simMode2 === 'rtarde') ? Object.values(SIT).map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('') : '') +
     '<span><i style="background:#8a93ad55;border:1px solid #8a93ad"></i>Ainda não iniciado</span><span><i style="background:#a3a9b8"></i>Sem atividade vinculada</span>';
 }
 // materiais dos perfis: um por cor e transparência (arredondada), e cópias com plano de corte para o crescimento
@@ -697,7 +816,8 @@ const dataStatus = () => { const v = statusDate || xer?.dataDate; return v ? new
 // período da peça no modo em pintura (vm)
 function winOf(el) {
   if (vm === 'base' && curBase()) return seqWin(el, el.bStart ? [el.bStart, el.bEnd] : null);
-  if (vm === 'real') return el.rStart ? [el.rStart, el.rEnd] : null;
+  if (vm === 'real' || vm === 'rtarde') return el.rStart ? [el.rStart, el.rEnd] : null;
+  if (vm === 'cedo' || vm === 'tarde') { banCalc(); const k = vm === 'cedo' ? ['eStart', 'eEnd'] : ['lStart', 'lEnd']; return seqWin(el, el[k[0]] ? [el[k[0]], el[k[1]]] : null); }
   if (/^p\d+$/.test(vm)) return seqWin(el, el.prob?.[vm] || (el.start ? [el.start, el.end] : null));
   return seqWin(el, el.start ? [el.start, el.end] : null);
 }
@@ -727,12 +847,12 @@ function computeSeqRank() {
 }
 function stateOf(el) {
   if (!el.start) return 'unlinked';
-  if (vm === 'real') { if (!el.rStart || cur < el.rStart) return 'before'; return el.rEnd && cur > el.rEnd ? 'done' : 'doing'; }
+  if (vm === 'real' || vm === 'rtarde') { if (!el.rStart || cur < el.rStart) return 'before'; return el.rEnd && cur > el.rEnd ? 'done' : 'doing'; }
   const w = winOf(el); return w ? stAt(w[0], w[1]) : 'before';
 }
 // fração executada da peça na data (para crescimento e transições do perfil)
 function fracOf(el) {
-  if (vm === 'real') {
+  if (vm === 'real' || vm === 'rtarde') {
     if (!el.rStart) return 0;
     if (el.rEnd) return el.rEnd > el.rStart ? Math.min(1, Math.max(0, (cur - el.rStart) / (el.rEnd - el.rStart))) : 1;
     const sd = dataStatus(), k = (el.rPct || 0) / 100; // em andamento: chega ao % físico na data de status e para
@@ -744,6 +864,11 @@ function fracOf(el) {
 const RANK = { before: 0, doing: 1, done: 2 };
 // comparação com a linha de base na data da simulação: adiantada, atrasada ou no prazo
 function cmpOf(el) {
+  if (vm === 'rtarde') { // realizado x mais cedo e mais tarde possível (curva banana no modelo)
+    if (!el.lStart || !el.start) return '';
+    const r = RANK[stateOf(el)], w = (a, b) => { const x = seqWin(el, [a, b]); return RANK[stAt(x[0], x[1])]; };
+    return situacaoBanana(r, w(el.eStart, el.eEnd), w(el.lStart, el.lEnd));
+  }
   if (vm !== 'comparar' || !el.bStart || !el.start) return '';
   const d = RANK[stAt(el.start, el.end)] - RANK[stAt(el.bStart, el.bEnd)];
   return d > 0 ? 'ahead' : d < 0 ? 'late' : '';
@@ -754,10 +879,10 @@ function computeBaseEls() {
   for (const el of elements) { // realizado: datas reais das atividades ligadas
     el.rStart = el.rEnd = null; el.rPct = 0;
     const ts = el.tasksAll || []; if (!ts.length) continue;
-    const as = ts.map(t => dt(t.as)).filter(Boolean), ae = ts.map(t => dt(t.ae));
+    const as = ts.map(t => t._as != null ? fromMin(t._as) : dt(t.as)).filter(Boolean), ae = ts.map(t => t._ae != null ? fromMin(t._ae) : t._as !== undefined ? null : dt(t.ae)); // datas reais com o avanço editado aqui
     if (as.length) el.rStart = new Date(Math.min(...as));
     if (ae.every(Boolean)) el.rEnd = new Date(Math.max(...ae));
-    el.rPct = ts.reduce((a, t) => a + (t.ae ? 100 : t.pctEff || 0), 0) / ts.length;
+    el.rPct = ts.reduce((a, t) => a + ((t._ae ?? (t._as === undefined ? t.ae : null)) != null ? 100 : t.pctEff || 0), 0) / ts.length;
     if (el.rPct > 0 && !el.rStart) el.rStart = dt(ts[0].start); // tem avanço mas o arquivo não traz início real
   }
   for (const el of elements) {
@@ -769,6 +894,7 @@ function computeBaseEls() {
   }
 }
 let needApply = true, appliedMode = null;
+const CMPMAT = { ahead: M.ahead, late: M.late, ...Object.fromEntries(Object.entries(SIT).map(([k, [, c]]) => [k, new THREE.MeshLambertMaterial({ color: c })])) };
 function applyMode(mode) {
   vm = mode; appliedMode = mode; needApply = false; batchStale = true;
   const ghost = $('ghost').checked;
@@ -779,8 +905,7 @@ function applyMode(mode) {
     let mat = m.userData.orig, vis = true;
     const cp = el ? cmpOf(el) : '';
     if (selected.has(el)) mat = M.sel;
-    else if (cp === 'ahead') mat = M.ahead;
-    else if (cp === 'late') mat = M.late;
+    else if (cp) mat = CMPMAT[cp];
     else if (st === 'unlinked' && (el?.prim || el?._len2 !== undefined)) mat = m.userData.orig; // objeto criado ou desenho 2D ainda sem atividade: fica com a cor dele
     else if (st === 'unlinked' || (!el && xer)) { if (unlinkedLook === 'orig') mat = m.userData.orig; else if (unlinkedLook === 'oculto') vis = false; else mat = M.unlinked; }
     else if (el && el.start && st !== 'orig') [mat, vis] = lookAt(el, m, profDef(profOf(el)), st);
@@ -815,6 +940,7 @@ function paint() {
   if (cprof.on) computeColorMap(); else if (fHide.size || fGhost.size) { fHide = new Set(); fGhost = new Set(); }
   applyObjMotion(); updPartPlanes();
   if (histoOn) drawHistoNow();
+  if (bottomTab === 'ban') drawBananaNow();
   needApply = true;
   const hs = hudStats(simMode);
   const lk = hs.lk;
@@ -1413,9 +1539,9 @@ async function handle(list) {
     try { runCpm(); } catch (err) { console.error(err); status('Não foi possível calcular o caminho crítico: ' + err.message); }
     updBaseUi();
   }
-  for (const f of arr.filter(f => /\.(fbx|ifc|glb|gltf|obj|skp|dxf|pdf|png|jpe?g)$/i.test(f.name))) {
-    if (files.includes(f.name)) { status(`${f.name} já está aberto`); continue; }
-    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj|skp)$/i.test(f.name) ? loadMesh(f) : /\.(dxf|pdf|png|jpe?g)$/i.test(f.name) ? load2d(f) : loadFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(`Erro ao ler ${f.name}: ${err.message}`); return; }
+  for (const f of arr.filter(f => /\.(fbx|fvc|ifc|glb|gltf|obj|skp|dxf|pdf|png|jpe?g)$/i.test(f.name))) {
+    if (files.includes(f.name.replace(/\.fvc$/i, ''))) { status(`${f.name} já está aberto`); continue; }
+    try { await (/\.ifc$/i.test(f.name) ? loadIfc(f) : /\.(glb|gltf|obj|skp)$/i.test(f.name) ? loadMesh(f) : /\.(dxf|pdf|png|jpe?g)$/i.test(f.name) ? load2d(f) : loadModelFbx(f)); loaded.models.push({ name: f.name, path: f.path || null }); } catch (err) { status(err.cancel ? 'Abertura cancelada' : `Erro ao ler ${f.name}: ${err.message}`); return; }
   }
   buildPrims(); relink();
   status(mppMsg || `${files.length} modelo(s)${xer ? ', cronograma com ' + xer.tasks.length + ' atividades' : ''}` + (farNote ? ' · ' + farNote : '')); farNote = '';
@@ -1423,7 +1549,7 @@ async function handle(list) {
 $('fFbx').onchange = e => handle(e.target.files);
 if (isDesktop) { // no desktop usa a janela nativa, que dá o caminho do arquivo (para reabrir o projeto depois)
   document.body.classList.add('desktop');
-  $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'ifc', 'skp', 'glb', 'gltf', 'obj', 'dxf', 'pdf', 'png', 'jpg', 'jpeg'], true)); };
+  $('fFbx').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir modelos', 'Modelos 3D', ['fbx', 'fvc', 'ifc', 'skp', 'glb', 'gltf', 'obj', 'dxf', 'pdf', 'png', 'jpg', 'jpeg'], true)); };
   $('fXer').onclick = async e => { e.preventDefault(); handle(await pickFiles('Abrir cronograma', 'Cronograma', ['xer', 'xml'], false)); };
   $('fPrj').onclick = async e => { e.preventDefault(); const [f] = await pickFiles('Abrir projeto', 'Projeto FV Planner 4D', ['p4d', 'json'], false); if (f) openProject(f); };
 }
@@ -1436,7 +1562,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, montagem, ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, paineisVideo: getPanelState(), pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, montagem, ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1464,6 +1590,7 @@ async function openProject(file) {
   progEdits = new Map(p.avanco || []); statusDate = p.dataStatus || ''; baselines = p.linhasDeBase || []; baseSel = p.linhaDeBaseAtiva || ''; saveProg(); updBaseUi();
   if (p.orcamento !== undefined) { budget = p.orcamento; saveBudget(); }
   if (p.objetosCriados) { for (const id of prims.keys()) { const g = root.children.find(x => x.name === 'obj:' + id); if (g) { root.remove(g); const el = elements.find(e => e.file === g.name); if (el) elements.splice(elements.indexOf(el), 1); } } prims = new Map(p.objetosCriados); savePrims(); }
+  if (p.paineisVideo) setPanelState(p.paineisVideo);
   if (p.animacao) { anim = { keys: p.animacao.keys || [] }; saveAnim(); animSel = -1; }
   if (Array.isArray(p.colunas)) { ganttCols = p.colunas; saveCols(); applyCols(); }
   if (Array.isArray(p.filtros)) userFilters = p.filtros;
@@ -1524,6 +1651,45 @@ function openVideo() {
   $('vidAnim').disabled = !ok; $('vidAnim').checked = ok;
   $('vidAnim').nextElementSibling.textContent = ok ? `Seguir o roteiro da animação (${anim.keys.length} quadros-chave, ${secTxt(animDur(anim))})` : 'Seguir o roteiro da animação (monte o roteiro na aba Animação, com 2 quadros-chave ou mais)';
   updVidUi(); $('vidDlg').showModal();
+  vidPrevBuild();
+}
+// painéis do vídeo (src/vpanels.js): dados do projeto num formato neutro, calculados uma vez por vídeo
+function vidPanelData() {
+  const b = curBase(), ds = dataStatus(), lk = elements.filter(e => e.start);
+  const w = t => taskCost.get(t.code) || Math.max(1, (t.durTotal ?? t.dur0 ?? t._dur ?? 480));
+  const tarefas = xer.tasks.filter(t => t.start && t.end).map(t => {
+    const bd = b?.datas[t.code], durH = Math.max(1, (t.durTotal || t._dur || 480) / 60);
+    const rec = (t.rsrc || []).filter(a => a.plan > 0).map(a => {
+      const r = xer.resources.get(a.r), un = unitOf(r);
+      return { nome: (r?.name && !/^\d+$/.test(r.name) ? r.name : r?.short || r?.name) || a.r, un, taxa: a.plan / Math.max(1 / 8, durH / 8), pessoas: r?.type === 'labor' && un === 'h' ? a.plan / durH : 0 };
+    });
+    return { nome: t.name, codigo: t.code, s: +t.start, e: +t.end, bs: bd ? +fromMin(bd[0]) : null, be: bd ? +fromMin(bd[1]) : null, pct: t.pctEff || 0, w: w(t), marco: /Mile/i.test(t.type || ''), crit: !!t.critical, ligada: linkCount.has(t), rec };
+  });
+  let histo = null;
+  if (hNodes()?.roots.length) {
+    if (!hNodes().nodes.get(hSel)) renderHList();
+    const H = histoData();
+    if (H) histo = { nome: H.name, un: H.unit, tipo: H.kind, B: H.B.map(p => ({ s: +fromMin(p.s), e: +fromMin(p.e), act: p.act, rem: p.rem, base: $('hBase').checked ? p.base : 0 })) };
+  }
+  const fv = [];
+  if (fvCustos) { const v = Object.values(fvCustos.ativ), sm = k => v.reduce((a, r) => a + (r[k] || 0), 0), ev = sm('ev'), ac = sm('ac'), pv = sm('pv'); fv.push(['CPI · FV Custos', n2(ac ? ev / ac : null)], ['SPI · FV Custos', n2(pv ? ev / pv : null)]); }
+  if (probRes?.prazo) fv.push(['P80 · FV Riscos', dd(isoDate(probRes.prazo.p80))]);
+  if (probRes?.capex?.p80) fv.push(['CAPEX P80 · FV Riscos', brlK(probRes.capex.p80)]);
+  try { if (ccPlanoValido()) { const r = ccCalcular(); if (r?.febre) fv.push(['Pulmão consumido', Math.round(r.febre.consumo * 100) + '%']); } } catch { /* sem corrente crítica */ }
+  if (sAnal) fv.push(['Schedule Analyzer', `${n1(sAnal.nota)}${sAnal.saude ? ' · ' + sAnal.saude : ''}`]);
+  const construido = () => hudStats(simMode).pc / 100; // na data do quadro, pela vista da janela 1 (igual ao painel da vista 3D)
+  const fim = xer.tasks.reduce((m, t) => t.end && +t.end > m ? +t.end : m, 0);
+  return { titulo: xer.project || loaded.schedule?.name || '', t0, t1, status: ds ? +ds : null, tarefas, histo, fv, construido, termino: fim || null };
+}
+let vidUi = null, vidPrev = null;
+async function vidPrevBuild() {
+  if (!vidUi) vidUi = mountPanelUi($('vidPan'), () => vidPrev);
+  await panelsReady();
+  const W = 960, H = 540, pr = renderer.getPixelRatio(), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  renderer.setPixelRatio(1); renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix();
+  try { drawComposite(cv.getContext('2d'), W, H, undefined, { previa: true }); } finally { renderer.setPixelRatio(pr); resize(); paint(); }
+  let P = null; try { P = preparePanels(vidPanelData()); } catch (err) { console.error(err); }
+  vidPrev = { img: cv, P, cur, fvLogo: logoImg }; vidUi.refresh();
 }
 function updVidUi() { const a = $('vidAnim').checked; $('vidLen').disabled = a; $('vidInfo').textContent = a ? 'O vídeo segue o roteiro: câmera, data da obra e legenda de cada quadro-chave, com transições entre eles.' : 'O vídeo usa a vista atual da câmera e vai do início ao fim das atividades com peças, com a data na tela.'; }
 $('vidAnim').onchange = updVidUi;
@@ -1533,14 +1699,16 @@ $('vidGo').onclick = async () => {
   const go = $('vidGo'); go.disabled = true; vidCancel = false; setPlaying(false); stopAnimPreview();
   const useAnim = $('vidAnim').checked && anim.keys.length >= 2;
   const saved = { cur, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), cam: camera.position.clone(), alvo: controls.target.clone() };
-  renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  let PD = null; try { await panelsReady(); PD = preparePanels(vidPanelData()); } catch (err) { console.error(err); }
+  const over = { piso: 24, /* peças com menos de ~1 px de raio não entram no vídeo */ draw: (c, W, H, u) => drawPanels(c, W, H, u, PD, cur, logoImg) };
+  renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); gravando = true;
   try {
     const r = await exportVideo({
       width: w, height: h, fps, frames: (useAnim ? Math.max(1, Math.round(animDur(anim) * fps)) : secs * fps), isCancelled: () => vidCancel,
       onProgress: f => { $('vidProg').value = f; $('vidMsg').textContent = `Gerando… ${Math.round(f * 100)}%`; },
       drawFrame: (i, n, ctx) => {
         if (useAnim) applyAnimAt(i / fps); else cur = t0 + (t1 - t0) * i / Math.max(1, n - 1);
-        drawComposite(ctx, w, h, i / Math.max(1, n - 1));
+        drawComposite(ctx, w, h, i / Math.max(1, n - 1), over);
       }
     });
     if (r) {
@@ -1549,7 +1717,7 @@ $('vidGo').onclick = async () => {
       $('vidMsg').textContent = path ? `Vídeo salvo: ${path.split(/[\\/]/).pop()} (${(r.bytes.length / 1e6).toFixed(1)} MB)` : 'Cancelado';
     } else $('vidMsg').textContent = 'Cancelado';
   } catch (err) { console.error(err); $('vidMsg').textContent = 'Erro: ' + err.message; }
-  animCap = ''; renderer.setPixelRatio(saved.pr); resize(); cur = saved.cur; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
+  gravando = false; animCap = ''; renderer.setPixelRatio(saved.pr); resize(); cur = saved.cur; $('slider').value = (cur - t0) / (t1 - t0 || 1) * 1000;
   if (useAnim) { camera.position.copy(saved.cam); controls.target.copy(saved.alvo); controls.update(); }
   paint();
   go.disabled = false;
@@ -1709,8 +1877,42 @@ function setPlaying(on) {
 const setCur = t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1); $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint(); };
 // ---------- quadro composto (imagem e vídeo): vista 3D + data, avanço, legenda, logo e medidas ----------
 // desenha a cena: uma janela, ou duas lado a lado com a mesma câmera e modos diferentes
+const _lodV = new THREE.Vector2();
 function drawScene() { // lotes (BatchedMesh) desenham as peças em poucas chamadas; as malhas voltam logo depois
-  try { batcher.begin(batchStale); batchStale = false; renderer.render(scene, camera); } finally { batcher.end(); }
+  if (capt) { drawCaptura(); return; }
+  const ref = lod.refinando && batcher.enabled, esc = [];
+  try {
+    batcher.begin(batchStale); batchStale = false;
+    lod.report(batcher.cull(camera, renderer.getSize(_lodV).y, lod.orcamento, ref ? lod.teto : 64));
+    if (ref) { // passada que completa o quadro: só as peças menores, por cima do que já está na tela
+      for (const o of scene.children) if (o.visible && o !== batcher.holder && !o.isLight) { o.visible = false; esc.push(o); }
+      renderer.autoClear = false;
+    }
+    renderer.render(scene, camera);
+  } finally { renderer.autoClear = true; for (const o of esc) o.visible = true; batcher.end(); }
+}
+// Imagem e vídeo: o quadro sai completo já na primeira vez, mas em passadas curtas (nenhuma longa o bastante
+// para o Windows reiniciar a placa de vídeo num modelo pesado). capt.piso deixa de fora as peças minúsculas;
+// capt.previa faz só a primeira passada. Modelo leve cabe numa passada e sai como sempre.
+let capt = null; // captura em andamento
+function drawCaptura() {
+  const H = renderer.getSize(_lodV).y, gl = renderer.getContext();
+  let teto = 64;
+  for (let n = 0; ; n++) {
+    const esc = [];
+    let r;
+    try {
+      batcher.begin(batchStale); batchStale = false;
+      r = batcher.cull(camera, H, lod.passada, teto, capt.piso || 0);
+      if (n) {
+        for (const o of scene.children) if (o.visible && o !== batcher.holder && !o.isLight) { o.visible = false; esc.push(o); }
+        renderer.autoClear = false;
+      }
+      renderer.render(scene, camera);
+    } finally { renderer.autoClear = true; for (const o of esc) o.visible = true; batcher.end(); }
+    if (!(r.faltam > 0) || capt.previa || r.corte >= teto) break;
+    teto = r.corte; gl.finish(); // espera a placa terminar antes da próxima passada
+  }
 }
 function renderFrame() {
   const sz = renderer.getSize(new THREE.Vector2()), W = sz.x, H = sz.y;
@@ -1724,10 +1926,10 @@ function renderFrame() {
   [simMode, simMode2].forEach((m, i) => { applyMode(m); renderer.setViewport(i * hw, 0, hw, H); renderer.setScissor(i * hw, 0, hw, H); drawScene(); });
   renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); needApply = true;
 }
-function drawComposite(ctx, w, h, progress) {
+function drawComposite(ctx, w, h, progress, over) { // over: { draw(ctx, w, h, u) } troca a logo fixa pelos painéis do vídeo
   const keep = selected; selected = new Set(); // a seleção (amarela) não entra na imagem nem no vídeo
-  paint(); controls.update(); renderFrame();
-  selected = keep;
+  capt = { piso: over?.piso, previa: over?.previa };
+  try { paint(); controls.update(); renderFrame(); } finally { capt = null; selected = keep; lod.limpou(); }
   { const gr = ctx.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#f9fafc'); gr.addColorStop(1, '#e9ecf2'); ctx.fillStyle = gr; ctx.fillRect(0, 0, w, h); }
   ctx.drawImage(renderer.domElement, 0, 0, w, h);
   const u = Math.sqrt(w * h / (1280 * 720)), F = (px, wt = '') => `${wt} ${px * u}px "Segoe UI", system-ui, sans-serif`, lk = elements.filter(e => e.start);
@@ -1739,21 +1941,30 @@ function drawComposite(ctx, w, h, progress) {
     ctx.fillStyle = '#fff'; ctx.fillText(t, x - tw / 2, y + 5 * u);
   }
   if (xer && lk.length) {
-    const done = lk.filter(e => cur > e.end).length, title = xer.project || loaded.schedule?.name || '';
+    const pc = hudStats(simMode).pc, title = xer.project || loaded.schedule?.name || '';
     ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(24 * u, 24 * u, 430 * u, 104 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(24 * u, 24 * u, 6 * u, 104 * u);
     ctx.fillStyle = '#0b0b0f'; ctx.font = F(34, 600); ctx.fillText(fmt(new Date(cur)), 44 * u, 70 * u);
     ctx.font = F(18); ctx.fillStyle = '#5a6072';
-    ctx.fillText(`${Math.round(done / lk.length * 100)}% construído · ${title}`.slice(0, 48), 44 * u, 104 * u);
+    ctx.fillText(`${pc}% construído · ${title}`.slice(0, 48), 44 * u, 104 * u);
     let x = 24 * u; ctx.font = F(16);
-    const items = legendItems().map(([n, c]) => [n.replace(' em execução', ''), c]);
+    const usa = m => simMode === m || (split && simMode2 === m);
+    const items = simMode === 'rtarde' && !split ? [] : legendItems().map(([n, c]) => [n.replace(' em execução', ''), c]);
+    if (usa('comparar')) items.push(['Adiantado', '#06b6d4'], ['Atrasado', '#dc2626']);
+    if (usa('rtarde')) items.push(...Object.values(SIT));
     for (const [nm, c] of items) { ctx.fillStyle = c; ctx.fillRect(x, h - 40 * u, 14 * u, 14 * u); ctx.fillStyle = '#0b0b0f'; ctx.fillText(nm, x + 20 * u, h - 28 * u); x += ctx.measureText(nm).width + 48 * u; }
   }
+  if (split && xer && lk.length) [simMode, simMode2].forEach((m, i) => { // nome e avanço de cada janela
+    const t = `${VISTAS[m]} · ${hudStats(m).pc}% construído`; ctx.font = F(15, 600);
+    const tw = Math.min(ctx.measureText(t).width, w / 2 - 40 * u), x = w / 4 + i * w / 2 - tw / 2;
+    ctx.fillStyle = 'rgba(38,38,42,.85)'; ctx.fillRect(x - 10 * u, h - 74 * u, tw + 20 * u, 26 * u); ctx.fillStyle = '#fff'; ctx.fillText(t, x, h - 56 * u, tw);
+  });
   if (animCap) { // legenda do roteiro da animação
     ctx.font = F(26, 600); const tw = Math.min(ctx.measureText(animCap).width, w * 0.8), bx = (w - tw) / 2 - 18 * u, by = h - 120 * u;
     ctx.fillStyle = 'rgba(38,38,42,.85)'; ctx.fillRect(bx, by, tw + 36 * u, 46 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(bx, by, 5 * u, 46 * u);
     ctx.fillStyle = '#fff'; ctx.fillText(animCap, bx + 18 * u, by + 32 * u, w * 0.8);
   }
   if (progress !== undefined) { ctx.fillStyle = '#d6dcf0'; ctx.fillRect(0, h - 8 * u, w, 8 * u); ctx.fillStyle = '#EC008B'; ctx.fillRect(0, h - 8 * u, w * progress, 8 * u); }
+  if (over) { over.draw?.(ctx, w, h, u); return; }
   if (logoImg.complete && logoImg.naturalWidth) { const lh = 52 * u, lw = lh * logoImg.naturalWidth / logoImg.naturalHeight; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(w - lw - 44 * u, 24 * u, lw + 20 * u, lh + 16 * u); ctx.drawImage(logoImg, w - lw - 34 * u, 32 * u, lw, lh); }
 }
 async function exportImage() {
@@ -1770,6 +1981,154 @@ async function exportImage() {
   try { const path = await saveBytes(`vista-4d-${d}.png`, bytes, 'Imagem PNG', ['png']); status(path ? `Imagem salva: ${path.split(/[\\/]/).pop()}` : 'Exportação cancelada'); }
   catch (err) { status('Erro ao salvar a imagem: ' + err.message); }
 }
+
+// ---------- exportar para realidade aumentada (FV AR): GLB/USDZ do construído ou do mapa de calor ----------
+const arOpt = { conteudo: 'construido', base: 'data', exec: false, semAtiv: false, cores: 'orig', calor: 'avanco', fmt: 'glb', draco: true, juntar: false, centro: true, props: false, simp: true, alvo: 2, dividir: false, ...jget('p4d-ar-v1', {}) };
+const isoDia = d => { if (!d) return null; const x = new Date(d); return isNaN(x) ? null : `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const is2d = el => { let o = el.meshes[0]; while (o && o.parent !== root) o = o.parent; return !!o?.userData.flat2d; };
+function openAR(calor) {
+  if (!elements.length) { status('Abra um modelo antes de exportar para AR'); return; }
+  $('arCalor').innerHTML = Object.entries(HEAT).map(([k, h]) => `<option value="${k}">${esc(h.nome)}</option>`).join('');
+  if (calor) { arOpt.cores = 'calor'; if (cprof.on && cprof.modo === 'calor' && HEAT[cprof.calor]) arOpt.calor = cprof.calor; }
+  $('arConteudo').value = arOpt.conteudo; $('arBase').value = arOpt.base; $('arExec').checked = arOpt.exec; $('arSemAtiv').checked = arOpt.semAtiv;
+  $('arCores').value = arOpt.cores; $('arCalor').value = HEAT[arOpt.calor] ? arOpt.calor : 'avanco'; $('arFmt').value = arOpt.fmt;
+  $('arJuntar').checked = arOpt.juntar; $('arDraco').checked = arOpt.draco; $('arCentro').checked = arOpt.centro; $('arProps').checked = arOpt.props;
+  $('arSimp').checked = arOpt.simp; $('arAlvo').value = arOpt.alvo; $('arDividir').checked = arOpt.dividir;
+  updAR(); $('arDlg').showModal();
+}
+function readAR() {
+  Object.assign(arOpt, { conteudo: $('arConteudo').value, base: $('arBase').value, exec: $('arExec').checked, semAtiv: $('arSemAtiv').checked, cores: $('arCores').value, calor: $('arCalor').value, fmt: $('arFmt').value, draco: $('arDraco').checked, juntar: $('arJuntar').checked, centro: $('arCentro').checked, props: $('arProps').checked, simp: $('arSimp').checked, alvo: Math.min(50, Math.max(0.2, +$('arAlvo').value || 2)), dividir: $('arDividir').checked });
+  jset('p4d-ar-v1', arOpt);
+}
+function updAR() {
+  readAR();
+  const c = arOpt.conteudo === 'construido';
+  $('arBaseL').hidden = !c; $('arExecL').hidden = !c; $('arCalorL').hidden = arOpt.cores !== 'calor'; $('arDracoL').hidden = arOpt.fmt !== 'glb';
+  $('arBase').options[0].text = `a simulação na data atual (${xer && t1 > t0 ? fmt(new Date(cur)) : 'sem cronograma'} · ${VISTAS[simMode]})`;
+  let msg = '';
+  if (c && arOpt.base === 'data' && !xer) msg = 'Abra o cronograma para saber o que já está construído na data, ou use o avanço medido peça a peça. ';
+  if (c && arOpt.base === 'medido' && !medicao.size) msg = 'Nenhuma peça medida ainda (Planejamento › Avanço pelo modelo). ';
+  if (arOpt.cores === 'calor') { const m = HEAT[arOpt.calor]?.precisa?.(); if (m) msg += m + '. '; }
+  const sel = arPick();
+  const tri = sel.reduce((a, x) => a + x.parts.reduce((b, p) => b + triOf(p.mesh.geometry), 0), 0);
+  const lim = arOpt.alvo * 1e6;
+  let dica = '';
+  if (arOpt.dividir) { const ar = new Map(); for (const x of sel) { const k = x.el.area || x.el.file; ar.set(k, (ar.get(k) || 0) + x.parts.reduce((b, p) => b + triOf(p.mesh.geometry), 0)); } const n = [...ar.values()].reduce((a, t) => a + (arOpt.simp ? 1 : Math.max(1, Math.ceil(t / lim))), 0); dica = `. Vai gerar ${n} arquivo(s), um por área${arOpt.simp ? ', cada um com no máximo ' + arOpt.alvo.toLocaleString('pt-BR') + ' mi de triângulos' : ''}`; }
+  else if (tri > lim) dica = arOpt.simp ? `. Vai ser simplificado para ${arOpt.alvo.toLocaleString('pt-BR')} mi de triângulos (as cores ficam)` : '. Acima de 2 milhões de triângulos o FV AR simplifica o modelo no celular, mantendo as cores de cada material';
+  $('arInfo').textContent = msg + `${sel.length.toLocaleString('pt-BR')} peça(s) · ${Math.round(tri).toLocaleString('pt-BR')} triângulos` + dica + '.';
+  $('arGo').disabled = !sel.length;
+}
+const triOf = g => (g.index ? g.index.count : g.getAttribute('position')?.count || 0) / 3;
+// peças que entram e, de cada uma, as malhas (com a situação na data)
+function arPick() {
+  if (needApply || appliedMode !== simMode) applyMode(simMode);
+  const keep = vm; vm = simMode;
+  const out = [];
+  for (const el of elements) {
+    if (!el.meshes.length || is2d(el)) continue;
+    const st = !el.start ? 'unlinked' : stateOf(el), med = medicao.get(keyOf(el))?.pct;
+    let ok;
+    if (arOpt.conteudo === 'tela') ok = el.meshes.some(m => m.visible);
+    else {
+      if (hidden.has(el) || fHide.has(el) || (isolated && !isolated.has(el))) continue;
+      if (arOpt.conteudo === 'tudo') ok = true;
+      else if (arOpt.base === 'medido') ok = med != null ? med >= 99.5 || (arOpt.exec && med > 0) : !el.start && arOpt.semAtiv;
+      else ok = st === 'done' || (arOpt.exec && st === 'doing') || (st === 'unlinked' && arOpt.semAtiv);
+    }
+    if (!ok) continue;
+    const parts = el.meshes.filter(m => arOpt.conteudo !== 'tela' || m.visible).map(m => ({ mesh: m }));
+    if (parts.length) out.push({ el, st, med, parts });
+  }
+  vm = keep; return out;
+}
+async function exportAR3d() {
+  readAR();
+  const sel = arPick(); if (!sel.length) { status('Nenhuma peça para exportar com essas opções'); return; }
+  $('arGo').disabled = true; $('arInfo').textContent = 'Preparando o arquivo…'; await tick();
+  // cores do mapa de calor sem mexer no que está na tela
+  let heat = null, heatLeg = [];
+  if (arOpt.cores === 'calor') {
+    const keepP = cprof, keepM = cMap, keepL = cLegend;
+    cprof = { ...cprof, on: true, modo: 'calor', calor: arOpt.calor }; computeColorMap(); heat = cMap; heatLeg = cLegend;
+    cprof = keepP; cMap = keepM; cLegend = keepL;
+  }
+  const H = HEAT[arOpt.calor], faixaDe = cor => heatLeg.find(l => l[1] === cor)?.[0] || '';
+  const SIT_COR = { 'construída': '#16a34a', 'em execução': '#f59e0b', 'não iniciada': '#94a3b8@0.3', 'sem atividade': '#c3c7d0' }; // não iniciada transparente (BLEND)
+  const SIT = { done: 'construída', doing: 'em execução', before: 'não iniciada', unlinked: 'sem atividade' };
+  const itens = sel.map(({ el, st, med, parts }) => {
+    const ts = el.tasksAll || (el.task ? [el.task] : []), t = el.task || ts[0];
+    const x = { id: keyOf(el), nome: el.info.name || '', tag: el.info.tag || '', guid: el.info.guid || '', disciplina: el.info.disc || '', tipo: el.info.type || '', arquivo: el.file || '',
+      situacao: arOpt.base === 'medido' && arOpt.conteudo === 'construido' && med != null ? (med >= 99.5 ? 'construída' : med > 0 ? 'em execução' : 'não iniciada') : SIT[st] || '' };
+    if (t) Object.assign(x, { atividade: t.code, atividadeNome: t.name, inicio: isoDia(el.start), termino: isoDia(el.end), inicioReal: isoDia(el.rStart), terminoReal: isoDia(el.rEnd), avancoAtividade: Math.round((t.pctEff ?? t.pct ?? 0) * 10) / 10, critica: !!t.critical });
+    if (ts.length > 1) x.atividades = ts.map(a => a.code);
+    if (med != null) x.avancoMedido = med;
+    if (heat) {
+      const c = heat.get(el), v = H.porPeca ? H.val(el) : t ? H.val(t) : null;
+      x.mapaDeCalor = { indicador: H.nome, valor: v == null || !isFinite(v) ? null : Math.round(v * 100) / 100, faixa: c ? faixaDe(c) : 'sem valor', cor: c || '#c3c7d0' };
+    }
+    for (const k in x) if (x[k] === '' || x[k] == null) delete x[k]; // campos vazios não vão (o arquivo fica menor)
+    if (arOpt.props) x.propriedades = Object.fromEntries(Object.entries(el.props || {}).filter(([k, v]) => !k.startsWith('_') && v != null && typeof v !== 'object'));
+    const sc = SIT_COR[x.situacao] || SIT_COR['sem atividade'];
+    const cor = m => arOpt.cores === 'calor' ? (heat.get(el) || '#c3c7d0') : arOpt.cores === 'situacao' ? sc : arOpt.cores === 'tela' ? m.material : m.userData.orig || m.material;
+    const corNome = arOpt.cores === 'calor' ? (heat.get(el) ? faixaDe(heat.get(el)) : 'sem valor') : arOpt.cores === 'situacao' ? x.situacao || 'sem atividade' : '';
+    return { area: el.area || el.file || 'modelo', nome: el.info.tag && el.info.name && !el.info.name.includes(el.info.tag) ? `${el.info.tag} ${el.info.name}` : el.info.name || el.info.tag || 'peça', extras: x, partes: parts.map(p => ({ mesh: p.mesh, cor: cor(p.mesh), corNome })) };
+  });
+  const CONT = { construido: arOpt.base === 'medido' ? 'construído (avanço medido por peça)' : 'construído na data da simulação', tudo: 'modelo inteiro', tela: 'como está na tela' };
+  const extras = { programa: 'FV Planner 4D', versao: document.querySelector('.rb-title small')?.textContent || '', projeto: xer?.project || files[0] || 'Modelo', arquivos: [...files],
+    gerado: new Date().toISOString(), dataSimulacao: xer && t1 > t0 ? isoDia(cur) : null, vista: VISTAS[simMode], conteudo: CONT[arOpt.conteudo] + (arOpt.conteudo === 'construido' && arOpt.exec ? ' + em execução' : ''),
+    cores: arOpt.cores === 'calor' ? 'mapa de calor' : arOpt.cores === 'situacao' ? 'situação' : arOpt.cores === 'tela' ? 'como na tela' : 'originais', compressao: arOpt.fmt === 'glb' && arOpt.draco ? 'KHR_draco_mesh_compression' : 'nenhuma' };
+  if (arOpt.cores === 'situacao') extras.legendaSituacao = Object.entries(SIT_COR).map(([s, c]) => ({ situacao: s, cor: c.split('@')[0], opacidade: c.includes('@') ? +c.split('@')[1] : 1, pecas: itens.filter(i => (i.extras.situacao || 'sem atividade') === s).length }));
+  if (heat) extras.mapaDeCalor = { indicador: H.nome, legenda: heatLeg.map(([faixa, cor, pecas]) => ({ faixa, cor, pecas })) };
+  if (arOpt.dividir) { try { await exportARDividido(itens, extras); } catch (err) { console.error(err); $('arInfo').textContent = 'Erro ao exportar: ' + err.message; status('Erro ao exportar para AR: ' + err.message); } finally { $('arGo').disabled = false; } return; }
+  try {
+    const t0x = performance.now();
+    const r = await exportAR(itens, { formato: arOpt.fmt, mpu: unitRef(), centrar: arOpt.centro, juntar: arOpt.juntar, draco: arOpt.draco, extras, alvoTri: arOpt.simp ? arOpt.alvo * 1e6 : 0 });
+    const mb = (r.bytes.length / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+    const base = (xer?.project || files[0] || 'modelo').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 60);
+    const nome = `${base}-${arOpt.cores === 'calor' ? 'calor-' + arOpt.calor : arOpt.conteudo + (arOpt.cores === 'situacao' ? '-situacao' : '')}${extras.dataSimulacao ? '-' + extras.dataSimulacao : ''}.${arOpt.fmt}`;
+    const path = await saveBytes(nome, r.bytes, arOpt.fmt === 'usdz' ? 'Modelo USDZ' : 'Modelo glTF binário', [arOpt.fmt]);
+    const txt = path ? `Modelo para AR salvo: ${path.split(/[\\/]/).pop()} · ${r.pecas.toLocaleString('pt-BR')} peças · ${r.tri.toLocaleString('pt-BR')} triângulos${r.reducao ? ` (simplificado de ${Math.round(r.reducao.antes).toLocaleString('pt-BR')}${r.reducao.omitidas ? `; ${r.reducao.omitidas.toLocaleString('pt-BR')} peças pequenas de fora` : ''})` : ''} · ${mb} MB · ${(r.dim.x).toFixed(1)} × ${(r.dim.z).toFixed(1)} × ${(r.dim.y).toFixed(1)} m (${((performance.now() - t0x) / 1000).toFixed(1)} s)` : 'Exportação cancelada';
+    status(txt); $('arInfo').textContent = txt;
+    if (window.__p4d) window.__p4d.lastAR = { ...r, nome };
+  } catch (err) { console.error(err); $('arInfo').textContent = 'Erro ao exportar: ' + err.message; status('Erro ao exportar para AR: ' + err.message); }
+  finally { $('arGo').disabled = false; }
+}
+['arConteudo', 'arBase', 'arExec', 'arSemAtiv', 'arCores', 'arCalor', 'arFmt', 'arDraco', 'arJuntar', 'arCentro', 'arProps', 'arSimp', 'arAlvo', 'arDividir'].forEach(id => $(id).addEventListener('change', updAR));
+// modelo pesado: um arquivo por área (e mais de um se a área passar do limite sem simplificar), todos com a mesma origem
+async function exportARDividido(itens, extras) {
+  const mpu = unitRef(), lim = arOpt.alvo * 1e6;
+  const grupos = new Map(); for (const it of itens) { const a = grupos.get(it.area) || []; a.push(it); grupos.set(it.area, a); }
+  const partes = [];
+  for (const [area, its] of grupos) {
+    if (arOpt.simp) { partes.push({ area, its }); continue; }
+    let cur = [], t = 0; const ps = [];
+    for (const it of its) { const n = triItens([it]); if (cur.length && t + n > lim) { ps.push(cur); cur = []; t = 0; } cur.push(it); t += n; }
+    if (cur.length) ps.push(cur);
+    ps.forEach((p, i) => partes.push({ area, its: p, parte: ps.length > 1 ? `${i + 1} de ${ps.length}` : null, n: ps.length > 1 ? i + 1 : 0 }));
+  }
+  const bx = caixaAR(itens, mpu), c = bx.getCenter(new THREE.Vector3());
+  const desloc = arOpt.centro ? new THREE.Vector3(-c.x, -bx.min.y, -c.z) : new THREE.Vector3();
+  const pasta = await pickFolder('Pasta para os arquivos do FV AR');
+  if (pasta === false) { $('arInfo').textContent = 'Exportação cancelada'; return; }
+  const base = (xer?.project || files[0] || 'modelo').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 50);
+  const limpa = s => String(s).replace(/^[\\/]+/, '').replace(/[\\/:*?"<>|\s]+/g, '-').replace(/-+/g, '-').slice(0, 60) || 'area';
+  const sep = pasta && /\\/.test(pasta) ? '\\' : '/';
+  const t0x = performance.now(); let bytes = 0, tri = 0, salvos = 0;
+  for (let i = 0; i < partes.length; i++) {
+    const P = partes[i];
+    $('arInfo').textContent = `Arquivo ${i + 1} de ${partes.length}: ${P.area}…`; status($('arInfo').textContent); await tick();
+    const r = await exportAR(P.its, { formato: arOpt.fmt, mpu, centrar: arOpt.centro, desloc, juntar: arOpt.juntar, draco: arOpt.draco, alvoTri: arOpt.simp ? lim : 0,
+      extras: { ...extras, area: P.area, ...(P.parte ? { parteDaArea: P.parte } : {}), arquivoDe: `${i + 1} de ${partes.length}` } });
+    const nome = `${base}-${limpa(P.area)}${P.n ? '-' + P.n : ''}.${arOpt.fmt}`;
+    const path = pasta ? await writePath(pasta + sep + nome, r.bytes) : await saveBytes(nome, r.bytes, arOpt.fmt === 'usdz' ? 'Modelo USDZ' : 'Modelo glTF binário', [arOpt.fmt]);
+    if (!path) { $('arInfo').textContent = 'Exportação cancelada'; return; }
+    salvos++; bytes += r.bytes.length; tri += r.tri;
+  }
+  const txt = `${salvos} arquivo(s) para AR salvos${pasta ? ' em ' + pasta : ''} · ${Math.round(tri).toLocaleString('pt-BR')} triângulos · ${(bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB (${((performance.now() - t0x) / 1000).toFixed(1)} s)`;
+  status(txt); $('arInfo').textContent = txt;
+  if (window.__p4d) window.__p4d.lastAR = { arquivos: salvos, tri, bytes };
+}
+$('arGo').onclick = () => exportAR3d();
 
 // ---------- visibilidade: ocultar, isolar, mostrar tudo ----------
 function hideSel() { if (!selected.size) return; for (const e of selected) if (e) hidden.add(e); selected = new Set(); afterVis(); }
@@ -2141,7 +2500,7 @@ async function replaceModel(file) {
   if (g) { root.remove(g); g.traverse(o => o.geometry?.dispose()); }
   elements = elements.filter(e => e.file !== old); files = files.filter(f => f !== old);
   selected = new Set(); hidden = new Set([...hidden].filter(e => e.file !== old)); isolated = null; selTask = null; selWbs = null;
-  try { await (/\.ifc$/i.test(file.name) ? loadIfc(file) : loadFbx(file)); }
+  try { await (/\.ifc$/i.test(file.name) ? loadIfc(file) : loadModelFbx(file)); }
   catch (err) { $('replMsg').textContent = `Erro ao ler ${file.name}: ${err.message}. Abra o modelo antigo de novo.`; relink(); return; }
   const i = loaded.models.findIndex(m => m.name === old), ref = { name: file.name, path: file.path || null };
   i >= 0 ? loaded.models[i] = ref : loaded.models.push(ref);
@@ -2322,7 +2681,7 @@ const CMD = {
   tglGantt: b => { document.body.classList.toggle('nogantt'); b.classList.toggle('on', !document.body.classList.contains('nogantt')); },
   zoomIn: () => gantt?.zoomIn(), zoomOut: () => gantt?.zoomOut(), zoomFit: () => gantt?.zoomFit(), goToday: () => gantt?.scrollToDate(cur),
   about: () => $('aboutDlg').showModal(),
-  image: () => exportImage(), isolate: () => isolateSel(), hide: () => hideSel(), showAll: () => showAll(),
+  image: () => exportImage(), arExp: () => openAR(false), arExpCalor: () => openAR(true), isolate: () => isolateSel(), hide: () => hideSel(), showAll: () => showAll(),
   clip: () => toggleClip(), clipSel: () => clipToSel(), clipClear: () => clipClear(),
   measure: () => setMeasuring(!measuring), measureClear: () => clearMeasures(),
   fitSel: () => fitSel(), viewTop: () => viewDir(0, 1, 0.0001), viewFront: () => viewDir(0, 0, 1), viewIso: () => viewDir(1, 0.75, 1),
@@ -2330,6 +2689,7 @@ const CMD = {
   applyStatus: () => applyStatus(), resetStatus: () => resetStatus(), replace: () => openReplace(), concil: () => { lastReport = null; openConcil(); },
   selUnlinked: () => { const s = elements.filter(e => !e.start); selected = new Set(s); selTask = null; selWbs = null; renderGantt(); paint(); showInfo(); status(`${s.length} peça(s) sem atividade selecionada(s)`); }
 };
+CMD.fvcAreas = () => fvcMaisAreas();
 document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && !b.disabled && CMD[b.dataset.cmd]) CMD[b.dataset.cmd](b); });
 // ---------- divisórias arrastáveis ----------
 function dragSplit(id, fn) {
@@ -2343,16 +2703,19 @@ dragSplit('splitV', e => { const r = ws.getBoundingClientRect(); ws.style.setPro
 dragSplit('splitH', e => { const r = ws.getBoundingClientRect(), top = Math.min(Math.max(120, e.clientY - r.top), r.height - 120); ws.style.setProperty('--topH', top + 'px'); ws.style.setProperty('--botH', (r.height - top - 6) + 'px'); });
 dragSplit('splitG', e => { const r = $('gwrap').getBoundingClientRect(); $('gwrap').style.setProperty('--gtw', Math.min(Math.max(160, e.clientX - r.left), r.width - 120) + 'px'); });
 $('logo').src = logoUrl; $('dropLogo').src = conchaUrl; $('aboutLogo').src = logoUrl;
+let pedido = false; // quadro pedido pelo próprio orçamento (vista parada), sem mudança na cena
 function loop(now) {
+  if (gravando) { last = now; requestAnimationFrame(loop); return; }
+  lod.tick(now);
   if (playing) {
     cur += (now - last) / 1000 * (+$('speed').value) * 864e5;
     if (cur >= t1) { cur = t1; setPlaying(false); }
     $('slider').value = (cur - t0) / (t1 - t0) * 1000; paint();
   }
   last = now;
-  if (walk) walkStep(now); else controls.update();
-  if (dirty || playing) { dirty = false; renderFrame(); updMarks(); }
-  
+  if (walk) { walkStep(now); if (dirty) lod.moved(); } else controls.update();
+  if (dirty || playing || pedido) { if (dirty || playing) lod.mudou(); dirty = pedido = false; lod.before(now, playing, !split); renderFrame(); lod.after(now); updMarks(); }
+  else if (lod.idle(now)) pedido = true;
   requestAnimationFrame(loop);
 }
 // ---------- relatórios: PDF de situação 4D e planilha Excel ----------
@@ -2500,7 +2863,7 @@ async function reportXlsx() {
   try { const path = await saveBytes(`fv-planner-4d-${d}.xlsx`, bytes, 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()} (${sheets.map(s => `${s.name} ${s.rows.length}`).join(', ')})` : 'Exportação cancelada'); }
   catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
 }
-if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, pickTask: code => { selTask = xer.tasks.find(t => t.code === code); selWbs = null; renderGantt(); showInfo(); return !!selTask; }, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; }, selectEls: a => select(a), setCur: t => setCur(t), durEdit: (code, d) => { durEdits.set(code, d); runCpm(); relink(); }, ccRes: () => ccRes };
+if (/[?&]teste\b/.test(location.search)) window.__p4d = { renderer, renderFrame, paint, batcher, lod, pickTask: code => { selTask = xer.tasks.find(t => t.code === code); selWbs = null; renderGantt(); showInfo(); return !!selTask; }, runCpm, relink, renderGantt, expandAll: () => { for (const w of xer.wbs.values()) expanded.add(w.id); renderGantt(); }, get xer() { return xer; }, root, objWindow, tc, camera, prims: () => prims, placements: () => placements, get elements() { return elements; }, get selected() { return selected; }, get t0() { return t0; }, get t1() { return t1; }, selectEls: a => select(a), setCur: t => setCur(t), durEdit: (code, d) => { durEdits.set(code, d); runCpm(); relink(); }, ccRes: () => ccRes };
 $('giroObj').addEventListener('change', e => { const g = objGroupOf([...selected][0]); if (!g) return; g.userData.giro = +e.target.value || 0; savePlace(g, false); paint(); status(`${g.name}: gira ${g.userData.giro}° durante a atividade`); });
 // ---------- histograma de recursos ----------
 const minOfMs = ms => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000; };
@@ -2509,7 +2872,7 @@ function setBottom(tab) {
   bottomTab = tab; histoOn = tab === 'histo';
   $('paneGantt').dataset.tab = tab;
   document.querySelectorAll('[data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === tab));
-  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else if (tab === 'rev') renderRev(); else if (tab === 'seq') renderSeq(); else if (tab === 'cc') renderCC(); else renderGantt();
+  if (tab === 'histo') { renderHList(); drawHistoNow(); } else if (tab === 'qto') renderQto(); else if (tab === 'orc') renderBudget(); else if (tab === 'conf') renderClash(); else if (tab === 'anim') renderAnim(); else if (tab === 'vp') renderVps(); else if (tab === 'rev') renderRev(); else if (tab === 'seq') renderSeq(); else if (tab === 'cc') renderCC(); else if (tab === 'ban') renderBanana(); else renderGantt();
 }
 const setHisto = on => setBottom(on ? 'histo' : 'gantt');
 document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => setBottom(b.dataset.btab));
@@ -3260,8 +3623,8 @@ async function startCompare(file) {
   const tag = file.name === old ? `${file.name} (revisão)` : file.name;
   if (files.includes(tag)) { status(`${file.name} já está aberto`); return; }
   const view0 = { root: root.position.clone(), cam: camera.position.clone(), tgt: controls.target.clone(), near: camera.near, far: camera.far };
-  const f2 = { name: tag, path: file.path || null, arrayBuffer: () => file.arrayBuffer() };
-  try { await (/\.ifc$/i.test(file.name) ? loadIfc(f2) : loadFbx(f2)); }
+  const f2 = { name: tag, path: file.path || null, size: file.size || 0, arrayBuffer: () => file.arrayBuffer() };
+  try { await (/\.ifc$/i.test(file.name) ? loadIfc(f2) : loadModelFbx(f2)); }
   catch (err) { status(`Erro ao ler ${file.name}: ${err.message}`); return; }
   root.position.copy(view0.root); root.updateMatrixWorld(true); camera.position.copy(view0.cam); controls.target.copy(view0.tgt);
   camera.near = view0.near; camera.far = view0.far; camera.updateProjectionMatrix(); controls.update();
@@ -4572,5 +4935,84 @@ requestAnimationFrame(loop);
 renderGantt();
 showInfo();
 applyLook(); updBaseUi();
+
+// ---------- curva banana (mais cedo x mais tarde possível) e o mais tarde no modelo ----------
+let banCost = null;
+function banCalc(pieces) {
+  if (!xer || !cpmItems) { if (banRes) { banRes = null; banKey = ''; datasDasPecas(elements, null); } return null; }
+  const sd = dataStatus(), key = `${cpmVer}|${ban.base}|${sd ? +sd : ''}`;
+  if (key !== banKey || banCost !== taskCost) {
+    banKey = key; banCost = taskCost; pieces = true;
+    const weight = t => taskCost.get(t.code) || Math.max(0, t.durTotal || t.dur0 || t._dur || 0);
+    try { banRes = calcBanana(cpmItems, { base: ban.base, lagCal: xer.lagCal, statusMs: sd ? +sd : Date.now(), weight }); } catch (err) { console.error(err); banRes = null; }
+  }
+  if (pieces) datasDasPecas(elements, banRes);
+  return banRes;
+}
+function drawBananaNow() { if (bottomTab === 'ban') drawBanana($('banCv'), banCalc(), { cur: xer && t1 > t0 ? cur : null, hover: banHover }); }
+// atividades que já passaram das datas mais tarde na data de status (são as que empurram o término)
+function banAtrasadas(r) {
+  if (!r || r.ind?.antes) return [];
+  const sd = r.sd, out = [];
+  for (const x of r.rows) {
+    const t = x.t; if (x.p >= 1) continue;
+    let dias = 0, o = '';
+    if (x.as == null && x.l0 < sd) { dias = (sd - x.l0) / 864e5; o = 'não iniciou até o início mais tarde'; }
+    if (x.l1 < sd) { const d = (sd - x.l1) / 864e5; if (d >= dias) { dias = d; o = 'não terminou até o término mais tarde'; } }
+    if (dias >= 1) out.push({ t, dias: Math.floor(dias), o, lim: o.startsWith('não iniciou') ? x.l0 : x.l1, l0: x.l0, l1: x.l1, p: x.p, w: x.w });
+  }
+  return out.sort((a, b) => b.dias - a.dias || b.w - a.w);
+}
+function renderBanana() {
+  if (bottomTab !== 'ban') return;
+  $('banBase').value = ban.base;
+  const r = banCalc(); drawBananaNow();
+  const box = $('bantab'), dd = ms => fmt(new Date(ms));
+  $('banXls').disabled = !r?.pts?.length; $('ban3d').disabled = $('banSplit').disabled = !r;
+  if (!r) { box.innerHTML = '<p class="vazio">Abra um cronograma (XER, XML do P6 ou do MS Project). A curva banana mostra o avanço acumulado se todas as atividades começassem o <b>mais cedo possível</b> e o <b>mais tarde possível</b> sem atrasar o término. O realizado deve ficar entre as duas curvas: abaixo da curva do mais tarde, o término já está em risco.</p>'; $('bansum').textContent = ''; return; }
+  const i = r.ind, peso = taskCost.size ? 'custo' : 'duração';
+  $('bansum').textContent = `${r.rows.length} atividades · peso = ${peso} · término ${dd(+fromMin(r.finish))}`;
+  let h = '';
+  if (i && !i.antes) {
+    h += `<div class="kp"><div><span>Mais cedo</span><b style="color:#2563eb">${banPct(i.cedo)}</b></div><div><span>Mais tarde</span><b style="color:#d9480f">${banPct(i.tarde)}</b></div><div><span>Realizado</span><b>${banPct(i.real)}</b></div></div>`;
+    h += `<p class="banres">Na data de status (${dd(i.data)}): ${banResumo(i)}</p>`;
+  } else h += `<p class="banres">${banResumo(i)}</p>`;
+  h += `<p class="bannota">${ban.base === 'plano' ? 'Curvas do plano: caminho crítico recalculado com as durações totais desde o início do projeto, sem o avanço.' : 'Curvas do cronograma atual: antes da data de status as três curvas são o realizado; depois, o que falta pelo mais cedo e pelo mais tarde.'} Clique no gráfico para levar a simulação 3D àquela data.</p>`;
+  const at = banAtrasadas(r);
+  if (at.length) h += `<h4>Já passaram do mais tarde (${at.length})</h4><table><thead><tr><th>Atividade</th><th title="Dias além da data mais tarde">Dias</th><th title="Início mais tarde (se não começou) ou término mais tarde">Limite</th><th>%</th></tr></thead><tbody>` +
+    at.slice(0, 200).map(a => `<tr data-t="${esc(a.t.code)}" title="${esc(a.t.name || '')}: ${esc(a.o)}"><td><b>${esc(a.t.code)}</b> ${esc(String(a.t.name || '').slice(0, 30))}</td><td class="num bz-atras">${a.dias}</td><td class="num">${new Date(a.lim).toLocaleDateString('pt-BR')}</td><td class="num">${Math.round(a.p * 100)}</td></tr>`).join('') + '</tbody></table>';
+  else if (i && !i.antes) h += '<p class="bannota">Nenhuma atividade passou das datas mais tarde na data de status.</p>';
+  box.innerHTML = h;
+}
+$('banBase').onchange = e => { ban.base = e.target.value; jset('p4d-ban-v1', ban); banCalc(); relink(); renderBanana(); };
+$('banCv').addEventListener('mousemove', e => { const b = e.currentTarget.getBoundingClientRect(); banHover = e.clientX - b.left; drawBananaNow(); });
+$('banCv').addEventListener('mouseleave', () => { banHover = null; drawBananaNow(); });
+$('banCv').addEventListener('click', e => {
+  const g = e.currentTarget._geo; if (!g) return; const b = e.currentTarget.getBoundingClientRect(), x = e.clientX - b.left;
+  if (x < g.L || x > g.R) return; setCur(g.t0 + (g.t1 - g.t0) * (x - g.L) / (g.R - g.L));
+});
+new ResizeObserver(() => drawBananaNow()).observe($('banCv'));
+$('bantab').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-t]'); if (!tr) return;
+  const t = taskByCode(tr.dataset.t); if (!t) return;
+  pick3d = new Set(); selTask = t; selWbs = null; selected = new Set(linkCount.get(t) || []);
+  if (selected.size) fitSel(); renderGantt(); paint(); showInfo();
+  status(`${t.code} ${t.name || ''}: ${selected.size} peça(s) ligada(s)`);
+});
+const banSetMode = (m1, m2) => {
+  simMode = m1; $('simMode').value = m1; split = !!m2; $('splitOn').checked = split; if (m2) { simMode2 = m2; $('simMode2').value = m2; }
+  const sd = dataStatus(); relink(); if (sd) setCur(+sd); resize(); updLegend(); paint();
+};
+$('ban3d').onclick = () => { banSetMode('rtarde'); status('Modelo na data de status: vermelho = atrás do mais tarde (empurra o término), amarelo = atrás do mais cedo mas dentro da folga, verde = em dia com o mais cedo'); };
+$('banSplit').onclick = () => { banSetMode('real', 'tarde'); status('Janela 1: realizado · janela 2: mais tarde possível. Mova a data para comparar'); };
+$('banXls').onclick = async () => {
+  const r = banCalc(); if (!r?.pts?.length) return;
+  const at = banAtrasadas(r), sheets = [bananaSheet(r)];
+  sheets.push({ name: 'Datas mais tarde', cols: [{ h: 'Código', w: 20 }, { h: 'Atividade', w: 50 }, { h: 'Início mais cedo', w: 13, t: 'd' }, { h: 'Término mais cedo', w: 13, t: 'd' }, { h: 'Início mais tarde', w: 13, t: 'd' }, { h: 'Término mais tarde', w: 13, t: 'd' }, { h: 'Avanço', w: 9, t: 'pct' }, { h: 'Dias além do mais tarde', w: 12, t: 'n' }],
+    rows: r.rows.slice().sort((a, b) => a.e0 - b.e0).map(x => { const a = at.find(y => y.t === x.t); return [x.t.code, x.t.name || '', new Date(x.e0), new Date(x.e1), new Date(x.l0), new Date(x.l1), x.p, a ? a.dias : null]; }) });
+  try { const path = await saveBytes(`curva-banana-${new Date().toISOString().slice(0, 10)}.xlsx`, writeXlsx(sheets), 'Planilha Excel', ['xlsx']); status(path ? `Planilha salva: ${path.split(/[\\/]/).pop()}` : 'Exportação cancelada'); }
+  catch (err) { status('Erro ao salvar a planilha: ' + err.message); }
+};
+CMD.banana = () => setBottom('ban');
 
 }
