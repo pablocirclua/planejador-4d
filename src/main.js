@@ -82,6 +82,9 @@ const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); re
 const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const batcher = createBatcher(scene, root);
 batcher.enabled = jget('p4d-batch-v1', true);
+// quadro longo demais faz o Windows reiniciar a placa de vídeo e o 3D congela: avisa, volta a desenhar com orçamento menor
+renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); lod.perdeu(); status('A placa de vídeo reiniciou o 3D (quadro pesado demais). Retomando com menos detalhe por quadro…'); });
+renderer.domElement.addEventListener('webglcontextrestored', () => { batchStale = true; dirty = true; status('3D retomado'); });
 const lod = createLod(); // modelo pesado: peças pequenas somem enquanto a vista se move
 let look = { ...LOOK0, ...jget('p4d-look-v1', {}) };
 let profiles = new Map(jget('p4d-prof-v1', [])); // código da atividade -> id do perfil (sem registro = construção)
@@ -642,12 +645,20 @@ function coreOf(meshes) {
   const cs = [], box = new THREE.Box3(), v = new THREE.Vector3(), boxes = [];
   for (const m of meshes) { // só a geometria da própria malha (setFromObject somaria os filhos, que no FBX podem ser outras peças)
     if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
-    box.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld); if (!box.isEmpty()) { boxes.push(box.clone()); cs.push(box.getCenter(new THREE.Vector3())); } }
+    box.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld);
+    // caixa com NaN/infinito (geometria ou matriz ruim no arquivo) estragaria o enquadramento inteiro
+    if (!box.isEmpty() && isFinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z)) { boxes.push(box.clone()); cs.push(box.getCenter(new THREE.Vector3())); } }
   if (!cs.length) return null;
   const q = (ax, f) => { const a = cs.map(c => c[ax]).sort((x, y) => x - y); return a[Math.floor((a.length - 1) * f)]; };
   const lo = new THREE.Vector3(q('x', .05), q('y', .05), q('z', .05)), hi = new THREE.Vector3(q('x', .95), q('y', .95), q('z', .95));
   const core = new THREE.Box3();
   boxes.forEach((b, i) => { v.copy(cs[i]); if (v.x >= lo.x - 1 && v.y >= lo.y - 1 && v.z >= lo.z - 1 && v.x <= hi.x + 1 && v.y <= hi.y + 1 && v.z <= hi.z + 1) core.union(b); });
+  if (core.isEmpty()) return null;
+  // peça enorme com o centro no miolo (terreno, malha de topografia) não estica a vista: corta a caixa a
+  // meia largura do miolo (ou 2x o tamanho das peças maiores) para cada lado
+  const ds = boxes.map(b => b.getSize(v).length()).sort((x, y) => x - y), dMed = ds[Math.floor((ds.length - 1) * 0.9)];
+  const ext = hi.clone().sub(lo), m = Math.max(Math.max(ext.x, ext.y, ext.z) * 0.5, dMed * 2, 1);
+  core.intersect(new THREE.Box3(lo.clone().subScalar(m), hi.clone().addScalar(m)));
   return core.isEmpty() ? null : core;
 }
 let coreBox = null; // miolo do modelo, em coordenadas do grupo raiz (para a caixa de corte)
@@ -1811,7 +1822,16 @@ const setCur = t => { if (!(t1 > t0)) return; cur = Math.min(Math.max(t, t0), t1
 // desenha a cena: uma janela, ou duas lado a lado com a mesma câmera e modos diferentes
 const _lodV = new THREE.Vector2();
 function drawScene() { // lotes (BatchedMesh) desenham as peças em poucas chamadas; as malhas voltam logo depois
-  try { batcher.begin(batchStale); batchStale = false; lod.report(batcher.cull(camera, renderer.getSize(_lodV).y, lod.orcamento)); renderer.render(scene, camera); } finally { batcher.end(); }
+  const ref = lod.refinando && batcher.enabled, esc = [];
+  try {
+    batcher.begin(batchStale); batchStale = false;
+    lod.report(batcher.cull(camera, renderer.getSize(_lodV).y, lod.orcamento, ref ? lod.teto : 64));
+    if (ref) { // passada que completa o quadro: só as peças menores, por cima do que já está na tela
+      for (const o of scene.children) if (o.visible && o !== batcher.holder && !o.isLight) { o.visible = false; esc.push(o); }
+      renderer.autoClear = false;
+    }
+    renderer.render(scene, camera);
+  } finally { renderer.autoClear = true; for (const o of esc) o.visible = true; batcher.end(); }
 }
 function renderFrame() {
   const sz = renderer.getSize(new THREE.Vector2()), W = sz.x, H = sz.y;
@@ -2602,7 +2622,7 @@ function loop(now) {
   }
   last = now;
   if (walk) { walkStep(now); if (dirty) lod.moved(); } else controls.update();
-  if (dirty || playing) { dirty = false; lod.before(now, playing); renderFrame(); lod.after(now); updMarks(); }
+  if (dirty || playing) { dirty = false; lod.before(now, playing, !split); renderFrame(); lod.after(now); updMarks(); }
   else if (lod.idle(now)) dirty = true;
   
   requestAnimationFrame(loop);

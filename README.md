@@ -97,6 +97,8 @@ Teste (THYSSEN.fbx, 278 MB, 6,1 mi triângulos): conversão em 4 s, cache de 25 
 
 Exportar para FV AR: opção de simplificar (meshoptimizer, MIT) para no máximo N milhões de triângulos por arquivo, mantendo as cores dos materiais, e de dividir em um arquivo por área, todos com a mesma origem.
 
+Desenho em modelo pesado (v0.46–v0.49): cada quadro do 3D tem um orçamento de triângulos medido na placa de vídeo (as peças que aparecem maiores entram primeiro). Nenhum quadro passa de ~250 ms de placa, porque um quadro longo faz o Windows reiniciar a placa de vídeo e o 3D congela; com a vista parada, as peças que ficaram de fora entram em passadas por cima do quadro já desenhado até completar. Enquadrar ignora peças com coordenadas inválidas e não deixa terreno gigante esticar a vista.
+
 ## Projeto `.p4d`
 
 Arquivo JSON com: cronograma e modelos usados (nome, caminho absoluto e relativo ao projeto), vínculos manuais (por GUID),

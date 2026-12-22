@@ -41,7 +41,10 @@ function lerBloco(buf, n) {
     const s = [dv.getFloat32(p + 24, true), dv.getFloat32(p + 28, true), dv.getFloat32(p + 32, true)];
     p += 36;
     const pos = new Float32Array(nv * 3);
-    if (fl & 1) { for (let i = 0; i < nv * 3; i++) pos[i] = dv.getFloat32(p + i * 4, true); p += nv * 12; }
+    if (!isFinite(c[0] + c[1] + c[2])) c[0] = c[1] = c[2] = NaN; // a malha sai (montarAreas)
+    for (let j = 0; j < 3; j++) if (!isFinite(s[j])) s[j] = 0;
+    // vértice NaN/infinito (arquivo com geometria ruim) vira 0: um só estragaria caixa, enquadramento e zoom
+    if (fl & 1) { for (let i = 0; i < nv * 3; i++) { const x = dv.getFloat32(p + i * 4, true); pos[i] = isFinite(x) ? x : 0; } p += nv * 12; }
     else { for (let i = 0; i < nv * 3; i++) pos[i] = dv.getInt16(p + i * 2, true) * s[i % 3]; p += nv * 6; }
     al();
     const nor = new Float32Array(nv * 3);
@@ -142,6 +145,8 @@ export async function montarAreas(ix, fonte, grupo, op) {
   const semProps = !ix.chaves.length; // FBX só com nomes: a peça sai da árvore de nomes (nomes.js)
   for (const [no, gid, mid, mm] of malhas) {
     const g = st.geos.get(gid); if (!g) continue;
+    const c = g.userData.centro;
+    if (!isFinite(c[0]) || (mm && !mm.every(Number.isFinite))) continue; // geometria/matriz ruim no arquivo: a malha não entra
     let n = semProps ? -1 : no, el = null, gen = null;
     if (semProps) {
       const cadeia = [], idx = []; for (let x = no; x >= 0 && cadeia.length < 64; x = nos[x][0]) { cadeia.push(nos[x][1]); idx.push(x); }
@@ -166,7 +171,6 @@ export async function montarAreas(ix, fonte, grupo, op) {
     const mat = mid >= 0 ? st.mats[mid] : matPadrao;
     const mesh = new THREE.Mesh(g, mat);
     mesh.name = nome[no];
-    const c = g.userData.centro;
     if (mm) M.set(mm[0], mm[3], mm[6], mm[9], mm[1], mm[4], mm[7], mm[10], mm[2], mm[5], mm[8], mm[11], 0, 0, 0, 1); else M.identity();
     M.multiply(T.makeTranslation(c[0], c[1], c[2]));
     M.decompose(mesh.position, mesh.quaternion, mesh.scale);

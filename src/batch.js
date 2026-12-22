@@ -168,9 +168,11 @@ export function createBatcher(scene, root) {
     }
     return a;
   }
-  // orcamento: triângulos a desenhar (0 = tudo). Devolve { total, desenhados } dentro da vista.
-  function cull(camera, H, orcamento) {
-    const res = { total: 0, desenhados: 0 };
+  // orcamento: triângulos a desenhar (0 = tudo). teto: só peças de faixa (tamanho na tela) abaixo dele,
+  // para completar em passadas um quadro já desenhado (as maiores já estão na tela).
+  // Devolve { total, desenhados, corte, faltam } dentro da vista (faltam = triângulos que ficaram de fora).
+  function cull(camera, H, orcamento, teto = 64) {
+    const res = { total: 0, desenhados: 0, corte: 0, faltam: 0 };
     if (!enabled) return res;
     const persp = camera.isPerspectiveCamera;
     const k = persp ? H / 2 / Math.tan(camera.fov * Math.PI / 360) : H * camera.zoom / (camera.top - camera.bottom);
@@ -194,29 +196,33 @@ export function createBatcher(scene, root) {
         let px;
         if (persp) { const dx = x - cx, dy = y - cy, dz = z - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz); px = d > r ? r * k / d : 1e6; }
         else px = r * k;
-        const b = Math.max(0, Math.min(63, Math.floor(Math.log2(px + 1) * 4)));
-        bk[i] = b; hist[b] += sph[o + 4]; res.total += sph[o + 4];
+        const b = px > 0 ? Math.max(0, Math.min(63, Math.floor((Math.log2(px) + 6) * 4))) : 0; // 1/64 px a 1024 px, 4 faixas por dobra; px NaN (geometria ruim): faixa 0
+        bk[i] = b; res.total += sph[o + 4]; if (b < teto) hist[b] += sph[o + 4];
       }
     }
     // limite: das peças maiores para as menores até o orçamento
-    let corte = 0;
-    if (orcamento && res.total > orcamento) {
+    let corte = 0, resto = 0;
+    for (let b = 0; b < teto; b++) resto += hist[b];
+    if (orcamento && resto > orcamento) {
       let acc = 0;
-      for (let b = 63; b >= 0; b--) { if (acc + hist[b] > orcamento && acc > 0) { corte = b + 1; break; } acc += hist[b]; }
+      for (let b = teto - 1; b >= 0; b--) { if (acc + hist[b] > orcamento && acc > 0) { corte = b + 1; break; } acc += hist[b]; }
     }
+    for (let b = 0; b < corte; b++) res.faltam += hist[b];
+    res.corte = corte;
+    const parcial = !!orcamento || teto < 64;
     for (const ch of lista) {
       const { cls, ids, cul, bk, sph } = ch;
       let nc = 0;
       for (let i = 0; i < cls.length; i++) {
         const c = cls[i];
         if (c < 0) { cul[i] = 0; continue; }
-        const small = !!orcamento && bk[i] >= 0 && bk[i] < corte;
+        const small = parcial && bk[i] >= 0 && (bk[i] < corte || bk[i] >= teto);
         if (small !== (cul[i] === 1)) { ch.views[c].setVisibleAt(ids[i], !small); cul[i] = small ? 1 : 0; }
-        if (small) nc++; else if (orcamento && bk[i] >= 0) res.desenhados += sph[i * 5 + 4];
+        if (small) nc++; else if (parcial && bk[i] >= 0) res.desenhados += sph[i * 5 + 4];
       }
       ch.nCul = nc;
     }
-    if (!orcamento) res.desenhados = res.total;
+    if (!parcial) res.desenhados = res.total;
     return res;
   }
 
@@ -224,7 +230,7 @@ export function createBatcher(scene, root) {
   function end() { for (const m of hidden) m.visible = true; }
 
   return {
-    begin, end, cull, stats,
+    begin, end, cull, stats, holder,
     get enabled() { return enabled; },
     set enabled(v) { enabled = !!v; holder.visible = enabled; hidden.length = 0; if (!enabled) begin(); },
   };
