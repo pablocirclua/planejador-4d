@@ -76,7 +76,9 @@ export function createBatcher(scene, root) {
       chunks.push({ base, meshes: p.meshes, ids, views: [], vcount: [], cls: new Int16Array(p.meshes.length).fill(-1), col: new Float32Array(p.meshes.length * 4) });
     }
     stats.buildMs = Math.round(performance.now() - t);
-    return { chunks, mw: g.matrixWorld.clone(), n };
+    // malhas excluídas (excluir.js) saem da cena, mas o lote continua o mesmo: excluir e desfazer não remontam o modelo
+    const ex = g.userData.nExcl || 0;
+    return { chunks, mw: g.matrixWorld.clone(), n: n + ex, ex };
   }
 
   function view(ch, k) {
@@ -118,7 +120,7 @@ export function createBatcher(scene, root) {
     for (const g of root.children) {
       if (!eligibleGroup(g)) continue;
       let gs = groups.get(g);
-      if (gs) { let n = 0; g.traverse(o => { if (o.isMesh) n++; }); if (n !== gs.n) { dispose(gs); groups.delete(g); gs = null; } }
+      if (gs) { let n = 0; g.traverse(o => { if (o.isMesh) n++; }); const x = g.userData.nExcl || 0; if (n + x !== gs.n || x < gs.ex) { dispose(gs); groups.delete(g); gs = null; } }
       if (!gs) { gs = build(g); groups.set(g, gs); }
       const moved = !gs.mw.equals(g.matrixWorld);
       if (moved) gs.mw.copy(g.matrixWorld);
@@ -129,6 +131,8 @@ export function createBatcher(scene, root) {
         for (let i = 0; i < meshes.length; i++) {
           const m = meshes[i], id = ids[i];
           if (moved) { ch.base.setMatrixAt(id, m.matrixWorld); for (const v of ch.views) if (v) v.setMatrixAt(id, m.matrixWorld); ch.sph = null; }
+          if (moved && !m.parent) (ch.velha ||= new Uint8Array(meshes.length))[i] = 1; // excluída enquanto o modelo se moveu: matriz conferida se ela voltar
+          else if (ch.velha?.[i] && m.parent) { ch.velha[i] = 0; ch.base.setMatrixAt(id, m.matrixWorld); for (const v of ch.views) if (v) v.setMatrixAt(id, m.matrixWorld); ch.sph = null; }
           const vis = gv && chainVisible(m, g);
           const k = vis ? classOf(m.material) : -1;
           if (vis && k < 0) avu++;
