@@ -34,6 +34,7 @@ import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, preview
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import { createBatcher } from './batch.js';
 import { createLod } from './lod.js';
+import { giraEmTorno, pontoSobRaio } from './orbita.js';
 import { createAssistant } from './assist.js';
 import { calcCC, febre, zonaFebre, minPorDia } from './ccpm.js';
 import { checkSequence } from './seq.js';
@@ -59,7 +60,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
 camera.position.set(1000, 1000, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
+controls.enableDamping = false; // soltou o botão ou a roda, a vista para na hora (sem deslizar)
 controls.zoomToCursor = true; // a roda aproxima de onde o mouse aponta (obra grande: dá para chegar em qualquer canto)
 controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; // segurar a roda do mouse arrasta a vista (a roda continua dando zoom)
 let gravando = false; // vídeo sendo gravado (o laço da tela não desenha)
@@ -1585,6 +1586,23 @@ renderer.domElement.addEventListener('pointerup', e => {
   pick3d = new Set(el ? [el] : []); select(el ? [el] : []);
 });
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+
+// girar em torno do ponto sob a seta do mouse: o ponto é achado no primeiro movimento do arrasto (o clique simples não paga por isso)
+let pivo = null;
+function acharPivo() {
+  if (!down) return controls.target.clone();
+  const r = renderer.domElement.getBoundingClientRect();
+  let nx = (down[0] - r.left) / r.width; const ny = (down[1] - r.top) / r.height;
+  if (split) { const half = nx >= 0.5 ? 1 : 0; nx = (nx - half / 2) * 2; applyMode(half ? simMode2 : simMode); needApply = true; }
+  camera.updateMatrixWorld(); ray.setFromCamera(new THREE.Vector2(nx * 2 - 1, 1 - ny * 2), camera);
+  const p = pontoSobRaio(ray, root, h => !clipped(h.point) && inPart(h.object.userData.el, h.point) && (h.object.material === M.ghost ? 'fantasma' : true));
+  const m = $('pivo'); m.style.left = down[0] - r.left + 'px'; m.style.top = down[1] - r.top + 'px'; m.hidden = !p;
+  return p || controls.target.clone();
+}
+const girar = (dT, dP) => giraEmTorno(camera, controls.target, pivo ||= acharPivo(), dT, dP);
+controls._rotateLeft = a => girar(-a, 0); // o OrbitControls chama estes dois a cada movimento do arrasto e em seguida o update()
+controls._rotateUp = a => girar(0, -a);
+for (const ev of ['start', 'end']) controls.addEventListener(ev, () => { pivo = null; $('pivo').hidden = true; });
 
 // arquivos
 async function handle(list, doProjeto = false) {
