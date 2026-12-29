@@ -34,6 +34,7 @@ import { BUILTIN, PSEUDO, MODOS, taskFields, propNames, buildRuleLinker, preview
 import { taskFieldList, pieceFieldList, fieldCtx, fmtField, compileFilter, PRESETS, OPS, OPS_OF, DEFAULT_COLS } from './fields.js';
 import { createBatcher } from './batch.js';
 import { createLod } from './lod.js';
+import { createExcl, conjuntoAcima } from './excluir.js';
 import { giraEmTorno, pontoSobRaio } from './orbita.js';
 import { createAssistant } from './assist.js';
 import { calcCC, febre, zonaFebre, minPorDia } from './ccpm.js';
@@ -119,6 +120,9 @@ let hidden = new Set(), isolated = null; // peças ocultas / isoladas pelo usuá
 let placements = new Map(jget('p4d-place-v1', [])), placing = null, pathing = null; // arquivo glTF/OBJ -> {p: posição, r: giro em graus}
 let budget = jget('p4d-budget-v1', null), taskCost = new Map(), oSel = new Set(), bottomTab = 'gantt', qtyCache = new Map();
 let histoOn = false, hVer = 0, hSel = jget('p4d-hsel-v1', null), hTree = null, hTreeOf = null, hCache = null, hKey = '', hHover = -1, hFind = () => -1;
+const excl = createExcl({ root, keyOf: el => keyOf(el), getEls: () => elements, setEls: v => { elements = v; }, novoSolto: m => novoSolto(m) }); // partes excluídas dos modelos
+excl.ler(jget('p4d-excl-v1', []));
+const exclPilha = []; let malhaClicada = null; // lotes excluídos nesta sessão (Ctrl+Z) e a malha do último clique
 let selTask = null, onlyModel = false, query = '', expanded = new Set(), agg = new Map(), linkCount = new Map();
 // identidade da peça, que sobrevive à reexportação e à troca do nome do arquivo:
 // GUID quando houver; senão tag + nome + caminho na árvore do modelo
@@ -231,14 +235,14 @@ async function loadFbx(file) {
       el = byNode.get(en);
       if (!el) {
         const props = p.i >= 0 && !semProps && en.ID !== undefined ? { ...(meta.get(en.ID) || {}), ...p.rec } : p.rec;
-        el = { info: elementInfo(props), meshes: [], file: file.name, props, path: p.i < 0 ? file.name : pathOf(en), arvore: p.arvore };
+        el = { info: elementInfo(props), meshes: [], file: file.name, props, path: p.i < 0 ? file.name : pathOf(en), arvore: p.arvore, no: en };
         byNode.set(en, el); elements.push(el);
       }
       n = null;
     } else if (semProps) { // FBX só com nomes: a peça e os dados dela saem da árvore de nomes (nomes.js)
       const cad = [], idx = []; for (let x = o; x && x !== group; x = x.parent) { cad.push(x.ID !== undefined ? meta.get(x.ID)?._name ?? x.name : x.name); idx.push(x); }
       const p = pecaPorNomes(cad, cad[cad.length - 1]);
-      if (p) { const en = idx[p.i]; el = byNode.get(en); if (!el) { el = { info: elementInfo(p.rec), meshes: [], file: file.name, props: p.rec, path: pathOf(en), area: limpaNome(cad[cad.length - 1]).nome }; byNode.set(en, el); elements.push(el); } }
+      if (p) { const en = idx[p.i]; el = byNode.get(en); if (!el) { el = { info: elementInfo(p.rec), meshes: [], file: file.name, props: p.rec, path: pathOf(en), area: limpaNome(cad[cad.length - 1]).nome, no: en }; byNode.set(en, el); elements.push(el); } }
       n = null;
     }
     while (n && n !== group) {
@@ -246,14 +250,14 @@ async function loadFbx(file) {
       const rec = n.ID !== undefined ? meta.get(n.ID) : null;
       if (rec) {
         const info = elementInfo(rec);
-        if (info) { el = { info, meshes: [], file: file.name, props: rec, path: pathOf(n) }; byNode.set(n, el); elements.push(el); break; }
+        if (info) { el = { info, meshes: [], file: file.name, props: rec, path: pathOf(n), no: n }; byNode.set(n, el); elements.push(el); break; }
         if (!gen && Object.keys(rec).length > 1) gen = [n, rec];
       }
       n = n.parent;
     }
     if (!el && gen) {
       el = byGen.get(gen[0]);
-      if (!el) { el = { info: elementInfo({ ...gen[1], _generic: true }), meshes: [], file: file.name, props: gen[1], path: pathOf(gen[0]) }; byGen.set(gen[0], el); elements.push(el); }
+      if (!el) { el = { info: elementInfo({ ...gen[1], _generic: true }), meshes: [], file: file.name, props: gen[1], path: pathOf(gen[0]), no: gen[0] }; byGen.set(gen[0], el); elements.push(el); }
     }
     o.userData.el = el;
     if (el) el.meshes.push(o);
@@ -261,8 +265,8 @@ async function loadFbx(file) {
   root.add(group);
   files.push(file.name);
   group.userData.rot0 = group.rotation.clone(); { const pl = placements.get(file.name); if (pl) applyPlace(group, pl); }
-  fit(); afterModelLoad(group);
-  applySplits(file.name);
+  aplicarExcl(file.name); fit(); afterModelLoad(group);
+  applySplits(file.name); aplicarExcl(file.name, true);
   relink();
 }
 
@@ -338,8 +342,8 @@ async function loadFbxCache(file) {
     const T = (n, t) => { if (PERF) console.log('PERF', n, Math.round(performance.now() - t)); return performance.now(); };
     let t = performance.now();
     await fvcMontar(group, ix, fonte, quer, est); t = T('montar', t);
-    fit(); t = T('fit', t); afterModelLoad(group); t = T('after', t);
-    applySplits(nome); t = T('splits', t);
+    aplicarExcl(nome); t = T('excluidas', t); fit(); t = T('fit', t); afterModelLoad(group); t = T('after', t);
+    applySplits(nome); aplicarExcl(nome, true); t = T('splits', t);
     relink(); T('relink', t);
     const tri = [...group.userData.fvc.areas].reduce((s, i) => s + ix.areas[i].tri, 0);
     farNote = (farNote ? farNote + ' · ' : '') + `${nome}: ${group.userData.fvc.areas.size} de ${com.length} área(s), ${Math.round(tri).toLocaleString('pt-BR')} triângulos`;
@@ -361,6 +365,7 @@ async function fvcMaisAreas() { // abre outras áreas de um modelo grande já ab
   if (!faltam.length) { status(`${g.name}: todas as áreas já estão abertas`); return; }
   const quer = await escolherAreas(st.ix, g.name, new Set(), st.areas); if (!quer?.size) return;
   try { await fvcMontar(g, st.ix, st.fonte, quer); } catch (err) { status('Erro ao abrir as áreas: ' + err.message); return; } finally { fvcBar(null); }
+  aplicarExcl(g.name);
   for (const e of elements) if (e.file === g.name) e.qty = null;
   hVer++; relink(); fit(); paint();
   status(`${g.name}: ${st.areas.size} área(s) abertas`);
@@ -390,7 +395,7 @@ async function pecasDoModelo() {
 async function remontar(nome) {
   const file = abertos.get(nome), g = root.children.find(c => c.name === nome); if (!file || !g) return;
   const view0 = { root: root.position.clone(), cam: camera.position.clone(), tgt: controls.target.clone(), near: camera.near, far: camera.far };
-  root.remove(g); g.traverse(o => o.geometry?.dispose());
+  excl.soltar(nome); root.remove(g); g.traverse(o => o.geometry?.dispose());
   elements = elements.filter(e => e.file !== nome); files = files.filter(f => f !== nome);
   selected = new Set(); hidden = new Set([...hidden].filter(e => e.file !== nome)); isolated = null; selTask = null; selWbs = null;
   batchStale = true; tree = null;
@@ -426,7 +431,7 @@ async function loadMesh(file) {
     elements.push(el);
   });
   root.add(group);
-  files.push(file.name);
+  files.push(file.name); aplicarExcl(file.name);
   const pl = placements.get(file.name);
   if (pl) applyPlace(group, pl);
   else if (coreBox) { // ao lado da obra, no nível do chão
@@ -595,7 +600,7 @@ function partMat(el, mat) {
   return m;
 }
 function splitEl(el, n, ax, save = true) {
-  if (el.part || n < 2 || objGroupOf(el)) return null;
+  if (el.part || el.solto || n < 2 || objGroupOf(el)) return null;
   root.updateMatrixWorld(true);
   const wb = worldBox(el); if (wb.isEmpty()) return null;
   const lo = wb.min[ax] - root.position[ax], hi = wb.max[ax] - root.position[ax];
@@ -625,6 +630,7 @@ function splitEl(el, n, ax, save = true) {
 }
 function joinEl(el) {
   const P = el.part?.of; if (!P) return null;
+  const px = excl.lista.filter(r => r.el?.part?.of === P); if (px.length) { excl.restaurar(px); salvarExcl(); } // parte excluída volta com a peça inteira
   const parts = elements.filter(e => e.part?.of === P);
   for (const p of parts) {
     if (p.part.k === 0) p.meshes.forEach(m => { m.userData.el = P; m.material = m.userData.orig; });
@@ -706,8 +712,8 @@ async function loadIfc(file) {
   root.add(group);
   files.push(file.name);
   group.userData.rot0 = group.rotation.clone(); { const pl = placements.get(file.name); if (pl) applyPlace(group, pl); }
-  fit(); afterModelLoad(group);
-  applySplits(file.name);
+  aplicarExcl(file.name); fit(); afterModelLoad(group);
+  applySplits(file.name); aplicarExcl(file.name, true);
   relink();
 }
 
@@ -1415,6 +1421,7 @@ $('cpAddR').onclick = () => { const f = allFilters().find(x => x.alvo === 'peca'
 $('cpClose').onclick = () => $('cpDlg').close();
 
 function setManual(els, code) {
+  els = els.filter(e => !e.solto); if (!els.length) { status('Geometria sem dados no arquivo não liga a atividade; dá para ocultar ou excluir'); return; }
   for (const el of els) {
     const k = keyOf(el);
     if (code === undefined) { manual.delete(k); manualInfo.delete(k); } else { manual.set(k, code); manualInfo.set(k, [el.info.tag, el.info.name, el.file]); }
@@ -1514,7 +1521,7 @@ function showInfo() {
   if (els.length === 1) {
     const e = els[0], i = e.info;
     info.append(el('h3', '', 'Peça do modelo'), el('b', 'tt', i.desc || i.name || i.tag || 'Peça'));
-    info.append(dlOf([['Tag', i.tag], ['Disciplina', (DISC[i.disc] || [i.disc])[0]], ['Tipo', i.type], ['Classe', i.ifc], ['GUID', i.guid], ['CWP', i.cwp], ['Arquivo', e.prim ? 'criado no FV Planner 4D' : e.file],
+    info.append(dlOf([['Tag', i.tag], ['Disciplina', (DISC[i.disc] || [i.disc])[0]], ['Tipo', i.type], ['Classe', i.ifc], ['GUID', i.guid], ['CWP', i.cwp], ['Arquivo', e.prim ? 'criado no FV Planner 4D' : e.file], ['Dados', e.solto ? 'geometria sem dados no arquivo: não liga a atividade, mas dá para ocultar ou excluir' : ''],
       ['Atividade', e.start ? e.tasksAll.map(t => t.code + ' ' + t.name).join(' | ') : (xer ? 'nenhuma' : 'abra o cronograma')], ['Vínculo', e.link?.rule], ['Período', e.start ? fmt(e.start) + ' a ' + fmt(e.end) : '']]));
     const q = elementQty(e, mpuOf(e.meshes[0])), n2 = v => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
     info.append(dlOf(e._len2 !== undefined ? [['Área', q.area ? n2(q.area) + ' m²' : ''], ['Maior dimensão', n2(q.len) + ' m']] : [['Volume', n2(q.vol) + ' m³'], ['Área de superfície', n2(q.area) + ' m²'], ['Maior dimensão', n2(q.len) + ' m']]));
@@ -1536,7 +1543,7 @@ function showInfo() {
   if (acts.children.length) info.append(acts);
   if (!selTask && !selWbs && !els.length) info.append(el('p', 'vazio', 'Clique numa peça no 3D (Shift + clique soma peças) ou numa atividade no Gantt. Para ligar à mão: escolha a atividade, selecione as peças e use a aba Vínculo 4D.'));
   // estado dos botões da faixa
-  $('rbLink').disabled = !(selTask && els.length);
+  $('rbLink').disabled = !(selTask && els.some(e => !e.solto));
   $('rbUnlink').disabled = !els.some(e => e.start);
   $('rbReset').disabled = !els.some(e => e.manual);
   $('rbTag').disabled = !(els.length === 1 && els[0].info.tag);
@@ -1580,7 +1587,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (measuring) { if (hit) addMeasurePoint(hit); return; }
   if (pathing) { const g = pathing; if (hit && objGroupOf(hit.object.userData.el) !== g) { addPathPoint(g, hit.point); status(`${g.name}: ${g.userData.path.length} ponto(s) no caminho. Clique o próximo ou Esc para terminar`); } else status('Clique num ponto da obra (fora do próprio objeto)'); return; }
   if (placing) { const g = placing; if (hit && objGroupOf(hit.object.userData.el) !== g) { placeAt(g, hit.point); placing = null; view.classList.remove('measuring'); status(`${g.name} posicionado`); } else status('Clique num ponto da obra (fora do próprio objeto)'); return; }
-  const el = hit && hit.object.userData.el;
+  const el = hit && (hit.object.userData.el || novoSolto(hit.object)); malhaClicada = el ? hit.object : null;
   if (e.button === 2) { if (el && !selected.has(el)) { pick3d = new Set([el]); select([el]); } ctxMenu(e.clientX, e.clientY); return; }
   if (e.shiftKey || e.ctrlKey || e.metaKey) { if (el) { selected.has(el) ? selected.delete(el) : selected.add(el); pick3d = new Set(selected); select([...selected]); } return; }
   pick3d = new Set(el ? [el] : []); select(el ? [el] : []);
@@ -1647,7 +1654,7 @@ async function saveProject() {
   const data = (where) => ({
     formato: 'fv-planner-4d', versao: 1, salvoEm: new Date().toISOString(),
     cronograma: loaded.schedule && fileRef(loaded.schedule, where), modelos: loaded.models.map(m => fileRef(m, where)),
-    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, paineisVideo: getPanelState(), pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, montagem, estruturaModelos: [...estrutura], ocultas: [...hidden].map(keyOf),
+    vinculosManuais: [...manual], vinculosInfo: [...manualInfo].filter(([k]) => manual.has(k)), duracoes: [...durEdits], perfis: [...profiles], perfisDef: profDefs, posicoes: [...placements], divisoes: [...splits], aparencia: look, regras: rules, avanco: [...progEdits], dataStatus: statusDate, linhasDeBase: baselines, linhaDeBaseAtiva: baseSel, orcamento: budget, riscos: probRes, animacao: anim, objetosCriados: [...prims], colunas: ganttCols, filtros: userFilters, filtrosAtivos: actFilt, corPorPropriedade: cprof, testesInterferencia: ctests, sequenciaIgnorar: [...seqIgn], correnteCritica: cc, scheduleAnalyzer: sAnal, fvCustos, medicaoPecas: [...medicao], bookHistorico: bookHist, paineisVideo: getPanelState(), pontosDeVista: vps, dadosExternos: extData, desenhos2d: [...plans2d], logica: logic, cenarios: (scStore(), scen), nivelamento: lev, montagem, estruturaModelos: [...estrutura], excluidas: excl.gravar(), ocultas: [...hidden].map(keyOf),
     vista: { camera: camera.position.toArray(), alvo: controls.target.toArray(), origem: root.position.toArray(), data: cur || null }
   });
   const fileRef = (f, where) => ({ nome: f.name, caminho: f.path, relativo: where && f.path ? relPath(where, f.path) : null });
@@ -1700,6 +1707,8 @@ async function openProject(file) {
   if (p.posicoes) { placements = new Map(p.posicoes); jset('p4d-place-v1', p.posicoes); }
   if (p.estruturaModelos) { for (const [k, v] of p.estruturaModelos) estrutura.set(k, v); jset('p4d-estrutura-v1', [...estrutura]); }
   splits = new Map(p.divisoes || []); jset('p4d-split-v1', [...splits]);
+  excl.restaurar(excl.lista.filter(r => r.el)); excl.ler(p.excluidas); exclPilha.length = 0; salvarExcl(); // vale a lista do projeto
+  for (const f of files) aplicarExcl(f);
   look = { ...LOOK0, ...(p.aparencia || {}) }; profDefs = normalizeProfiles(p.perfisDef || null, look); applyLook();
   if (file.path) projPath = file.path;
   const want = [p.cronograma, ...(p.modelos || [])].filter(Boolean);
@@ -1944,8 +1953,12 @@ addEventListener('keydown', e => {
     const k = e.key.toLowerCase(), m = { w: 'translate', e: 'rotate', r: 'scale' }[k];
     if (m && !e.ctrlKey && !e.metaKey) { setTMode(m, true); return; }
     if (e.key === 'Escape' && tMode) { modelMove = false; $('mMove')?.classList.remove('on'); setTMode(null, true); return; }
-    if (e.key === 'Delete' && [...selected].some(x => x?.prim)) { delPrim(); return; }
   }
+  if (e.key === 'Delete') { // peças que só estão selecionadas porque se clicou na atividade: o Delete não as tira do modelo sem querer
+    if ((selTask || selWbs) && !pick3d.size && selected.size && ![...selected].some(x => x?.prim)) status('Para excluir as peças desta atividade do modelo, use o botão direito › Excluir na Vista 3D'); else excluirSel();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); desfazerExcl(); return; }
   if (e.key === 'Escape') { if (pathing) { pathing = null; view.classList.remove('measuring'); status('Caminho terminado'); } else if (placing) { placing = null; view.classList.remove('measuring'); status('Posicionamento cancelado'); } else if (measuring) setMeasuring(false); else clearSel(); }
   else if (e.key === 'h' || e.key === 'H') hideSel();
   else if (e.key === 'i' || e.key === 'I') isolateSel();
@@ -2274,6 +2287,96 @@ async function exportARDividido(itens, extras) {
   if (window.__p4d) window.__p4d.lastAR = { arquivos: salvos, tri, bytes };
 }
 $('arGo').onclick = () => exportAR3d();
+
+// ---------- excluir partes dos modelos (excluir.js) ----------
+// O arquivo do modelo não muda: a lista do que saiu fica no projeto (.p4d) e no navegador, e vale ao reabrir.
+function salvarExcl() {
+  const s = JSON.stringify(excl.gravar());
+  try { if (s.length > 1.5e6) throw 0; localStorage.setItem('p4d-excl-v1', s); } // lista enorme tomaria o espaço dos vínculos: aí fica só no projeto
+  catch { try { localStorage.removeItem('p4d-excl-v1'); } catch { /* */ } return false; }
+  return true;
+}
+function novoSolto(m) { // malha que o arquivo trouxe sem dados: vira peça só para selecionar, ocultar e excluir
+  const g = modelGroupOf({ meshes: [m] }); if (!g?.userData.mpu || g.userData.flat2d || m.userData.bg) return null;
+  const nome = limpaNome(m.name || '').nome || 'Geometria sem dados', props = { _generic: true, _name: nome, 'Item - Name': nome };
+  return m.userData.el = { info: elementInfo(props), meshes: [m], file: g.name, props, path: m.name || '', solto: true, no: m.userData.no ?? m };
+}
+function aplicarExcl(nome, soPartes) {
+  const n = excl.aplicar(nome, soPartes); if (!n) return;
+  batchStale = true; salvarExcl();
+  farNote = (farNote ? farNote + ' · ' : '') + `${nome}: ${n.toLocaleString('pt-BR')} peça(s) excluída(s) continuam fora (Vista 3D › Peças excluídas)`;
+}
+function depoisDeExcluir() { // tira as referências às peças que saíram
+  const vivos = new Set(elements), ok = e => e && (vivos.has(e) || (e.solto && e.meshes[0].parent));
+  selected = new Set([...selected].filter(ok)); pick3d = new Set([...pick3d].filter(ok)); hidden = new Set([...hidden].filter(ok));
+  if (isolated) { isolated = new Set([...isolated].filter(ok)); if (!isolated.size) isolated = null; }
+  if (clashView) setClashView(null);
+  malhaClicada = null; batchStale = true; relink(); showInfo();
+}
+function excluirItens(itens, o) {
+  const lig = itens.filter(i => i.el.start).length, novos = excl.excluir(itens); if (!novos.length) return;
+  exclPilha.push(novos[0].l);
+  const guardou = salvarExcl(); depoisDeExcluir();
+  status(`${o} do modelo${lig ? ` (${lig.toLocaleString('pt-BR')} com atividade)` : ''}. Ctrl+Z desfaz; a lista fica em Vista 3D › Peças excluídas` + (guardou ? '' : '. Salve o projeto para guardar esta lista'));
+}
+function excluirSel() {
+  if (rev) { status('Descarte ou use a revisão em comparação antes de excluir peças'); return; }
+  const els = [...selected].filter(Boolean); if (!els.length) { status('Selecione o que quer excluir: clique na peça (Shift + clique soma)'); return; }
+  for (const e of els) if (e.prim) { selected = new Set([e]); delPrim(); } // objeto criado aqui: apaga de vez, como antes
+  const pl = els.filter(e => !e.prim && is2d(e)), its = els.filter(e => !e.prim && !pl.includes(e)).map(el => ({ el }));
+  if (its.length) excluirItens(its, `${its.length.toLocaleString('pt-BR')} peça(s) excluída(s)`);
+  else if (pl.length) status('Desenho 2D: remova pela aba Desenhos 2D; excluir vale para as peças dos modelos 3D');
+}
+function excluirPedaco(m) {
+  if (rev) { status('Descarte ou use a revisão em comparação antes de excluir peças'); return; }
+  if (m.userData.el && !is2d(m.userData.el)) excluirItens([{ el: m.userData.el, ms: [m] }], 'Pedaço da peça excluído');
+}
+function restaurarExcl(recs) {
+  if (rev) { status('Descarte ou use a revisão em comparação antes de restaurar peças'); return; }
+  for (const r of recs) if (r.p && r.el) { const p = elements.find(e => e.part?.of === r.el); if (p) joinEl(p); } // peça dividida depois: junta para receber o pedaço de volta
+  const v = excl.restaurar(recs), g = salvarExcl();
+  for (let i = exclPilha.length - 1; i >= 0; i--) if (!excl.lote(exclPilha[i]).length) exclPilha.splice(i, 1);
+  selected = new Set(v); selTask = null; selWbs = null; depoisDeExcluir();
+  status(`${recs.length.toLocaleString('pt-BR')} exclusão(ões) desfeita(s)${v.length ? ': as peças voltaram selecionadas' : '; as peças aparecem quando o modelo (ou a área) for aberto'}` + (g ? '' : '. Salve o projeto para guardar esta lista'));
+}
+function desfazerExcl() {
+  const l = exclPilha[exclPilha.length - 1]; if (l === undefined) { status(excl.lista.length ? 'Nada excluído agora para desfazer. As exclusões anteriores estão em Vista 3D › Peças excluídas' : 'Nenhuma exclusão para desfazer'); return; }
+  restaurarExcl(excl.lote(l));
+}
+// conjunto = a pasta acima da peça na árvore do arquivo; repetir sobe mais um nível
+function conjuntoDaSel() {
+  const e0 = [...selected].find(e => e && e.no != null); if (!e0) return null;
+  const g = modelGroupOf(e0); if (!g) return null;
+  const F = g.userData.fvc, nos = F?.ix.nos, pai = F ? p => p >= 0 && nos[p][0] >= 0 ? nos[p][0] : null : p => p.parent && p.parent !== g && p !== g ? p.parent : null;
+  const itens = []; for (const e of elements) if (e.file === g.name) itens.push({ x: e, no: e.no });
+  g.traverse(m => { if (m.isMesh && !m.userData.bg && (!m.userData.el || m.userData.el.solto)) itens.push({ x: m.userData.el || m, no: m.userData.no ?? m }); });
+  const c = conjuntoAcima(itens, selected, pai); if (!c) return null;
+  const nome = F ? nos[c.no][1] : (c.no.name || '').replace(/_/g, ' '); // o leitor de FBX troca espaço por _
+  return { xs: c.xs, nome: limpaNome(nome || '').nome || nome || 'grupo' };
+}
+function selConjunto(c = conjuntoDaSel()) {
+  if (!c) { status(selected.size ? 'Não há grupo acima desta peça na árvore do arquivo' : 'Selecione uma peça antes'); return; }
+  const els = c.xs.map(x => x.isMesh ? novoSolto(x) : x).filter(Boolean);
+  pick3d = new Set([...selected, ...els]); select([...pick3d]);
+  status(`Conjunto ${c.nome}: ${selected.size.toLocaleString('pt-BR')} peças selecionadas. Delete exclui; repetir o comando sobe mais um nível`);
+}
+let exclGrupos = [], exclLin = [];
+const exclTab = (rs, MAX = 300) => `<table class="ctab"><tbody>${rs.slice(0, MAX).map(r => `<tr><td>${esc(r.t)}${r.p ? ' <small>(pedaço)</small>' : ''}</td><td>${esc(r.a)}${r.el ? '' : ' <small>(não aberta agora)</small>'}</td><td><button type="button" data-r="${exclLin.push(r) - 1}">Restaurar</button></td></tr>`).join('')}</tbody></table>` + (rs.length > MAX ? `<p class="vazio">Mostrando ${MAX} de ${rs.length.toLocaleString('pt-BR')}. Use a busca.</p>` : '');
+function openExcl() { $('exQ').value = ''; renderExcl(); if (!$('exDlg').open) $('exDlg').showModal(); }
+function renderExcl() {
+  const q = $('exQ').value.trim().toLowerCase(), l = excl.lista, nf = v => v.toLocaleString('pt-BR');
+  exclGrupos = []; exclLin = []; $('exTudo').disabled = !l.length;
+  $('exSum').textContent = l.length ? `${nf(l.length)} item(ns) fora do projeto. Os arquivos dos modelos não foram alterados.` : '';
+  if (!l.length) { $('exBody').innerHTML = '<p class="vazio">Nada excluído. Clique numa peça do modelo e aperte Delete, ou use o botão direito › Excluir.</p>'; return; }
+  if (q) { const rs = l.filter(r => (r.t + ' ' + r.a + ' ' + r.k).toLowerCase().includes(q)); $('exBody').innerHTML = rs.length ? exclTab(rs) : '<p class="vazio">Nada encontrado.</p>'; return; }
+  const m = new Map(); for (const r of l) { const v = m.get(r.l); v ? v.push(r) : m.set(r.l, [r]); }
+  exclGrupos = [...m].sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  $('exBody').innerHTML = exclGrupos.map((rs, i) => { const ns = [...new Set(rs.map(r => r.t))];
+    return `<details data-g="${i}"><summary><span>${new Date(rs[0].l).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · <b>${nf(rs.length)}</b> · ${esc(ns.slice(0, 3).join(', ').slice(0, 90))}${ns.length > 3 ? '…' : ''}</span><button type="button" data-l="${i}">Restaurar</button></summary><div></div></details>`; }).join('');
+}
+$('exBody').addEventListener('toggle', e => { const d = e.target; if (d.open && d.dataset.g && !d.lastElementChild.childElementCount) d.lastElementChild.innerHTML = exclTab(exclGrupos[+d.dataset.g]); }, true);
+$('exBody').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); restaurarExcl(b.dataset.l !== undefined ? exclGrupos[+b.dataset.l] : [exclLin[+b.dataset.r]]); renderExcl(); });
+$('exQ').oninput = renderExcl; $('exTudo').onclick = () => { restaurarExcl([...excl.lista]); renderExcl(); }; $('exClose').onclick = () => $('exDlg').close();
 
 // ---------- visibilidade: ocultar, isolar, mostrar tudo ----------
 function hideSel() { if (!selected.size) return; for (const e of selected) if (e) hidden.add(e); selected = new Set(); afterVis(); }
@@ -2642,14 +2745,16 @@ async function replaceModel(file) {
   const hidKeys = new Set([...hidden].filter(e => e.file === old).map(keyOf));
   const view0 = { root: root.position.clone(), cam: camera.position.clone(), tgt: controls.target.clone(), near: camera.near, far: camera.far };
   const g = root.children.find(c => c.name === old);
+  excl.soltar(old); if (old !== file.name) excl.renomear(old, file.name); // o que foi excluído continua fora na revisão
   if (g) { root.remove(g); g.traverse(o => o.geometry?.dispose()); }
   elements = elements.filter(e => e.file !== old); files = files.filter(f => f !== old);
   selected = new Set(); hidden = new Set([...hidden].filter(e => e.file !== old)); isolated = null; selTask = null; selWbs = null;
   try { await (/\.ifc$/i.test(file.name) ? loadIfc(file) : loadModelFbx(file)); }
-  catch (err) { $('replMsg').textContent = `Erro ao ler ${file.name}: ${err.message}. Abra o modelo antigo de novo.`; relink(); return; }
+  catch (err) { $('replMsg').textContent = `Erro ao ler ${file.name}: ${err.message}. Abra o modelo antigo de novo.`; if (old !== file.name) excl.renomear(file.name, old); relink(); return; }
   const i = loaded.models.findIndex(m => m.name === old), ref = { name: file.name, path: file.path || null };
   i >= 0 ? loaded.models[i] = ref : loaded.models.push(ref);
   if (old !== file.name) replacedFrom.set(old, file.name);
+  salvarExcl();
   // mantém a vista de antes (as revisões costumam estar nas mesmas coordenadas)
   root.position.copy(view0.root); root.updateMatrixWorld(true); camera.position.copy(view0.cam); controls.target.copy(view0.tgt);
   camera.near = view0.near; camera.far = view0.far; camera.updateProjectionMatrix(); controls.update(); updClip();
@@ -2667,6 +2772,7 @@ async function replaceModel(file) {
 // vínculos manuais cuja peça não existe mais nos modelos abertos, com sugestão de troca pela mesma tag e nome
 function orphans() {
   const present = new Set(elements.map(keyOf)), out = [];
+  for (const r of excl.lista) present.add(r.k); // excluída de propósito: o vínculo fica guardado para se ela voltar
   const isOpen = f => files.includes(f) || files.includes(replacedFrom.get(f));
   for (const [k, code] of manual) {
     if (present.has(k)) continue;
@@ -2836,6 +2942,7 @@ const CMD = {
 };
 CMD.fvcAreas = () => fvcMaisAreas();
 CMD.pecasModelo = () => pecasDoModelo();
+CMD.excluir = () => excluirSel(); CMD.excluidas = () => openExcl(); CMD.conjunto = () => selConjunto();
 document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && !b.disabled && CMD[b.dataset.cmd]) CMD[b.dataset.cmd](b); });
 // ---------- divisórias arrastáveis ----------
 function dragSplit(id, fn) {
@@ -3770,8 +3877,9 @@ async function startCompare(file) {
   if (files.includes(tag)) { status(`${file.name} já está aberto`); return; }
   const view0 = { root: root.position.clone(), cam: camera.position.clone(), tgt: controls.target.clone(), near: camera.near, far: camera.far };
   const f2 = { name: tag, path: file.path || null, size: file.size || 0, arrayBuffer: () => file.arrayBuffer() };
+  excl.copiar(old, tag); // o que foi excluído do modelo atual não aparece como novidade na revisão
   try { await (/\.ifc$/i.test(file.name) ? loadIfc(f2) : loadModelFbx(f2)); }
-  catch (err) { status(`Erro ao ler ${file.name}: ${err.message}`); return; }
+  catch (err) { excl.esquecer(tag); status(`Erro ao ler ${file.name}: ${err.message}`); return; }
   root.position.copy(view0.root); root.updateMatrixWorld(true); camera.position.copy(view0.cam); controls.target.copy(view0.tgt);
   camera.near = view0.near; camera.far = view0.far; camera.updateProjectionMatrix(); controls.update();
   status('Comparando…'); await tick();
@@ -3797,6 +3905,7 @@ async function startCompare(file) {
 }
 function dropRevision(silent) {
   if (!rev) return;
+  excl.soltar(rev.novo); excl.esquecer(rev.novo); salvarExcl();
   const g = root.children.find(c => c.name === rev.novo); if (g) { root.remove(g); g.traverse(o => o.geometry?.dispose()); }
   elements = elements.filter(e => e.file !== rev.novo); files = files.filter(f => f !== rev.novo);
   selected = new Set(); rev = null; relink(); paint(); updLegend(); if (!silent) { renderRev(); status('Revisão descartada'); }
@@ -3810,6 +3919,7 @@ function useRevision() { // a revisão passa a ser o modelo: tira o antigo e seg
   const gn = root.children.find(c => c.name === novo); if (gn) gn.name = real;
   for (const e of elements) if (e.file === novo) e.file = real;
   files = files.map(f => f === novo ? real : f);
+  excl.soltar(old); excl.esquecer(old); excl.renomear(novo, real); salvarExcl();
   const i = loaded.models.findIndex(m => m.name === old), ref = { name: real, path };
   i >= 0 ? loaded.models[i] = ref : loaded.models.push(ref);
   if (old !== real) replacedFrom.set(old, real);
@@ -4497,7 +4607,7 @@ let medicao = new Map(jget('p4d-med-v1', [])); // chave da peça -> { pct, data:
 const saveMed = () => jset('p4d-med-v1', [...medicao]);
 const medData = () => isoD(dataStatus() || new Date());
 function medMarcar(pct) {
-  const els = [...selected].filter(e => e && !e.prim); if (!els.length) { status('Selecione as peças no modelo (Ctrl+clique soma)'); return; }
+  const els = [...selected].filter(e => e && !e.prim && !e.solto); if (!els.length) { status('Selecione as peças no modelo (Ctrl+clique soma)'); return; }
   const d = medData();
   for (const e of els) pct == null ? medicao.delete(keyOf(e)) : medicao.set(keyOf(e), { pct: Math.max(0, Math.min(100, pct)), data: d });
   saveMed(); paint();
@@ -5045,7 +5155,7 @@ CMD.assist = () => assistant.abre(!assistant.aberto);
 const cmEl = document.createElement('div'); cmEl.id = 'ctxMenu'; cmEl.setAttribute('role', 'menu'); cmEl.hidden = true; document.body.appendChild(cmEl);
 let cmAcoes = [];
 function ctxMenu(x, y) {
-  const els = [...selected], n = els.length, t = selTask, nm = t ? `${t.code} ${String(t.name || '').slice(0, 38)}` : '';
+  const tot = selected.size, els = [...selected].filter(e => !e.solto), n = els.length, t = selTask, nm = t ? `${t.code} ${String(t.name || '').slice(0, 38)}` : '';
   const pecas = `${n} peça${n === 1 ? '' : 's'}`;
   const it = [];
   it.push({ txt: t && n ? `Associar ${n === 1 ? 'a peça selecionada' : `as ${pecas} selecionadas`} à atividade <b>${esc(nm)}</b>` : t ? 'Associar à atividade: selecione também peças no modelo' : n ? 'Associar à atividade: selecione também uma atividade no Gantt' : 'Associar: selecione uma atividade e peças do modelo',
@@ -5055,10 +5165,15 @@ function ctxMenu(x, y) {
   it.push({ txt: 'Marcar como construída (100% na data de status)', ok: n > 0, fn: () => medMarcar(100) }, { txt: 'Tirar a medição de avanço', ok: els.some(e => medicao.has(keyOf(e))), fn: () => medMarcar(null) });
   it.push({ txt: 'Selecionar as peças da atividade', ok: !!t, fn: () => { pick3d = new Set(); selected = new Set(linkCount.get(t) || []); paint(); showInfo(); } });
   it.push(null);
-  it.push({ txt: 'Isolar', ok: n > 0, fn: () => isolateSel() }, { txt: 'Ocultar', ok: n > 0, fn: () => hideSel() }, { txt: 'Mostrar tudo', ok: true, fn: () => showAll() }, { txt: 'Enquadrar seleção', ok: n > 0, fn: () => fitSel() });
+  const cj = tot ? conjuntoDaSel() : null, m1 = tot === 1 && malhaClicada?.userData.el === [...selected][0] ? malhaClicada : null;
+  it.push({ txt: cj ? `Selecionar o conjunto <b>${esc(cj.nome.slice(0, 38))}</b> (${cj.xs.length.toLocaleString('pt-BR')} peças)` : 'Selecionar o conjunto: não há grupo acima', ok: !!cj, fn: () => selConjunto(cj) });
+  it.push({ txt: `Excluir ${tot === 1 ? 'a peça' : `as ${tot.toLocaleString('pt-BR')} peças`} do modelo <small>Delete</small>`, ok: tot > 0, fn: () => excluirSel() });
+  if (m1 && m1.userData.el.meshes.length > 1) it.push({ txt: 'Excluir só o pedaço clicado desta peça', ok: true, fn: () => excluirPedaco(m1) });
+  it.push(null);
+  it.push({ txt: 'Isolar', ok: tot > 0, fn: () => isolateSel() }, { txt: 'Ocultar', ok: tot > 0, fn: () => hideSel() }, { txt: 'Mostrar tudo', ok: true, fn: () => showAll() }, { txt: 'Enquadrar seleção', ok: tot > 0, fn: () => fitSel() });
   it.push(null);
   it.push({ txt: n ? 'Explicar esta peça (assistente)' : 'Explicar esta atividade (assistente)', ok: !!(n || t), fn: () => { assistant.abre(true); assistant.pergunta(n ? 'Explique a peça selecionada' : 'Explique a atividade selecionada'); } });
-  it.push({ txt: 'Limpar seleção', ok: !!(n || t), fn: () => clearSel() });
+  it.push({ txt: 'Limpar seleção', ok: !!(tot || t), fn: () => clearSel() });
   cmAcoes = it;
   cmEl.innerHTML = it.map((a, i) => a ? `<button type="button" role="menuitem" data-i="${i}"${a.ok ? '' : ' disabled'}${a.principal ? ' class="cmPri"' : ''}>${a.txt}</button>` : '<hr>').join('');
   cmEl.hidden = false;

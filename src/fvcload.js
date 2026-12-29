@@ -159,7 +159,7 @@ export async function montarAreas(ix, fonte, grupo, op) {
       if (!el) {
         const props = en >= 0 && !semProps ? { ...recDe(en), ...p.rec } : p.rec;
         el = { info: op.elementInfo(props), meshes: [], file: op.arquivo, props, path: en >= 0 ? caminho(en) : op.arquivo, arvore: p.arvore, area: en >= 0 ? limpaNome(ix.areas[area[en]]?.nome).nome : undefined };
-        st.byNode.set(en, el); novosEls.push(el);
+        el.no = en; st.byNode.set(en, el); novosEls.push(el);
       }
       n = -1;
     } else if (semProps) {
@@ -168,19 +168,19 @@ export async function montarAreas(ix, fonte, grupo, op) {
       if (p) {
         const en = idx[p.i];
         el = st.byNode.get(en);
-        if (!el) { el = { info: op.elementInfo(p.rec), meshes: [], file: op.arquivo, props: p.rec, path: caminho(en), area: limpaNome(ix.areas[area[en]]?.nome).nome }; st.byNode.set(en, el); novosEls.push(el); }
+        if (!el) { el = { info: op.elementInfo(p.rec), meshes: [], file: op.arquivo, props: p.rec, path: caminho(en), area: limpaNome(ix.areas[area[en]]?.nome).nome, no: en }; st.byNode.set(en, el); novosEls.push(el); }
       }
     }
     while (n >= 0) {
       if (st.byNode.has(n)) { el = st.byNode.get(n); break; }
       const rec = recDe(n), info = op.elementInfo(rec);
-      if (info) { el = { info, meshes: [], file: op.arquivo, props: rec, path: caminho(n), area: ix.areas[area[n]]?.nome }; st.byNode.set(n, el); novosEls.push(el); break; }
+      if (info) { el = { info, meshes: [], file: op.arquivo, props: rec, path: caminho(n), area: ix.areas[area[n]]?.nome, no: n }; st.byNode.set(n, el); novosEls.push(el); break; }
       if (gen == null && Object.keys(rec).length > 1) gen = n;
       n = nos[n][0];
     }
     if (!el && gen != null) {
       el = st.byGen.get(gen);
-      if (!el) { const rec = recDe(gen); el = { info: op.elementInfo({ ...rec, _generic: true }), meshes: [], file: op.arquivo, props: rec, path: caminho(gen), area: ix.areas[area[gen]]?.nome }; st.byGen.set(gen, el); novosEls.push(el); }
+      if (!el) { const rec = recDe(gen); el = { info: op.elementInfo({ ...rec, _generic: true }), meshes: [], file: op.arquivo, props: rec, path: caminho(gen), area: ix.areas[area[gen]]?.nome, no: gen }; st.byGen.set(gen, el); novosEls.push(el); }
     }
     const mat = mid >= 0 ? st.mats[mid] : matPadrao;
     const mesh = new THREE.Mesh(g, mat);
@@ -189,7 +189,7 @@ export async function montarAreas(ix, fonte, grupo, op) {
     M.multiply(T.makeTranslation(c[0], c[1], c[2]));
     M.decompose(mesh.position, mesh.quaternion, mesh.scale);
     mesh.userData.orig = mat; mesh.userData.el = el;
-    if (el) el.meshes.push(mesh);
+    if (el) el.meshes.push(mesh); else mesh.userData.no = no; // geometria sem dados: o nó serve para achar o conjunto dela
     grupo.add(mesh);
   }
   for (const a of novas) st.areas.add(a);

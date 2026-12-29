@@ -36,10 +36,11 @@ button{cursor:pointer}
 .rb-tabs button.arq{color:#fff;background:var(--magenta);border-radius:4px 4px 0 0;border-bottom-color:var(--magenta)}
 .rb-body{display:flex;align-items:stretch;min-height:72px;padding:3px 6px;overflow-x:auto}
 .rb-pane{display:none;align-items:stretch}
-.rb-pane.on{display:flex}
-.grp{display:flex;flex-direction:column;padding:0 8px;border-right:1px solid var(--linha)}
+.rb-pane.on{display:flex;overflow-x:auto;scrollbar-width:thin}
+.grp{min-width:min-content;display:flex;flex-direction:column;padding:0 8px;border-right:1px solid var(--linha)}
 .grp:last-child{border-right:0}
 .grp .its{display:flex;gap:2px;align-items:flex-start;flex:1}
+.grp .its>.rb{min-width:min-content}
 .grp .cap{font-size:11px;color:var(--suave);text-align:center;padding-top:2px;white-space:nowrap}
 .rb{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid transparent;background:none;border-radius:6px;padding:4px 6px;min-width:62px;max-width:92px;font-size:12px;color:var(--grafite);text-align:center;line-height:1.15}
 .rb svg{width:22px;height:22px;stroke:var(--grafite);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -394,6 +395,8 @@ dialog progress{width:100%;margin-top:8px;accent-color:var(--magenta)}
 .ctab{width:100%;border-collapse:collapse;font-size:12.5px;margin:6px 0}
 .ctab th{text-align:left;color:var(--suave);font-weight:600;border-bottom:1px solid var(--linha);padding:3px 6px}
 .ctab td{border-bottom:1px solid #f0f0f2;padding:3px 6px;vertical-align:top}
+#exBody button{flex:none;font:inherit;font-size:12.5px;padding:3px 10px;border:1px solid var(--linha);border-radius:5px;background:#fff;color:var(--texto);cursor:pointer}#exBody button:hover{border-color:var(--suave)}#exBody summary{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:6px 8px;cursor:pointer;border-bottom:1px solid var(--linha);font-size:13px}#exBody td:last-child{text-align:right}#exBody details>div{padding:0 8px 0 20px}
+#ctxMenu small{color:var(--suave);margin-left:6px}
 .cwrap{max-height:300px;overflow:auto;border:1px solid var(--linha);border-radius:6px}
 .csum{background:#fbf3f8;border-left:4px solid var(--magenta);border-radius:4px;padding:7px 9px;color:var(--grafite);margin:6px 0}
 #cpDlg{width:560px;max-width:96vw}
@@ -512,7 +515,7 @@ body.dragging .tn{cursor:grabbing}
 <header class="ribbon">
   <div class="rb-top">
     <img id="logo" alt="Future Vision Project Control">
-    <div class="rb-title">FV Planner 4D <small>v0.53</small></div>
+    <div class="rb-title">FV Planner 4D <small>v0.54</small></div>
     <div id="proj"></div>
   </div>
   <div class="rb-tabs" role="tablist">
@@ -692,6 +695,9 @@ body.dragging .tn{cursor:grabbing}
         <button class="rb" data-cmd="isolate" data-needsel><svg viewBox="0 0 24 24"><path d="M12 3l7 4v8l-7 4-7-4V7z"/><path d="M2 4l3 2M22 4l-3 2M2 20l3-2M22 20l-3-2" stroke-dasharray="1 2"/></svg>Isolar</button>
         <button class="rb" data-cmd="hide" data-needsel><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg>Ocultar</button>
         <button class="rb" data-cmd="showAll"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Mostrar tudo</button>
+        <button class="rb" data-cmd="excluir" data-needsel title="Tira do projeto as peças selecionadas (Delete). O arquivo do modelo não muda; Ctrl+Z desfaz"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg>Excluir peças</button>
+        <button class="rb" data-cmd="conjunto" data-needsel title="Seleciona o grupo da peça na árvore do arquivo (ex.: todas as partes de um caminhão). Repetir sobe mais um nível"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1" stroke-dasharray="3 2"/><rect x="6" y="6" width="5" height="5"/><rect x="13" y="13" width="5" height="5"/><rect x="13" y="6" width="5" height="5"/></svg>Selecionar conjunto</button>
+        <button class="rb" data-cmd="excluidas" title="Lista do que foi excluído dos modelos, para restaurar"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/><path d="M12 18v-7M9 13l3-3 3 3"/></svg>Peças excluídas</button>
       </div><div class="cap">Visibilidade</div></div>
       <div class="grp"><div class="its">
         <button class="rb" data-cmd="clip" data-toggle="clip"><svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/><path d="M2 14h20" stroke-dasharray="2 2"/></svg>Caixa de corte</button>
@@ -1030,6 +1036,13 @@ body.dragging .tn{cursor:grabbing}
   <div class="acts"><button id="arGo" class="pri">Exportar</button><button onclick="this.closest('dialog').close()">Fechar</button></div>
 </dialog>
 <div id="dropHint"></div>
+<dialog id="exDlg" aria-labelledby="exH" style="width:min(680px,94vw);max-width:94vw">
+  <h2 id="exH">Peças excluídas</h2>
+  <p id="exSum" style="margin:0;color:var(--grafite)"></p>
+  <input id="exQ" type="search" placeholder="Buscar por nome ou modelo" aria-label="Buscar peça excluída" style="width:100%;margin:10px 0 6px">
+  <div id="exBody" class="cwrap" style="max-height:50vh"></div>
+  <div class="acts"><button type="button" id="exTudo">Restaurar tudo</button><button type="button" id="exClose" class="pri">Fechar</button></div>
+</dialog>
 <dialog id="replDlg" aria-labelledby="replH">
   <h2 id="replH">Substituir modelo pela revisão</h2>
   <p style="margin:0;color:var(--grafite)">Troca um modelo aberto pela versão nova (FBX ou IFC). Os vínculos, as peças ocultas e a vista são mantidos para as peças que continuam no modelo; no fim aparece o que mudou.</p>
