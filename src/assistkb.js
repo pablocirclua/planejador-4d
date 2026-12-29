@@ -322,7 +322,7 @@ export function buildKb(c) {
       s: ['ligar', 'posicao_modelo'] },
     { id: 'navegar', q: 'Como girar, aproximar e navegar na vista 3D?', p: ['girar a vista', 'zoom', 'navegar', 'mouse', 'orbitar', 'aproximar', 'arrastar a vista', 'caminhar', 'primeira pessoa', 'teclas de atalho', 'atalhos'],
       k: ['zoom', 'navegar', 'orbitar', 'mouse', 'caminhar', 'atalho', 'atalhos'], aba: 'vista', abaTxt: 'Abrir Vista 3D',
-      r: () => '<ul><li>Botão esquerdo arrasta: gira. Botão direito: desloca. Rodinha: aproxima.</li><li>Clique seleciona; Ctrl+clique soma à seleção; Vista 3D › Enquadrar seleção leva a câmera até ela.</li><li>Vista 3D › Topo, Frente, Isométrica; Enquadrar tudo ou a seleção.</li><li><b>Caminhar</b>: W A S D andam, o mouse olha, com gravidade e colisão; Esc sai.</li><li>F1 abre este assistente; Ctrl+F1 recolhe a faixa de comandos.</li></ul>',
+      r: () => '<ul><li>Botão esquerdo arrasta: gira em torno do ponto do modelo que está sob a seta do mouse (bolinha rosa). Botão direito ou rodinha apertada: desloca. Girar a rodinha: aproxima de onde a seta aponta.</li><li>Clique seleciona; Ctrl+clique soma à seleção; Vista 3D › Enquadrar seleção leva a câmera até ela.</li><li>Vista 3D › Topo, Frente, Isométrica; Enquadrar tudo ou a seleção.</li><li><b>Caminhar</b>: W A S D andam, o mouse olha, com gravidade e colisão; Esc sai.</li><li>F1 abre este assistente; Ctrl+F1 recolhe a faixa de comandos.</li></ul>',
       s: ['corte', 'medir', 'filtros'] },
     { id: 'corte', q: 'Como cortar o modelo (caixa de corte)?', p: ['caixa de corte', 'cortar modelo', 'section box', 'secao', 'corte'],
       k: ['corte', 'cortar', 'secao'], aba: 'vista', cmd: 'clip', abaTxt: 'Caixa de corte',
